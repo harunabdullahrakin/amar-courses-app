@@ -1,0 +1,438 @@
+package com.example.data.repository
+
+import com.example.core.common.AppResult
+import com.example.core.common.ErrorKind
+import com.example.core.network.ApiConstants
+import com.example.core.network.MediaAuthHeaderStore
+import com.example.core.network.safeApiCall
+import com.example.data.local.BookmarksDataStore
+import com.example.data.local.PlaybackProgressDataStore
+import com.example.data.local.UserPreferencesDataStore
+import com.example.data.model.BookmarkLessonRequestDto
+import com.example.data.model.LessonPlayResponseDto
+import com.example.data.model.WatchProgressRequestDto
+import com.example.data.model.toDomain
+import com.example.data.remote.AmarCoursesApiService
+import com.example.domain.model.AppLanguage
+import com.example.domain.model.AppThemeMode
+import com.example.domain.model.Chapter
+import com.example.domain.model.LessonBookmark
+import com.example.domain.model.PlaybackAuthorizationResult
+import com.example.domain.model.PlaybackMedia
+import com.example.domain.model.ProviderCategory
+import com.example.domain.model.Subject
+import com.example.domain.model.VideoLesson
+import com.example.domain.model.WatchProgress
+import com.example.domain.repository.BookmarkRepository
+import com.example.domain.repository.CurriculumRepository
+import com.example.domain.repository.LessonBookmarkRepository
+import com.example.domain.repository.PlaybackRepository
+import com.example.domain.repository.UserPreferencesRepository
+import com.squareup.moshi.Moshi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.io.IOException
+import java.util.Locale
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Live Cloudflare Worker curriculum & providers repository.
+ * Uses Kotlin Long IDs for all real provider, course, subject, chapter, and lesson records.
+ */
+@Singleton
+class LiveCurriculumRepositoryImpl @Inject constructor(
+    private val apiService: AmarCoursesApiService
+) : CurriculumRepository {
+
+    override suspend fun getProviders(): AppResult<List<ProviderCategory>> {
+        return when (val result = safeApiCall { apiService.getProviders() }) {
+            is AppResult.Success -> {
+                val list = result.data.providers.orEmpty()
+                    .mapIndexed { idx, dto -> dto.toDomain(idx) }
+                AppResult.Success(list)
+            }
+            is AppResult.Error -> result
+        }
+    }
+
+    override suspend fun getCourseSubjects(courseId: Long): AppResult<List<Subject>> {
+        return when (val result = safeApiCall { apiService.getCourseSubjects(courseId) }) {
+            is AppResult.Success -> {
+                val list = result.data.subjects.orEmpty()
+                    .map { it.toDomain(fallbackCourseId = courseId) }
+                    .sortedBy { it.orderIndex }
+                AppResult.Success(list)
+            }
+            is AppResult.Error -> result
+        }
+    }
+
+    override suspend fun getSubjectChapters(subjectId: Long): AppResult<List<Chapter>> {
+        return when (val result = safeApiCall { apiService.getSubjectChapters(subjectId) }) {
+            is AppResult.Success -> {
+                val list = result.data.chapters.orEmpty()
+                    .map { it.toDomain(fallbackSubjectId = subjectId) }
+                    .sortedBy { it.orderIndex }
+                AppResult.Success(list)
+            }
+            is AppResult.Error -> result
+        }
+    }
+
+    override suspend fun getChapterLessons(chapterId: Long, courseId: Long): AppResult<List<VideoLesson>> {
+        return when (val result = safeApiCall { apiService.getChapterLessons(chapterId) }) {
+            is AppResult.Success -> {
+                val list = result.data.lessons.orEmpty()
+                    .map { it.toDomain(fallbackCourseId = courseId, fallbackChapterId = chapterId) }
+                    .sortedBy { it.orderIndex }
+                AppResult.Success(list)
+            }
+            is AppResult.Error -> result
+        }
+    }
+
+    override suspend fun getLessonDetail(
+        lessonId: Long,
+        fallbackCourseId: Long,
+        fallbackChapterId: Long
+    ): AppResult<VideoLesson> {
+        return when (val result = safeApiCall { apiService.getLessonDetail(lessonId) }) {
+            is AppResult.Success -> {
+                val dto = result.data.lesson
+                if (dto != null) {
+                    AppResult.Success(
+                        dto.toDomain(
+                            fallbackCourseId = fallbackCourseId,
+                            fallbackChapterId = fallbackChapterId,
+                            extraDocuments = result.data.documents
+                        )
+                    )
+                } else {
+                    AppResult.Error(
+                        message = "Lesson details were unavailable.",
+                        kind = ErrorKind.NOT_FOUND,
+                        httpCode = 404
+                    )
+                }
+            }
+            is AppResult.Error -> result
+        }
+    }
+}
+
+/**
+ * Synced lesson bookmarks backed by GET/POST /api/bookmarks and DELETE /api/bookmarks/{lessonId}.
+ * Strictly uses real Long lesson IDs and never accepts or uploads local course favorites.
+ */
+@Singleton
+class SyncedLessonBookmarkRepositoryImpl @Inject constructor(
+    private val apiService: AmarCoursesApiService
+) : LessonBookmarkRepository {
+
+    private val _lessonBookmarks = MutableStateFlow<List<LessonBookmark>>(emptyList())
+    override val lessonBookmarks: StateFlow<List<LessonBookmark>> = _lessonBookmarks.asStateFlow()
+
+    private val _bookmarkedLessonIds = MutableStateFlow<Set<Long>>(emptySet())
+    override val bookmarkedLessonIds: StateFlow<Set<Long>> = _bookmarkedLessonIds.asStateFlow()
+
+    override suspend fun refreshLessonBookmarks(): AppResult<List<LessonBookmark>> {
+        return when (val result = safeApiCall { apiService.getLessonBookmarks() }) {
+            is AppResult.Success -> {
+                val items = result.data.bookmarks.orEmpty().map { it.toDomain() }
+                _lessonBookmarks.value = items
+                _bookmarkedLessonIds.value = items.map { it.lessonId }.toSet()
+                AppResult.Success(items)
+            }
+            is AppResult.Error -> result
+        }
+    }
+
+    override suspend fun toggleLessonBookmark(
+        lessonId: Long,
+        lessonTitle: String,
+        courseId: Long?,
+        courseTitle: String
+    ): AppResult<Boolean> {
+        if (lessonId <= 0L) {
+            return AppResult.Error("Preview items cannot be synced to lesson bookmarks.", ErrorKind.UNKNOWN)
+        }
+        val alreadyBookmarked = lessonId in _bookmarkedLessonIds.value
+        return if (alreadyBookmarked) {
+            when (val res = removeLessonBookmark(lessonId)) {
+                is AppResult.Success -> AppResult.Success(false)
+                is AppResult.Error -> res
+            }
+        } else {
+            when (
+                val res = safeApiCall {
+                    apiService.addLessonBookmark(BookmarkLessonRequestDto(lessonId = lessonId))
+                }
+            ) {
+                is AppResult.Success -> {
+                    _bookmarkedLessonIds.update { it + lessonId }
+                    _lessonBookmarks.update { current ->
+                        if (current.any { it.lessonId == lessonId }) {
+                            current
+                        } else {
+                            listOf(
+                                LessonBookmark(
+                                    lessonId = lessonId,
+                                    courseId = courseId,
+                                    lessonTitle = lessonTitle.ifBlank { "Lesson #$lessonId" },
+                                    courseTitle = courseTitle
+                                )
+                            ) + current
+                        }
+                    }
+                    AppResult.Success(true)
+                }
+                is AppResult.Error -> res
+            }
+        }
+    }
+
+    override suspend fun removeLessonBookmark(lessonId: Long): AppResult<Unit> {
+        if (lessonId <= 0L) return AppResult.Success(Unit)
+        return when (val res = safeApiCall { apiService.removeLessonBookmark(lessonId) }) {
+            is AppResult.Success -> {
+                _bookmarkedLessonIds.update { it - lessonId }
+                _lessonBookmarks.update { list -> list.filterNot { it.lessonId == lessonId } }
+                AppResult.Success(Unit)
+            }
+            is AppResult.Error -> res
+        }
+    }
+
+    override fun clearLocalCache() {
+        _lessonBookmarks.value = emptyList()
+        _bookmarkedLessonIds.value = emptySet()
+    }
+}
+
+/**
+ * Playback repository wired for authorized Worker/X96 playback (POST /api/lessons/{lessonId}/play),
+ * synced watch progress (POST /api/progress & GET /api/continue-watching), and explicitly labeled
+ * sample preview streams (never substituted for real lessons).
+ */
+@Singleton
+class AuthorizedPlaybackRepositoryImpl @Inject constructor(
+    private val apiService: AmarCoursesApiService,
+    private val progressDataStore: PlaybackProgressDataStore,
+    private val mediaAuthHeaderStore: MediaAuthHeaderStore,
+    private val moshi: Moshi
+) : PlaybackRepository {
+
+    private val playResponseAdapter by lazy { moshi.adapter(LessonPlayResponseDto::class.java) }
+
+    override suspend fun requestAuthorizedPlayback(
+        lessonId: Long,
+        lessonTitle: String,
+        courseTitle: String,
+        generation: Int
+    ): PlaybackAuthorizationResult {
+        if (lessonId <= 0L) {
+            return PlaybackAuthorizationResult.Unavailable("Invalid lesson ID.")
+        }
+
+        val response = try {
+            apiService.requestLessonPlayback(lessonId)
+        } catch (e: IOException) {
+            return PlaybackAuthorizationResult.NetworkError(
+                "Network error while requesting playback authorization. Please check your connection."
+            )
+        } catch (e: Exception) {
+            return PlaybackAuthorizationResult.NetworkError(
+                e.localizedMessage ?: "Failed to authorize playback."
+            )
+        }
+
+        val code = response.code()
+        val body = response.body() ?: parseErrorBody(response.errorBody()?.string())
+
+        return when (code) {
+            200 -> {
+                val streamUrl = body?.url?.trim().orEmpty()
+                if (streamUrl.isBlank()) {
+                    PlaybackAuthorizationResult.Unavailable(
+                        body?.error ?: body?.message ?: "Stream URL missing from playback response."
+                    )
+                } else {
+                    val headers = body?.headers.orEmpty()
+                    val accepted = mediaAuthHeaderStore.updateFromAuthorizedStream(
+                        streamUrl = streamUrl,
+                        headers = headers,
+                        expiresAt = body?.expiresAt
+                    )
+                    if (!accepted) {
+                        PlaybackAuthorizationResult.Unavailable(
+                            "Playback stream must use an approved HTTPS media URL."
+                        )
+                    } else {
+                        val isHls = streamUrl.lowercase(Locale.US).contains(".m3u8")
+                        PlaybackAuthorizationResult.Ready(
+                            PlaybackMedia(
+                                lessonId = lessonId,
+                                previewKey = null,
+                                title = lessonTitle,
+                                subtitle = courseTitle,
+                                streamUrl = streamUrl,
+                                headers = headers,
+                                expiresAt = body?.expiresAt,
+                                isHls = isHls,
+                                isSamplePreview = false,
+                                authorizationGeneration = generation
+                            )
+                        )
+                    }
+                }
+            }
+            202 -> {
+                val headerRetry = response.headers()[ApiConstants.HEADER_RETRY_AFTER]
+                    ?.trim()
+                    ?.toLongOrNull()
+                val bodyRetry = body?.retryAfterSeconds
+                val retryAfterSec = (headerRetry ?: bodyRetry ?: DEFAULT_PREPARING_RETRY_SEC)
+                    .coerceIn(1L, MAX_PREPARING_RETRY_SEC)
+                PlaybackAuthorizationResult.Preparing(
+                    retryAfterSeconds = retryAfterSec,
+                    message = body?.message?.takeIf { it.isNotBlank() }
+                        ?: "Media server is preparing your video stream..."
+                )
+            }
+            401 -> {
+                mediaAuthHeaderStore.clear()
+                PlaybackAuthorizationResult.SessionExpired(
+                    body?.error ?: body?.message ?: "Session expired. Please sign in again."
+                )
+            }
+            403 -> {
+                PlaybackAuthorizationResult.AccessDenied(
+                    body?.error ?: body?.message ?: "You do not have access to play this lesson."
+                )
+            }
+            404 -> {
+                PlaybackAuthorizationResult.Unavailable(
+                    body?.error ?: body?.message ?: "This lesson or media is unavailable."
+                )
+            }
+            503 -> {
+                PlaybackAuthorizationResult.PendingIntegration(
+                    body?.error ?: body?.message ?: "Playback integration is currently pending or unavailable."
+                )
+            }
+            else -> {
+                PlaybackAuthorizationResult.NetworkError(
+                    body?.error ?: body?.message ?: "Playback request failed (HTTP $code)."
+                )
+            }
+        }
+    }
+
+    override fun resolveSamplePreviewMedia(
+        previewKey: String,
+        lessonTitle: String,
+        courseTitle: String
+    ): PlaybackMedia {
+        // Clear any previous authorized media host headers before loading a public sample stream.
+        mediaAuthHeaderStore.clear()
+        val isHls = previewKey == SAMPLE_HLS_PREVIEW_KEY
+        return PlaybackMedia(
+            lessonId = null,
+            previewKey = previewKey,
+            title = lessonTitle,
+            subtitle = courseTitle,
+            streamUrl = if (isHls) SAMPLE_HLS_STREAM_URL else SAMPLE_MP4_STREAM_URL,
+            headers = emptyMap(),
+            expiresAt = null,
+            isHls = isHls,
+            isSamplePreview = true,
+            authorizationGeneration = 1
+        )
+    }
+
+    override fun observeWatchHistory(): Flow<List<WatchProgress>> = progressDataStore.watchHistory
+
+    override suspend fun fetchContinueWatching(): AppResult<List<WatchProgress>> {
+        return when (val result = safeApiCall { apiService.getContinueWatching() }) {
+            is AppResult.Success -> {
+                val items = result.data.resolvedItems()
+                    .map { it.toDomain() }
+                    .filter { !it.completed }
+                AppResult.Success(items)
+            }
+            is AppResult.Error -> result
+        }
+    }
+
+    override suspend fun getSavedPositionMs(lessonId: Long?, previewKey: String?): Long =
+        progressDataStore.getSavedPositionMs(lessonId, previewKey)
+
+    override suspend fun saveLocalWatchProgress(progress: WatchProgress) {
+        progressDataStore.saveProgress(progress)
+    }
+
+    override suspend fun syncWatchProgress(
+        lessonId: Long,
+        positionSeconds: Long,
+        completed: Boolean
+    ): AppResult<Unit> {
+        if (lessonId <= 0L) return AppResult.Success(Unit)
+        return when (
+            val result = safeApiCall {
+                apiService.updateWatchProgress(
+                    WatchProgressRequestDto(
+                        lessonId = lessonId,
+                        positionSeconds = positionSeconds.coerceAtLeast(0L),
+                        completed = completed
+                    )
+                )
+            }
+        ) {
+            is AppResult.Success -> AppResult.Success(Unit)
+            is AppResult.Error -> result
+        }
+    }
+
+    private fun parseErrorBody(raw: String?): LessonPlayResponseDto? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { playResponseAdapter.fromJson(raw) }.getOrNull()
+    }
+
+    companion object {
+        const val SAMPLE_HLS_PREVIEW_KEY = "sample_hls_preview"
+        const val SAMPLE_MP4_PREVIEW_KEY = "sample_mp4_preview"
+        private const val DEFAULT_PREPARING_RETRY_SEC = 3L
+        private const val MAX_PREPARING_RETRY_SEC = 60L
+
+        // Explicitly labeled open-license test streams used ONLY for Sample Player Demo.
+        private const val SAMPLE_HLS_STREAM_URL =
+            "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+        private const val SAMPLE_MP4_STREAM_URL =
+            "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4"
+    }
+}
+
+/**
+ * Local course favorites (stored on-device in Preferences DataStore).
+ */
+@Singleton
+class BookmarkRepositoryImpl @Inject constructor(
+    private val bookmarksDataStore: BookmarksDataStore
+) : BookmarkRepository {
+    override fun observeBookmarkedCourseIds(): Flow<Set<Long>> = bookmarksDataStore.bookmarkedCourseIds
+    override suspend fun toggleBookmark(courseId: Long) = bookmarksDataStore.toggleBookmark(courseId)
+}
+
+@Singleton
+class UserPreferencesRepositoryImpl @Inject constructor(
+    private val dataStore: UserPreferencesDataStore
+) : UserPreferencesRepository {
+    override val themeMode: Flow<AppThemeMode> = dataStore.themeMode
+    override val language: Flow<AppLanguage> = dataStore.language
+    override suspend fun setThemeMode(mode: AppThemeMode) = dataStore.setThemeMode(mode)
+    override suspend fun setLanguage(language: AppLanguage) = dataStore.setLanguage(language)
+}

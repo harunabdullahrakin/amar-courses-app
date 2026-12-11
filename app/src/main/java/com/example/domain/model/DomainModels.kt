@@ -1,0 +1,172 @@
+package com.example.domain.model
+
+data class User(
+    val id: String,
+    val name: String,
+    val email: String,
+    val role: String
+)
+
+data class AuthSession(
+    val token: String,
+    val expiresAt: String?,
+    val user: User
+)
+
+data class Course(
+    val id: Long,
+    val title: String,
+    val description: String,
+    val thumbnailUrl: String?,
+    val pricePaisa: Long,
+    val providerId: Long? = null,
+    val providerSlug: String? = null
+)
+
+data class EnrolledCourse(
+    val id: Long,
+    val title: String,
+    val description: String,
+    val thumbnailUrl: String?,
+    val expiresAt: String?
+)
+
+data class HealthStatus(
+    val isHealthy: Boolean,
+    val latencyMs: Long,
+    val statusText: String,
+    val checkedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class ProviderCategory(
+    val id: Long,
+    val slug: String,
+    val name: String,
+    val banglaName: String,
+    val tagline: String,
+    val logoUrl: String? = null,
+    val accentHex: Long,
+    val courseCount: Int? = null,
+    val isPreview: Boolean = false
+)
+
+data class Subject(
+    val id: Long,
+    val courseId: Long,
+    val title: String,
+    val description: String = "",
+    val orderIndex: Int = 0,
+    val chapterCount: Int? = null,
+    val lessonCount: Int? = null,
+    val isPreview: Boolean = false
+)
+
+data class Chapter(
+    val id: Long,
+    val subjectId: Long,
+    val title: String,
+    val description: String = "",
+    val orderIndex: Int = 0,
+    val lessonCount: Int? = null,
+    val isPreview: Boolean = false
+)
+
+data class StudyDocument(
+    val id: String,
+    val lessonId: Long? = null,
+    val title: String,
+    val type: DocumentType,
+    val pagesCount: Int? = null,
+    val fileSizeLabel: String? = null,
+    val summary: String = "",
+    val deliveryPending: Boolean = true,
+    val isPreview: Boolean = false
+)
+
+enum class DocumentType {
+    LECTURE_SHEET,
+    PDF_DOCUMENT
+}
+
+data class VideoLesson(
+    val id: Long,
+    val chapterId: Long,
+    val courseId: Long,
+    val title: String,
+    val description: String = "",
+    val durationLabel: String = "",
+    val durationSeconds: Long = 0L,
+    val orderIndex: Int = 0,
+    val hasVideo: Boolean = true,
+    val documents: List<StudyDocument> = emptyList(),
+    val isPreview: Boolean = false,
+    val previewKey: String? = null
+)
+
+data class LessonBookmark(
+    val lessonId: Long,
+    val courseId: Long? = null,
+    val chapterId: Long? = null,
+    val lessonTitle: String,
+    val courseTitle: String = "",
+    val createdAt: String? = null
+)
+
+data class PlaybackMedia(
+    val lessonId: Long?,
+    val previewKey: String? = null,
+    val title: String,
+    val subtitle: String,
+    val streamUrl: String,
+    val headers: Map<String, String> = emptyMap(),
+    val expiresAt: String? = null,
+    val isHls: Boolean,
+    val isSamplePreview: Boolean = false,
+    val authorizationGeneration: Int = 1
+)
+
+sealed interface PlaybackAuthorizationResult {
+    data class Ready(val media: PlaybackMedia) : PlaybackAuthorizationResult
+    data class Preparing(
+        val retryAfterSeconds: Long,
+        val message: String
+    ) : PlaybackAuthorizationResult
+    data class PendingIntegration(val message: String) : PlaybackAuthorizationResult
+    data class Unavailable(val message: String) : PlaybackAuthorizationResult
+    data class AccessDenied(val message: String) : PlaybackAuthorizationResult
+    data class SessionExpired(val message: String) : PlaybackAuthorizationResult
+    data class NetworkError(val message: String) : PlaybackAuthorizationResult
+}
+
+data class WatchProgress(
+    val lessonId: Long?,
+    val previewKey: String? = null,
+    val courseId: Long,
+    val lessonTitle: String,
+    val courseTitle: String,
+    val positionMs: Long,
+    val durationMs: Long,
+    val completed: Boolean = false,
+    val updatedAtMs: Long,
+    val isSyncedFromServer: Boolean = false
+) {
+    val storageKey: String
+        get() = previewKey ?: "lesson_${lessonId ?: 0L}"
+
+    val positionSeconds: Long
+        get() = (positionMs / 1000L).coerceAtLeast(0L)
+
+    val progressFraction: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+enum class AppThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
+enum class AppLanguage(val code: String, val displayName: String) {
+    ENGLISH("en", "English"),
+    BANGLA("bn", "বাংলা")
+}

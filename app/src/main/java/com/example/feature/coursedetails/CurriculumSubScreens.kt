@@ -1,0 +1,797 @@
+package com.example.feature.coursedetails
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircleFilled
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import com.example.core.common.AppResult
+import com.example.core.common.ErrorKind
+import com.example.core.common.LocalAppStrings
+import com.example.core.designsystem.components.EmptyStateView
+import com.example.core.designsystem.components.ErrorStateView
+import com.example.core.designsystem.components.PreviewBanner
+import com.example.core.designsystem.components.SectionHeader
+import com.example.domain.model.Chapter
+import com.example.domain.model.DocumentType
+import com.example.domain.model.VideoLesson
+import com.example.domain.repository.CurriculumRepository
+import com.example.domain.repository.LessonBookmarkRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class ChaptersUiState(
+    val isLoading: Boolean = true,
+    val chapters: List<Chapter> = emptyList(),
+    val errorMessage: String? = null,
+    val errorKind: ErrorKind = ErrorKind.UNKNOWN
+)
+
+data class LessonsUiState(
+    val isLoading: Boolean = true,
+    val lessons: List<VideoLesson> = emptyList(),
+    val errorMessage: String? = null,
+    val errorKind: ErrorKind = ErrorKind.UNKNOWN
+)
+
+data class LessonDetailUiState(
+    val isLoading: Boolean = true,
+    val lesson: VideoLesson? = null,
+    val errorMessage: String? = null,
+    val errorKind: ErrorKind = ErrorKind.UNKNOWN
+)
+
+@HiltViewModel
+class CurriculumBrowserViewModel @Inject constructor(
+    private val curriculumRepository: CurriculumRepository,
+    private val lessonBookmarkRepository: LessonBookmarkRepository
+) : ViewModel() {
+
+    private val _chaptersState = MutableStateFlow(ChaptersUiState())
+    val chaptersState: StateFlow<ChaptersUiState> = _chaptersState.asStateFlow()
+
+    private val _lessonsState = MutableStateFlow(LessonsUiState())
+    val lessonsState: StateFlow<LessonsUiState> = _lessonsState.asStateFlow()
+
+    private val _lessonDetailState = MutableStateFlow(LessonDetailUiState())
+    val lessonDetailState: StateFlow<LessonDetailUiState> = _lessonDetailState.asStateFlow()
+
+    val bookmarkedLessonIds: StateFlow<Set<Long>> = lessonBookmarkRepository.bookmarkedLessonIds
+
+    fun loadChapters(subjectId: Long) {
+        viewModelScope.launch {
+            _chaptersState.update { it.copy(isLoading = true, errorMessage = null) }
+            when (val result = curriculumRepository.getSubjectChapters(subjectId)) {
+                is AppResult.Success -> {
+                    _chaptersState.value = ChaptersUiState(isLoading = false, chapters = result.data)
+                }
+                is AppResult.Error -> {
+                    _chaptersState.value = ChaptersUiState(
+                        isLoading = false,
+                        errorMessage = result.message,
+                        errorKind = result.kind
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadLessons(chapterId: Long, courseId: Long) {
+        viewModelScope.launch {
+            _lessonsState.update { it.copy(isLoading = true, errorMessage = null) }
+            lessonBookmarkRepository.refreshLessonBookmarks()
+            when (val result = curriculumRepository.getChapterLessons(chapterId, courseId)) {
+                is AppResult.Success -> {
+                    _lessonsState.value = LessonsUiState(isLoading = false, lessons = result.data)
+                }
+                is AppResult.Error -> {
+                    _lessonsState.value = LessonsUiState(
+                        isLoading = false,
+                        errorMessage = result.message,
+                        errorKind = result.kind
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadLessonDetail(lessonId: Long, courseId: Long, chapterId: Long) {
+        viewModelScope.launch {
+            _lessonDetailState.update { it.copy(isLoading = true, errorMessage = null) }
+            lessonBookmarkRepository.refreshLessonBookmarks()
+            when (
+                val result = curriculumRepository.getLessonDetail(
+                    lessonId = lessonId,
+                    fallbackCourseId = courseId,
+                    fallbackChapterId = chapterId
+                )
+            ) {
+                is AppResult.Success -> {
+                    _lessonDetailState.value = LessonDetailUiState(isLoading = false, lesson = result.data)
+                }
+                is AppResult.Error -> {
+                    val message = if (result.kind == ErrorKind.NOT_FOUND) {
+                        "This lesson was not found or is currently unavailable."
+                    } else {
+                        result.message
+                    }
+                    _lessonDetailState.value = LessonDetailUiState(
+                        isLoading = false,
+                        errorMessage = message,
+                        errorKind = result.kind
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleLessonBookmark(lesson: VideoLesson, courseTitle: String) {
+        viewModelScope.launch {
+            lessonBookmarkRepository.toggleLessonBookmark(
+                lessonId = lesson.id,
+                lessonTitle = lesson.title,
+                courseId = lesson.courseId,
+                courseTitle = courseTitle
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SubjectDetailsScreen(
+    courseId: Long,
+    subjectId: Long,
+    subjectTitle: String,
+    courseTitle: String,
+    onNavigateBack: () -> Unit,
+    onChapterClick: (courseId: Long, subjectId: Long, chapterId: Long, chapterTitle: String, courseTitle: String) -> Unit,
+    viewModel: CurriculumBrowserViewModel = hiltViewModel()
+) {
+    val state by viewModel.chaptersState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(subjectId) {
+        viewModel.loadChapters(subjectId)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = subjectTitle.ifBlank { "Subject" },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("subject_back_button")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Navigate back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+            )
+        }
+    ) { innerPadding ->
+        when {
+            state.isLoading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+            state.errorMessage != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ErrorStateView(
+                        message = state.errorMessage.orEmpty(),
+                        errorKind = state.errorKind,
+                        onRetry = { viewModel.loadChapters(subjectId) }
+                    )
+                }
+            }
+            state.chapters.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EmptyStateView(
+                        icon = Icons.Rounded.FolderOpen,
+                        title = "No chapters available",
+                        subtitle = "Chapters will appear here once published and accessible for your enrollment."
+                    )
+                }
+            }
+            else -> {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(state.chapters, key = { it.id }) { chapter ->
+                        ChapterCard(
+                            chapter = chapter,
+                            onClick = {
+                                onChapterClick(courseId, subjectId, chapter.id, chapter.title, courseTitle)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChapterCard(
+    chapter: Chapter,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("chapter_card_${chapter.id}")
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Surface(
+                modifier = Modifier.size(46.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.FolderOpen,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = chapter.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (chapter.description.isNotBlank()) {
+                    Text(
+                        text = chapter.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                chapter.lessonCount?.let { count ->
+                    Text(
+                        text = "$count lesson${if (count == 1) "" else "s"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChapterDetailsScreen(
+    courseId: Long,
+    chapterId: Long,
+    chapterTitle: String,
+    courseTitle: String,
+    onNavigateBack: () -> Unit,
+    onLessonClick: (lessonId: Long, courseId: Long, chapterId: Long, courseTitle: String) -> Unit,
+    onPlayLesson: (lessonId: Long, courseId: Long, lessonTitle: String, courseTitle: String) -> Unit,
+    viewModel: CurriculumBrowserViewModel = hiltViewModel()
+) {
+    val state by viewModel.lessonsState.collectAsStateWithLifecycle()
+    val bookmarkedLessonIds by viewModel.bookmarkedLessonIds.collectAsStateWithLifecycle()
+
+    LaunchedEffect(chapterId) {
+        viewModel.loadLessons(chapterId, courseId)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = chapterTitle.ifBlank { "Chapter" },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("chapter_back_button")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Navigate back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+            )
+        }
+    ) { innerPadding ->
+        when {
+            state.isLoading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+            state.errorMessage != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ErrorStateView(
+                        message = state.errorMessage.orEmpty(),
+                        errorKind = state.errorKind,
+                        onRetry = { viewModel.loadLessons(chapterId, courseId) }
+                    )
+                }
+            }
+            state.lessons.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EmptyStateView(
+                        icon = Icons.Rounded.VideoLibrary,
+                        title = "No lessons available",
+                        subtitle = "Lessons in this chapter will appear here when published and accessible."
+                    )
+                }
+            }
+            else -> {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item(key = "lessons_header") {
+                        SectionHeader(title = "Lessons")
+                    }
+                    items(state.lessons, key = { it.id }) { lesson ->
+                        VideoLessonRow(
+                            lesson = lesson,
+                            isBookmarked = lesson.id in bookmarkedLessonIds,
+                            onClick = { onLessonClick(lesson.id, courseId, chapterId, courseTitle) },
+                            onPlayClick = { onPlayLesson(lesson.id, courseId, lesson.title, courseTitle) },
+                            onBookmarkToggle = { viewModel.toggleLessonBookmark(lesson, courseTitle) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoLessonRow(
+    lesson: VideoLesson,
+    isBookmarked: Boolean,
+    onClick: () -> Unit,
+    onPlayClick: () -> Unit,
+    onBookmarkToggle: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lesson_row_${lesson.id}")
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clickable(onClick = onPlayClick),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Play lesson",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = lesson.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val meta = buildList {
+                    if (lesson.durationLabel.isNotBlank()) add(lesson.durationLabel)
+                    if (lesson.documents.isNotEmpty()) {
+                        add("${lesson.documents.size} doc${if (lesson.documents.size == 1) "" else "s"}")
+                    }
+                }.joinToString(" • ").ifBlank { "Lesson #${lesson.id}" }
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onBookmarkToggle,
+                modifier = Modifier.testTag("lesson_bookmark_button_${lesson.id}")
+            ) {
+                Icon(
+                    imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                    contentDescription = if (isBookmarked) "Remove lesson bookmark" else "Bookmark lesson",
+                    tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LessonDetailsScreen(
+    lessonId: Long,
+    courseId: Long,
+    chapterId: Long,
+    courseTitle: String,
+    onNavigateBack: () -> Unit,
+    onPlayLesson: (lessonId: Long, courseId: Long, lessonTitle: String, courseTitle: String) -> Unit,
+    onDocumentClick: (lessonId: Long, title: String, type: String, summary: String) -> Unit,
+    viewModel: CurriculumBrowserViewModel = hiltViewModel()
+) {
+    val state by viewModel.lessonDetailState.collectAsStateWithLifecycle()
+    val bookmarkedIds by viewModel.bookmarkedLessonIds.collectAsStateWithLifecycle()
+    val isBookmarked = lessonId in bookmarkedIds
+
+    LaunchedEffect(lessonId) {
+        viewModel.loadLessonDetail(lessonId, courseId, chapterId)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = state.lesson?.title ?: "Lesson",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("lesson_detail_back_button")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Navigate back")
+                    }
+                },
+                actions = {
+                    state.lesson?.let { lesson ->
+                        IconButton(
+                            onClick = { viewModel.toggleLessonBookmark(lesson, courseTitle) },
+                            modifier = Modifier.testTag("lesson_detail_bookmark_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = "Toggle synced lesson bookmark",
+                                tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+            )
+        }
+    ) { innerPadding ->
+        when {
+            state.isLoading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+            state.errorMessage != null || state.lesson == null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ErrorStateView(
+                        message = state.errorMessage ?: "Lesson unavailable.",
+                        errorKind = state.errorKind,
+                        onRetry = { viewModel.loadLessonDetail(lessonId, courseId, chapterId) }
+                    )
+                }
+            }
+            else -> {
+                val lesson = state.lesson!!
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentPadding = PaddingValues(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    item(key = "lesson_header_card") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = lesson.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (lesson.durationLabel.isNotBlank()) {
+                                    Text(
+                                        text = "Duration: ${lesson.durationLabel}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (lesson.description.isNotBlank()) {
+                                    Text(
+                                        text = lesson.description,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        onPlayLesson(
+                                            lesson.id,
+                                            lesson.courseId.takeIf { it > 0L } ?: courseId,
+                                            lesson.title,
+                                            courseTitle
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("lesson_detail_play_button")
+                                ) {
+                                    Icon(Icons.Rounded.PlayCircleFilled, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(text = "Play Lesson")
+                                }
+                            }
+                        }
+                    }
+
+                    if (lesson.documents.isNotEmpty()) {
+                        item(key = "docs_header") {
+                            SectionHeader(title = "Documents & Sheets")
+                        }
+                        item(key = "docs_delivery_notice") {
+                            PreviewBanner(
+                                text = "Document metadata is synced from the syllabus. Authorized file download/viewing is pending on the backend."
+                            )
+                        }
+                        items(lesson.documents, key = { it.id }) { doc ->
+                            StudyDocumentRow(
+                                document = doc,
+                                onClick = {
+                                    onDocumentClick(
+                                        lesson.id,
+                                        doc.title,
+                                        doc.type.name,
+                                        doc.summary
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DocumentViewerScreen(
+    lessonId: Long,
+    documentTitle: String,
+    documentType: String,
+    summary: String,
+    onNavigateBack: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val isPdf = documentType == DocumentType.PDF_DOCUMENT.name
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = documentTitle.ifBlank { strings.documentsTab },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("document_back_button")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Navigate back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                PreviewBanner(
+                    text = "Showing document metadata for Lesson #$lessonId. Authorized file delivery is not yet enabled on the Worker."
+                )
+            }
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier.size(52.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isPdf) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isPdf) Icons.Rounded.PictureAsPdf else Icons.Rounded.Description,
+                                        contentDescription = null,
+                                        tint = if (isPdf) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (isPdf) strings.pdfDocument else strings.lectureSheet,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            text = documentTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = summary.ifBlank {
+                                "File metadata is available; download and inline preview will activate once authorized file delivery ships."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

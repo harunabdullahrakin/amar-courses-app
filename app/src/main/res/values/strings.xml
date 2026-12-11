@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Amar Courses</string>
+    <string name="tagline">Learn faster. Achieve more.</string>
+    <string name="continue_with_google">Continue with Google</string>
+    <string name="browse_public_courses">Browse Public Courses</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_my_courses">My Courses</string>
+    <string name="nav_saved">Saved</string>
+    <string name="nav_profile">Profile</string>
+    <string name="cd_app_logo">Amar Courses emblem</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_search">Search courses</string>
+    <string name="cd_bookmark">Bookmark course</string>
+    <string name="cd_play_lesson">Play lesson</string>
+    <string name="cd_fullscreen">Toggle fullscreen</string>
+    <string name="cd_course_thumbnail">Course thumbnail</string>
+    <string name="cd_profile_avatar">User profile avatar</string>
+</resources>

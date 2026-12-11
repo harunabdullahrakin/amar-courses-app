@@ -1,0 +1,554 @@
+package com.example.feature.home
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.common.LocalAppStrings
+import com.example.core.designsystem.components.CompactFeaturedCourseCard
+import com.example.core.designsystem.components.EmptyStateView
+import com.example.core.designsystem.components.EnrolledCourseCard
+import com.example.core.designsystem.components.ErrorStateView
+import com.example.core.designsystem.components.HorizontalCourseSkeletonRow
+import com.example.core.designsystem.components.SectionHeader
+import com.example.core.designsystem.components.UserAvatar
+import com.example.core.designsystem.theme.Amber400
+import com.example.core.designsystem.theme.Teal600
+import com.example.core.designsystem.theme.Teal900
+import com.example.core.designsystem.theme.Teal950
+import com.example.domain.model.AppLanguage
+import com.example.domain.model.ProviderCategory
+import com.example.domain.model.WatchProgress
+import java.time.LocalTime
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    language: AppLanguage,
+    onCourseClick: (Long) -> Unit,
+    onSeeAllCourses: () -> Unit,
+    onProviderClick: (slug: String, name: String) -> Unit,
+    onResumeLesson: (lessonId: Long, courseId: Long, lessonTitle: String, courseTitle: String, previewKey: String?) -> Unit,
+    onProfileClick: () -> Unit,
+    onSeeAllMyCourses: () -> Unit,
+    onOpenAskAi: () -> Unit,
+    viewModel: HomeViewModel = hiltViewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val user by viewModel.currentUser.collectAsStateWithLifecycle()
+    val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
+    val bookmarkedIds by viewModel.bookmarkedIds.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
+
+    val greetingPrefix = remember(strings) {
+        val hour = LocalTime.now().hour
+        when {
+            hour < 12 -> strings.greetingMorning
+            hour < 17 -> strings.greetingAfternoon
+            else -> strings.greetingEvening
+        }
+    }
+    val displayName = user?.name?.trim()?.split(" ")?.firstOrNull().orEmpty().ifBlank {
+        strings.guestLearner
+    }
+
+    PullToRefreshBox(
+        isRefreshing = uiState.isRefreshing,
+        onRefresh = viewModel::refresh,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .testTag("home_list"),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // Personalized Greeting + Profile Avatar
+            item(key = "header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "$greetingPrefix,",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    UserAvatar(
+                        name = user?.name ?: strings.appName,
+                        size = 46.dp,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .testTag("home_profile_avatar")
+                            .clickable(onClick = onProfileClick)
+                    )
+                }
+            }
+
+            // Compact Search input
+            item(key = "search") {
+                OutlinedTextField(
+                    value = uiState.searchQuery,
+                    onValueChange = viewModel::onSearchQueryChange,
+                    placeholder = { Text(text = strings.searchCoursesHint) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    trailingIcon = {
+                        if (uiState.searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear search"
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .testTag("home_search_input")
+                )
+            }
+
+            // Compact Interactive Gemini Tutor Quick-Launch Banner
+            item(key = "gemini_quick_banner") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            Brush.linearGradient(listOf(Teal950, Teal900, Teal600))
+                        )
+                        .clickable(onClick = onOpenAskAi)
+                        .testTag("home_ask_ai_banner")
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(44.dp),
+                            shape = RoundedCornerShape(13.dp),
+                            color = Color.White.copy(alpha = 0.14f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoGraph,
+                                    contentDescription = null,
+                                    tint = Amber400,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ask Gemini Interactive Tutor",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Plot live graphs, checkable steps & quick quizzes",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.82f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Open Gemini Tutor",
+                            tint = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                }
+            }
+
+            // Continue Watching section (synced GET /api/continue-watching + local fallback)
+            if (watchHistory.isNotEmpty()) {
+                item(key = "continue_watching_header") {
+                    SectionHeader(
+                        title = strings.continueWatching,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
+                item(key = "continue_watching_row") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(watchHistory.take(6), key = { it.storageKey }) { progress ->
+                            ContinueWatchingCard(
+                                progress = progress,
+                                onClick = {
+                                    onResumeLesson(
+                                        progress.lessonId ?: -1L,
+                                        progress.courseId,
+                                        progress.lessonTitle,
+                                        progress.courseTitle,
+                                        progress.previewKey
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Live Course Providers (GET /api/providers) with distinct loading, empty, and error states
+            item(key = "providers_section") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionHeader(
+                        title = strings.courseProviders,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                    when {
+                        uiState.isLoadingProviders -> {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(3) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .width(148.dp)
+                                            .height(106.dp),
+                                        shape = MaterialTheme.shapes.large,
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    ) {}
+                                }
+                            }
+                        }
+                        uiState.providersError != null && uiState.providers.isEmpty() -> {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                                    .testTag("providers_error_card"),
+                                shape = MaterialTheme.shapes.large,
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = uiState.providersError.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = viewModel::refresh) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(text = strings.retry)
+                                    }
+                                }
+                            }
+                        }
+                        uiState.providers.isEmpty() -> {
+                            Text(
+                                text = "No course providers published yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(horizontal = 20.dp)
+                                    .testTag("providers_empty_text")
+                            )
+                        }
+                        else -> {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(uiState.providers, key = { it.id }) { provider ->
+                                    ProviderCategoryCard(
+                                        provider = provider,
+                                        language = language,
+                                        onClick = { onProviderClick(provider.slug, provider.name) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Featured Courses (real /api/courses)
+            item(key = "featured_header") {
+                SectionHeader(
+                    title = strings.featuredCourses,
+                    actionText = strings.seeAll,
+                    onActionClick = onSeeAllCourses,
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
+            }
+
+            item(key = "featured_content") {
+                when {
+                    uiState.isLoading -> {
+                        HorizontalCourseSkeletonRow(
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    }
+                    uiState.coursesError != null && uiState.featuredCourses.isEmpty() -> {
+                        ErrorStateView(
+                            message = uiState.coursesError.orEmpty(),
+                            errorKind = uiState.coursesErrorKind,
+                            onRetry = viewModel::refresh
+                        )
+                    }
+                    uiState.filteredFeaturedCourses.isEmpty() -> {
+                        EmptyStateView(
+                            icon = Icons.Rounded.School,
+                            title = strings.noCoursesFound,
+                            subtitle = strings.searchCoursesHint
+                        )
+                    }
+                    else -> {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(uiState.filteredFeaturedCourses, key = { it.id }) { course ->
+                                CompactFeaturedCourseCard(
+                                    course = course,
+                                    isBookmarked = course.id in bookmarkedIds,
+                                    language = language,
+                                    onClick = { onCourseClick(course.id) },
+                                    onBookmarkToggle = { viewModel.toggleBookmark(course.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Enrolled Courses section (real /api/my-courses)
+            if (uiState.enrolledCourses.isNotEmpty()) {
+                item(key = "enrolled_header") {
+                    SectionHeader(
+                        title = strings.enrolledCourses,
+                        actionText = strings.seeAll,
+                        onActionClick = onSeeAllMyCourses,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
+                items(uiState.enrolledCourses.take(3), key = { "home_enrolled_${it.id}" }) { enrolled ->
+                    EnrolledCourseCard(
+                        course = enrolled,
+                        onClick = { onCourseClick(enrolled.id) },
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueWatchingCard(
+    progress: WatchProgress,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .width(260.dp)
+            .testTag("continue_watching_${progress.storageKey}")
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    modifier = Modifier.size(42.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = progress.lessonTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = progress.courseTitle.ifBlank {
+                            if (progress.isSyncedFromServer) "Synced progress" else "Local preview"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            LinearProgressIndicator(
+                progress = { progress.progressFraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProviderCategoryCard(
+    provider: ProviderCategory,
+    language: AppLanguage,
+    onClick: () -> Unit
+) {
+    val accent = Color(provider.accentHex)
+    val displayName = if (language == AppLanguage.BANGLA) provider.banglaName else provider.name
+
+    Card(
+        modifier = Modifier
+            .width(148.dp)
+            .testTag("provider_card_${provider.slug}")
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Brush.linearGradient(listOf(accent, accent.copy(alpha = 0.72f)))),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = provider.name.take(2).uppercase(),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White
+                )
+            }
+            Text(
+                text = displayName,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = provider.tagline,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

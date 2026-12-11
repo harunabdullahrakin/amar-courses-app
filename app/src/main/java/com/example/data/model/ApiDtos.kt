@@ -1,0 +1,494 @@
+package com.example.data.model
+
+import com.example.core.network.FlexBool
+import com.example.domain.model.Chapter
+import com.example.domain.model.Course
+import com.example.domain.model.DocumentType
+import com.example.domain.model.EnrolledCourse
+import com.example.domain.model.LessonBookmark
+import com.example.domain.model.ProviderCategory
+import com.example.domain.model.StudyDocument
+import com.example.domain.model.Subject
+import com.example.domain.model.User
+import com.example.domain.model.VideoLesson
+import com.example.domain.model.WatchProgress
+import com.squareup.moshi.Json
+import com.squareup.moshi.JsonClass
+import java.time.Instant
+import java.util.Locale
+
+@JsonClass(generateAdapter = true)
+data class GoogleAuthRequestDto(
+    @Json(name = "id_token") val idToken: String
+)
+
+@JsonClass(generateAdapter = true)
+data class UserDto(
+    @Json(name = "id") val id: String,
+    @Json(name = "name") val name: String? = null,
+    @Json(name = "email") val email: String? = null,
+    @Json(name = "role") val role: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GoogleAuthResponseDto(
+    @Json(name = "success") val success: Boolean = false,
+    @Json(name = "token") val token: String? = null,
+    @Json(name = "expires_at") val expiresAt: String? = null,
+    @Json(name = "user") val user: UserDto? = null,
+    @Json(name = "error") val error: String? = null,
+    @Json(name = "message") val message: String? = null
+)
+
+/**
+ * Flexible DTO for GET /api/auth/me supporting either `{ "success": true, "user": {...} }`
+ * or top-level user properties.
+ */
+@JsonClass(generateAdapter = true)
+data class MeResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "user") val user: UserDto? = null,
+    @Json(name = "id") val id: String? = null,
+    @Json(name = "name") val name: String? = null,
+    @Json(name = "email") val email: String? = null,
+    @Json(name = "role") val role: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class LogoutResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "message") val message: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ProviderDto(
+    @Json(name = "id") val id: Long,
+    @Json(name = "slug") val slug: String? = null,
+    @Json(name = "name") val name: String? = null,
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "description") val description: String? = null,
+    @Json(name = "logo_url") val logoUrl: String? = null,
+    @Json(name = "course_count") val courseCount: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ProvidersResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "count") val count: Int? = null,
+    @Json(name = "providers") val providers: List<ProviderDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CourseDto(
+    @Json(name = "id") val id: Long,
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "description") val description: String? = null,
+    @Json(name = "thumbnail_url") val thumbnailUrl: String? = null,
+    @Json(name = "price_paisa") val pricePaisa: Long? = null,
+    @Json(name = "provider_id") val providerId: Long? = null,
+    @Json(name = "provider_slug") val providerSlug: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CoursesListResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "count") val count: Int? = null,
+    @Json(name = "provider") val provider: ProviderDto? = null,
+    @Json(name = "courses") val courses: List<CourseDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CourseDetailsResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "course") val course: CourseDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class EnrolledCourseDto(
+    @Json(name = "id") val id: Long,
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "description") val description: String? = null,
+    @Json(name = "thumbnail_url") val thumbnailUrl: String? = null,
+    @Json(name = "expires_at") val expiresAt: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class MyCoursesResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "courses") val courses: List<EnrolledCourseDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class SubjectDto(
+    @Json(name = "id") val id: Long,
+    @Json(name = "course_id") val courseId: Long? = null,
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "name") val name: String? = null,
+    @Json(name = "description") val description: String? = null,
+    @Json(name = "order_index") val orderIndex: Int? = null,
+    @Json(name = "sort_order") val sortOrder: Int? = null,
+    @Json(name = "position") val position: Int? = null,
+    @Json(name = "chapter_count") val chapterCount: Int? = null,
+    @Json(name = "lesson_count") val lessonCount: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class SubjectsResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "count") val count: Int? = null,
+    @Json(name = "subjects") val subjects: List<SubjectDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ChapterDto(
+    @Json(name = "id") val id: Long,
+    @Json(name = "subject_id") val subjectId: Long? = null,
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "name") val name: String? = null,
+    @Json(name = "description") val description: String? = null,
+    @Json(name = "order_index") val orderIndex: Int? = null,
+    @Json(name = "sort_order") val sortOrder: Int? = null,
+    @Json(name = "position") val position: Int? = null,
+    @Json(name = "lesson_count") val lessonCount: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ChaptersResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "count") val count: Int? = null,
+    @Json(name = "chapters") val chapters: List<ChapterDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class LessonDocumentDto(
+    @Json(name = "id") val id: String? = null,
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "name") val name: String? = null,
+    @Json(name = "file_name") val fileName: String? = null,
+    @Json(name = "type") val type: String? = null,
+    @Json(name = "mime_type") val mimeType: String? = null,
+    @Json(name = "pages") val pages: Int? = null,
+    @Json(name = "file_size") val fileSize: String? = null,
+    @Json(name = "summary") val summary: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class LessonDto(
+    @Json(name = "id") val id: Long,
+    @Json(name = "chapter_id") val chapterId: Long? = null,
+    @Json(name = "course_id") val courseId: Long? = null,
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "name") val name: String? = null,
+    @Json(name = "description") val description: String? = null,
+    @Json(name = "duration_seconds") val durationSeconds: Long? = null,
+    @Json(name = "duration") val duration: Long? = null,
+    @Json(name = "order_index") val orderIndex: Int? = null,
+    @Json(name = "sort_order") val sortOrder: Int? = null,
+    @Json(name = "position") val position: Int? = null,
+    @Json(name = "has_video") val hasVideo: FlexBool? = null,
+    @Json(name = "document_title") val documentTitle: String? = null,
+    @Json(name = "lecture_sheet_title") val lectureSheetTitle: String? = null,
+    @Json(name = "pdf_title") val pdfTitle: String? = null,
+    @Json(name = "file_name") val fileName: String? = null,
+    @Json(name = "file_size") val fileSize: String? = null,
+    @Json(name = "documents") val documents: List<LessonDocumentDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class LessonsResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "count") val count: Int? = null,
+    @Json(name = "lessons") val lessons: List<LessonDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class LessonDetailResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "lesson") val lesson: LessonDto? = null,
+    @Json(name = "documents") val documents: List<LessonDocumentDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class BookmarkLessonRequestDto(
+    @Json(name = "lesson_id") val lessonId: Long
+)
+
+@JsonClass(generateAdapter = true)
+data class LessonBookmarkDto(
+    @Json(name = "lesson_id") val lessonId: Long,
+    @Json(name = "course_id") val courseId: Long? = null,
+    @Json(name = "chapter_id") val chapterId: Long? = null,
+    @Json(name = "lesson_title") val lessonTitle: String? = null,
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "course_title") val courseTitle: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class BookmarksResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "count") val count: Int? = null,
+    @Json(name = "bookmarks") val bookmarks: List<LessonBookmarkDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class BookmarkMutationResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "message") val message: String? = null,
+    @Json(name = "error") val error: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class WatchProgressRequestDto(
+    @Json(name = "lesson_id") val lessonId: Long,
+    @Json(name = "position_seconds") val positionSeconds: Long,
+    @Json(name = "completed") val completed: Boolean
+)
+
+@JsonClass(generateAdapter = true)
+data class WatchProgressMutationResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "message") val message: String? = null,
+    @Json(name = "error") val error: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ContinueWatchingItemDto(
+    @Json(name = "lesson_id") val lessonId: Long,
+    @Json(name = "course_id") val courseId: Long? = null,
+    @Json(name = "chapter_id") val chapterId: Long? = null,
+    @Json(name = "lesson_title") val lessonTitle: String? = null,
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "course_title") val courseTitle: String? = null,
+    @Json(name = "position_seconds") val positionSeconds: Long? = null,
+    @Json(name = "duration_seconds") val durationSeconds: Long? = null,
+    @Json(name = "completed") val completed: FlexBool? = null,
+    @Json(name = "updated_at") val updatedAt: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ContinueWatchingResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "count") val count: Int? = null,
+    @Json(name = "items") val items: List<ContinueWatchingItemDto>? = null,
+    @Json(name = "continue_watching") val continueWatching: List<ContinueWatchingItemDto>? = null,
+    @Json(name = "lessons") val lessons: List<ContinueWatchingItemDto>? = null,
+    @Json(name = "progress") val progress: List<ContinueWatchingItemDto>? = null
+) {
+    fun resolvedItems(): List<ContinueWatchingItemDto> =
+        items ?: continueWatching ?: lessons ?: progress ?: emptyList()
+}
+
+@JsonClass(generateAdapter = true)
+data class LessonPlayResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "status") val status: String? = null,
+    @Json(name = "url") val url: String? = null,
+    @Json(name = "headers") val headers: Map<String, String>? = null,
+    @Json(name = "expires_at") val expiresAt: String? = null,
+    @Json(name = "retry_after_seconds") val retryAfterSeconds: Long? = null,
+    @Json(name = "error") val error: String? = null,
+    @Json(name = "message") val message: String? = null
+)
+
+fun UserDto.toDomain(): User = User(
+    id = id,
+    name = name?.takeIf { it.isNotBlank() } ?: "Student",
+    email = email.orEmpty(),
+    role = role?.takeIf { it.isNotBlank() } ?: "student"
+)
+
+fun MeResponseDto.toDomainUser(): User? {
+    if (user != null) return user.toDomain()
+    val resolvedId = id ?: return null
+    return User(
+        id = resolvedId,
+        name = name?.takeIf { it.isNotBlank() } ?: "Student",
+        email = email.orEmpty(),
+        role = role?.takeIf { it.isNotBlank() } ?: "student"
+    )
+}
+
+private val PROVIDER_ACCENT_PALETTE = listOf(
+    0xFF0D9488L,
+    0xFFD97706L,
+    0xFF059669L,
+    0xFFEA580CL,
+    0xFF0284C7L
+)
+
+fun ProviderDto.toDomain(index: Int = 0): ProviderCategory {
+    val resolvedName = name?.takeIf { it.isNotBlank() }
+        ?: title?.takeIf { it.isNotBlank() }
+        ?: "Provider #$id"
+    val resolvedSlug = slug?.takeIf { it.isNotBlank() }
+        ?: resolvedName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "-").trim('-')
+    val accent = PROVIDER_ACCENT_PALETTE[(id.toInt().let { if (it < 0) -it else it } + index) % PROVIDER_ACCENT_PALETTE.size]
+    return ProviderCategory(
+        id = id,
+        slug = resolvedSlug,
+        name = resolvedName,
+        banglaName = resolvedName,
+        tagline = description?.takeIf { it.isNotBlank() } ?: "Courses by $resolvedName",
+        logoUrl = logoUrl?.takeIf { it.isNotBlank() },
+        accentHex = accent,
+        courseCount = courseCount,
+        isPreview = false
+    )
+}
+
+fun CourseDto.toDomain(): Course = Course(
+    id = id,
+    title = title?.takeIf { it.isNotBlank() } ?: "Untitled Course",
+    description = description.orEmpty(),
+    thumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() },
+    pricePaisa = pricePaisa ?: 0L,
+    providerId = providerId,
+    providerSlug = providerSlug
+)
+
+fun EnrolledCourseDto.toDomain(): EnrolledCourse = EnrolledCourse(
+    id = id,
+    title = title?.takeIf { it.isNotBlank() } ?: "Untitled Course",
+    description = description.orEmpty(),
+    thumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() },
+    expiresAt = expiresAt?.takeIf { it.isNotBlank() }
+)
+
+fun SubjectDto.toDomain(fallbackCourseId: Long): Subject = Subject(
+    id = id,
+    courseId = courseId ?: fallbackCourseId,
+    title = title?.takeIf { it.isNotBlank() }
+        ?: name?.takeIf { it.isNotBlank() }
+        ?: "Subject #$id",
+    description = description.orEmpty(),
+    orderIndex = orderIndex ?: sortOrder ?: position ?: 0,
+    chapterCount = chapterCount,
+    lessonCount = lessonCount,
+    isPreview = false
+)
+
+fun ChapterDto.toDomain(fallbackSubjectId: Long): Chapter = Chapter(
+    id = id,
+    subjectId = subjectId ?: fallbackSubjectId,
+    title = title?.takeIf { it.isNotBlank() }
+        ?: name?.takeIf { it.isNotBlank() }
+        ?: "Chapter #$id",
+    description = description.orEmpty(),
+    orderIndex = orderIndex ?: sortOrder ?: position ?: 0,
+    lessonCount = lessonCount,
+    isPreview = false
+)
+
+fun LessonDocumentDto.toDomain(lessonId: Long, index: Int): StudyDocument {
+    val resolvedTitle = title?.takeIf { it.isNotBlank() }
+        ?: name?.takeIf { it.isNotBlank() }
+        ?: fileName?.takeIf { it.isNotBlank() }
+        ?: "Document ${index + 1}"
+    val typeStr = (type ?: mimeType ?: fileName).orEmpty().lowercase(Locale.US)
+    val docType = if ("pdf" in typeStr) DocumentType.PDF_DOCUMENT else DocumentType.LECTURE_SHEET
+    return StudyDocument(
+        id = id?.takeIf { it.isNotBlank() } ?: "lesson_${lessonId}_doc_$index",
+        lessonId = lessonId,
+        title = resolvedTitle,
+        type = docType,
+        pagesCount = pages,
+        fileSizeLabel = fileSize?.takeIf { it.isNotBlank() },
+        summary = summary?.takeIf { it.isNotBlank() }
+            ?: "Document metadata from course syllabus. Authorized file delivery is pending on the backend.",
+        deliveryPending = true,
+        isPreview = false
+    )
+}
+
+fun LessonDto.toDomain(
+    fallbackCourseId: Long,
+    fallbackChapterId: Long,
+    extraDocuments: List<LessonDocumentDto>? = null
+): VideoLesson {
+    val sec = (durationSeconds ?: duration ?: 0L).coerceAtLeast(0L)
+    val docsFromArray = (documents.orEmpty() + extraDocuments.orEmpty())
+        .mapIndexed { idx, dto -> dto.toDomain(id, idx) }
+    val synthesizedDocs = buildList {
+        addAll(docsFromArray)
+        val inlineDocTitle = documentTitle?.takeIf { it.isNotBlank() }
+            ?: lectureSheetTitle?.takeIf { it.isNotBlank() }
+            ?: pdfTitle?.takeIf { it.isNotBlank() }
+            ?: fileName?.takeIf { it.isNotBlank() }
+        if (isEmpty() && inlineDocTitle != null) {
+            val isPdf = pdfTitle != null || inlineDocTitle.lowercase(Locale.US).endsWith(".pdf")
+            add(
+                StudyDocument(
+                    id = "lesson_${id}_doc_meta",
+                    lessonId = id,
+                    title = inlineDocTitle,
+                    type = if (isPdf) DocumentType.PDF_DOCUMENT else DocumentType.LECTURE_SHEET,
+                    fileSizeLabel = fileSize?.takeIf { it.isNotBlank() },
+                    summary = "Document metadata linked to this lesson. Authorized file delivery is pending on the backend.",
+                    deliveryPending = true,
+                    isPreview = false
+                )
+            )
+        }
+    }
+
+    return VideoLesson(
+        id = id,
+        chapterId = chapterId ?: fallbackChapterId,
+        courseId = courseId ?: fallbackCourseId,
+        title = title?.takeIf { it.isNotBlank() }
+            ?: name?.takeIf { it.isNotBlank() }
+            ?: "Lesson #$id",
+        description = description.orEmpty(),
+        durationLabel = formatDurationSeconds(sec),
+        durationSeconds = sec,
+        orderIndex = orderIndex ?: sortOrder ?: position ?: 0,
+        hasVideo = hasVideo?.value ?: true,
+        documents = synthesizedDocs,
+        isPreview = false,
+        previewKey = null
+    )
+}
+
+fun LessonBookmarkDto.toDomain(): LessonBookmark = LessonBookmark(
+    lessonId = lessonId,
+    courseId = courseId,
+    chapterId = chapterId,
+    lessonTitle = lessonTitle?.takeIf { it.isNotBlank() }
+        ?: title?.takeIf { it.isNotBlank() }
+        ?: "Lesson #$lessonId",
+    courseTitle = courseTitle.orEmpty(),
+    createdAt = createdAt
+)
+
+fun ContinueWatchingItemDto.toDomain(): WatchProgress {
+    val updatedMs = updatedAt?.let { raw ->
+        runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull()
+    } ?: System.currentTimeMillis()
+    return WatchProgress(
+        lessonId = lessonId,
+        previewKey = null,
+        courseId = courseId ?: 0L,
+        lessonTitle = lessonTitle?.takeIf { it.isNotBlank() }
+            ?: title?.takeIf { it.isNotBlank() }
+            ?: "Lesson #$lessonId",
+        courseTitle = courseTitle.orEmpty(),
+        positionMs = (positionSeconds ?: 0L).coerceAtLeast(0L) * 1000L,
+        durationMs = (durationSeconds ?: 0L).coerceAtLeast(0L) * 1000L,
+        completed = completed?.value ?: false,
+        updatedAtMs = updatedMs,
+        isSyncedFromServer = true
+    )
+}
+
+fun formatDurationSeconds(totalSeconds: Long): String {
+    if (totalSeconds <= 0L) return ""
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}

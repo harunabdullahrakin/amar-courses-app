@@ -1,0 +1,6 @@
+{
+  "name": "Amar Courses",
+  "description": "Modern native Android educational platform for courses, enrolled lessons, video playback, and student learning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
