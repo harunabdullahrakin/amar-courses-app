@@ -14,9 +14,12 @@ import com.example.domain.model.AuthSession
 import com.example.domain.model.User
 import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.LessonBookmarkRepository
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import retrofit2.HttpException
 
 @Singleton
 class AuthRepositoryImpl @Inject constructor(
@@ -32,7 +35,7 @@ class AuthRepositoryImpl @Inject constructor(
     override suspend fun hasStoredSession(): Boolean {
         val session = sessionManager.loadSession() ?: return false
         if (session.token.isBlank()) {
-            sessionManager.clearSession()
+            sessionManager.clearSession(session.token)
             return false
         }
         return true
@@ -46,7 +49,7 @@ class AuthRepositoryImpl @Inject constructor(
             )
 
         if (DateFormatter.isExpired(session.expiresAt)) {
-            sessionManager.clearSession()
+            sessionManager.clearSession(session.token)
             return AppResult.Error(
                 message = "Session has expired. Please sign in again.",
                 kind = ErrorKind.UNAUTHORIZED
@@ -57,10 +60,10 @@ class AuthRepositoryImpl @Inject constructor(
             is AppResult.Success -> {
                 val user = result.data.toDomainUser()
                 if (user != null) {
-                    sessionManager.updateUser(user)
+                    sessionManager.updateUser(user, session.token)
                     AppResult.Success(user)
                 } else {
-                    sessionManager.clearSession()
+                    sessionManager.clearSession(session.token)
                     AppResult.Error(
                         message = "Invalid session response from server.",
                         kind = ErrorKind.UNAUTHORIZED
@@ -69,7 +72,7 @@ class AuthRepositoryImpl @Inject constructor(
             }
             is AppResult.Error -> {
                 if (result.kind == ErrorKind.UNAUTHORIZED) {
-                    sessionManager.clearSession()
+                    sessionManager.clearSession(session.token)
                 }
                 result
             }
@@ -96,8 +99,10 @@ class AuthRepositoryImpl @Inject constructor(
                         expiresAt = body.expiresAt,
                         user = user
                     )
-                    sessionManager.saveSession(session)
-                    AppResult.Success(session)
+                    safeApiCall {
+                        sessionManager.saveSession(session)
+                        session
+                    }
                 } else {
                     AppResult.Error(
                         message = body.error ?: body.message ?: "Authentication was rejected by server.",
@@ -105,20 +110,24 @@ class AuthRepositoryImpl @Inject constructor(
                     )
                 }
             }
-            is AppResult.Error -> result
+            is AppResult.Error -> when (result.httpCode) {
+                401 -> result.copy(message = "Amar Courses could not verify this Google sign-in. Try again.")
+                403 -> result.copy(message = "This account is suspended. Contact Amar Courses support.")
+                else -> result
+            }
         }
     }
 
     override suspend fun logout(): AppResult<Unit> {
-        val networkResult = safeApiCall {
-            apiService.logout()
-            Unit
+        return try {
+            safeApiCall {
+                val response = apiService.logout()
+                if (!response.isSuccessful && response.code() != 401) throw HttpException(response)
+                Unit
+            }
+        } finally {
+            withContext(NonCancellable) { clearLocalSession() }
         }
-        // Always revoke local credentials and in-memory playback/bookmark state regardless of network connectivity.
-        mediaAuthHeaderStore.clear()
-        lessonBookmarkRepository.clearLocalCache()
-        sessionManager.clearSession()
-        return networkResult
     }
 
     override suspend fun clearLocalSession() {

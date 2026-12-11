@@ -9,6 +9,7 @@ import com.example.domain.repository.BookmarkRepository
 import com.example.domain.usecase.GetProviderCoursesUseCase
 import com.example.domain.usecase.GetPublicCoursesUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -18,23 +19,30 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+enum class CourseFilter { ALL, FREE, SAVED }
+
 data class CoursesCatalogUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val query: String = "",
+    val filter: CourseFilter = CourseFilter.ALL,
     val courses: List<Course> = emptyList(),
     val errorMessage: String? = null,
     val errorKind: ErrorKind = ErrorKind.UNKNOWN
 ) {
-    val filteredCourses: List<Course>
-        get() {
-            val q = query.trim()
-            if (q.isEmpty()) return courses
-            return courses.filter {
-                it.title.contains(q, ignoreCase = true) ||
-                    it.description.contains(q, ignoreCase = true)
+    fun visibleCourses(savedIds: Set<Long>): List<Course> {
+        val queryTerms = query.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
+        return courses.filter { course ->
+            val matchesFilter = when (filter) {
+                CourseFilter.ALL -> true
+                CourseFilter.FREE -> course.pricePaisa == 0L
+                CourseFilter.SAVED -> course.id in savedIds
+            }
+            matchesFilter && queryTerms.all { term ->
+                course.title.contains(term, ignoreCase = true) || course.description.contains(term, ignoreCase = true)
             }
         }
+    }
 }
 
 @HiltViewModel
@@ -52,11 +60,13 @@ class CoursesCatalogViewModel @Inject constructor(
 
     private var activeProviderSlug: String? = null
     private var hasInitialized = false
+    private var loadJob: Job? = null
 
     fun loadForProvider(providerSlug: String?) {
         if (hasInitialized && activeProviderSlug == providerSlug) return
         hasInitialized = true
         activeProviderSlug = providerSlug
+        _uiState.update { it.copy(courses = emptyList(), query = "", filter = CourseFilter.ALL) }
         loadCourses(isRefresh = false)
     }
 
@@ -66,6 +76,14 @@ class CoursesCatalogViewModel @Inject constructor(
         _uiState.update { it.copy(query = value) }
     }
 
+    fun selectFilter(filter: CourseFilter) {
+        _uiState.update { it.copy(filter = filter) }
+    }
+
+    fun resetFilters() {
+        _uiState.update { it.copy(query = "", filter = CourseFilter.ALL) }
+    }
+
     fun toggleBookmark(courseId: Long) {
         viewModelScope.launch {
             bookmarkRepository.toggleBookmark(courseId)
@@ -73,7 +91,8 @@ class CoursesCatalogViewModel @Inject constructor(
     }
 
     private fun loadCourses(isRefresh: Boolean) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isLoading = !isRefresh && it.courses.isEmpty(),

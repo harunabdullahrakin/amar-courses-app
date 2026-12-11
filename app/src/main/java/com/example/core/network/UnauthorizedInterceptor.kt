@@ -20,11 +20,14 @@ class UnauthorizedInterceptor @Inject constructor(
         val request = chain.request()
         val response = chain.proceed(request)
 
-        if (response.code == 401) {
-            val path = request.url.encodedPath
-            val hadAuthHeader = request.header(ApiConstants.HEADER_AUTHORIZATION) != null
-            if (hadAuthHeader && !path.endsWith("/api/auth/google") && !path.endsWith("/api/auth/logout")) {
-                sessionManager.notifyUnauthorized()
+        val responseRequest = response.request
+        if (response.code == 401 && responseRequest.url.isHttps && responseRequest.url.host == ApiConstants.WORKER_HOST) {
+            val path = responseRequest.url.encodedPath
+            val bearer = responseRequest.header(ApiConstants.HEADER_AUTHORIZATION)
+            if (bearer?.startsWith(ApiConstants.BEARER_PREFIX) == true &&
+                path != "/api/auth/google" && path != "/api/auth/logout"
+            ) {
+                sessionManager.notifyUnauthorized(bearer.removePrefix(ApiConstants.BEARER_PREFIX))
             }
         }
         return response

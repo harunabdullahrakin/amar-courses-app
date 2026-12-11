@@ -2,6 +2,7 @@ package com.example.core.network
 
 import com.example.core.common.AppResult
 import com.example.core.common.ErrorKind
+import kotlinx.coroutines.CancellationException
 import retrofit2.HttpException
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -10,6 +11,8 @@ import java.net.UnknownHostException
 suspend inline fun <T> safeApiCall(crossinline block: suspend () -> T): AppResult<T> {
     return try {
         AppResult.Success(block())
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: HttpException) {
         val code = e.code()
         val kind = when (code) {

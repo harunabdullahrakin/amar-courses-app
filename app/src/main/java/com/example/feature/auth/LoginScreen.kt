@@ -223,7 +223,7 @@ fun LoginScreen(
                     }
                 }
 
-                AnimatedVisibility(visible = uiState.errorMessage != null) {
+                AnimatedVisibility(visible = uiState.errorMessage != null || uiState.isConfigMissing) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.medium,
@@ -241,7 +241,7 @@ fun LoginScreen(
                                 modifier = Modifier.padding(top = 1.dp)
                             )
                             Text(
-                                text = uiState.errorMessage.orEmpty(),
+                                text = uiState.errorMessage ?: "Google sign-in is unavailable in this build. You can still browse public courses.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
@@ -254,7 +254,7 @@ fun LoginScreen(
                 // Primary Google Sign-In button
                 Button(
                     onClick = { viewModel.signInWithGoogle(context) },
-                    enabled = !uiState.isLoading,
+                    enabled = !uiState.isLoading && !uiState.isConfigMissing,
                     shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,

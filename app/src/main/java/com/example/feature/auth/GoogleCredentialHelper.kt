@@ -13,6 +13,7 @@ import com.example.core.common.ErrorKind
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
+import kotlinx.coroutines.CancellationException
 import java.security.SecureRandom
 import android.util.Base64
 import javax.inject.Inject
@@ -41,20 +42,12 @@ class GoogleCredentialHelper @Inject constructor() {
             )
         }
 
-        val credentialManager = CredentialManager.create(activityContext)
-        val nonce = generateSecureNonce()
-
-        val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(
-            serverClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
-        )
-            .setNonce(nonce)
-            .build()
-
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(signInWithGoogleOption)
-            .build()
-
         return try {
+            val credentialManager = CredentialManager.create(activityContext)
+            val option = GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID.trim())
+                .setNonce(generateSecureNonce())
+                .build()
+            val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
             val result = credentialManager.getCredential(
                 context = activityContext,
                 request = request
@@ -76,6 +69,8 @@ class GoogleCredentialHelper @Inject constructor() {
                     kind = ErrorKind.UNKNOWN
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: GetCredentialCancellationException) {
             AppResult.Error(
                 message = "Sign-in cancelled.",
@@ -94,14 +89,13 @@ class GoogleCredentialHelper @Inject constructor() {
             )
         } catch (e: GetCredentialException) {
             AppResult.Error(
-                message = e.errorMessage?.toString()
-                    ?: "Google Sign-In failed. Ensure Google Play Services and SHA-1 OAuth configuration are ready.",
+                message = "Google sign-in couldn’t open. Check your Google account and Google Play Services, then try again.",
                 kind = ErrorKind.UNKNOWN,
                 cause = e
             )
         } catch (e: Exception) {
             AppResult.Error(
-                message = e.localizedMessage ?: "Unable to complete Google Sign-In.",
+                message = "Unable to complete Google sign-in. Please try again.",
                 kind = ErrorKind.UNKNOWN,
                 cause = e
             )

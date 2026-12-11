@@ -62,8 +62,10 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.R
 import com.example.core.common.CurrencyFormatter
+import com.example.core.common.DateFormatter
 import com.example.core.common.LocalAppStrings
 import com.example.core.designsystem.components.CourseCardSkeleton
 import com.example.core.designsystem.components.EmptyStateView
@@ -89,6 +91,7 @@ fun CourseDetailsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val bookmarkedIds by viewModel.bookmarkedIds.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
+    val isBangla = language == AppLanguage.BANGLA
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(courseId) {
@@ -213,11 +216,13 @@ fun CourseDetailsScreen(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                     )
                                 }
-                                Text(
-                                    text = "Course #${course.id}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (uiState.enrollment != null) {
+                                    Text(
+                                        text = if (isBangla) "ভর্তি আছেন" else "Enrolled",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
 
                             Text(
@@ -225,6 +230,13 @@ fun CourseDetailsScreen(
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
+                            DateFormatter.formatIsoDate(uiState.enrollment?.expiresAt)?.let { expiry ->
+                                Text(
+                                    text = if (isBangla) "$expiry পর্যন্ত অ্যাক্সেস" else "Access until $expiry",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -251,8 +263,7 @@ fun CourseDetailsScreen(
                                     )
                                 }
 
-                                // Explicitly labeled sample player preview (never substituted for real lessons)
-                                OutlinedButton(
+                                if (BuildConfig.DEBUG) OutlinedButton(
                                     onClick = {
                                         onPlaySamplePreview(
                                             course.id,
@@ -337,12 +348,23 @@ fun CourseDetailsScreen(
                                 }
                             }
                             uiState.subjects.isEmpty() -> {
-                                // HTTP 200 with empty array can mean either no subjects yet or course inaccessible/unenrolled
                                 item(key = "subjects_empty") {
+                                    val needsEnrollment = uiState.isEnrollmentKnown && uiState.enrollment == null
+                                    val hasEnrollment = uiState.enrollment != null
                                     EmptyStateView(
-                                        icon = Icons.AutoMirrored.Rounded.MenuBook,
-                                        title = "No accessible subjects",
-                                        subtitle = "Subjects appear here once you are enrolled and curriculum content is published."
+                                        icon = if (needsEnrollment) Icons.Rounded.Lock else Icons.AutoMirrored.Rounded.MenuBook,
+                                        title = when {
+                                            needsEnrollment -> if (isBangla) "ভর্তি প্রয়োজন" else "Enrollment required"
+                                            hasEnrollment -> if (isBangla) "এখনও কোনো বিষয় নেই" else "No subjects published yet"
+                                            else -> if (isBangla) "কোনো বিষয় পাওয়া যায়নি" else "No accessible subjects"
+                                        },
+                                        subtitle = when {
+                                            needsEnrollment -> if (isBangla) "অ্যাক্সেসের জন্য কোর্স প্রদানকারীর সঙ্গে যোগাযোগ করুন।" else "Contact the course provider for access."
+                                            hasEnrollment -> if (isBangla) "বিষয় প্রকাশিত হলে এখানে দেখা যাবে।" else "New subjects will appear here when published."
+                                            else -> if (isBangla) "আপনার অ্যাক্সেস আবার যাচাই করুন।" else "Refresh to check your course access again."
+                                        },
+                                        actionLabel = if (isBangla) "আবার দেখুন" else "Refresh",
+                                        onActionClick = { viewModel.loadCourse(courseId, forceRefresh = true) }
                                     )
                                 }
                             }
