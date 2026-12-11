@@ -16,4 +16,6 @@
 local.properties
 .env
 debug.keystore
+/app/src/debug/google-services.json
+/app/src/debug/res/values/staging_app_check.xml
 .android-preview/

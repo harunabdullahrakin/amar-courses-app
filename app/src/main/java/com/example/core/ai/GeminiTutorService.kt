@@ -1,11 +1,13 @@
 package com.example.core.ai
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.feature.aitutor.StructuredTutorAnswer
 import com.example.feature.aitutor.TutorPromptMode
 import com.example.feature.aitutor.parseStructuredTutorAnswer
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -17,6 +19,7 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -59,7 +62,9 @@ data class TutorReplyResult(
  * split-timeout failover to gemini-3.5-flash-lite (ThinkingLevel.MINIMAL).
  */
 @Singleton
-class GeminiTutorService @Inject constructor() {
+class GeminiTutorService @Inject constructor(@ApplicationContext private val context: Context) {
+
+    fun isConfigured(): Boolean = FirebaseApp.getApps(context).any { it.name == FirebaseApp.DEFAULT_APP_NAME }
 
     private val tutorResponseSchema: Schema by lazy {
         Schema.obj(

@@ -136,6 +136,10 @@ class AskGeminiViewModel @Inject constructor(
     ) {
         val current = _uiState.value
         if (current.isLoading) return
+        if (!geminiTutorService.isConfigured()) {
+            _uiState.update { it.copy(errorMessage = "The AI tutor is unavailable in this build. Install a build with Firebase set up to use it.") }
+            return
+        }
 
         val prompt = (overridePrompt ?: current.inputText).trim()
         val image = if (overridePrompt != null) overrideImage else current.attachedImage

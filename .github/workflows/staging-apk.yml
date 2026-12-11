@@ -49,6 +49,27 @@ jobs:
           umask 077
           printf '%s' "$STAGING_KEYSTORE_BASE64" | base64 --decode > debug.keystore
 
+      - name: Install staging Firebase configuration
+        env:
+          STAGING_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.STAGING_GOOGLE_SERVICES_JSON_BASE64 }}
+          STAGING_FIREBASE_RECAPTCHA_SITE_KEY: ${{ secrets.STAGING_FIREBASE_RECAPTCHA_SITE_KEY }}
+        run: |
+          if [[ -z "$STAGING_GOOGLE_SERVICES_JSON_BASE64" ]]; then
+            echo '::warning::Staging Firebase configuration is missing. The AI tutor will be unavailable.'
+            exit 0
+          fi
+          mkdir -p app/src/debug
+          printf '%s' "$STAGING_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/src/debug/google-services.json
+          jq -e 'any(.client[]; .client_info.android_client_info.package_name == "com.aistudio.amarcourses.xmkqvr.staging")' \
+            app/src/debug/google-services.json > /dev/null
+          if [[ ! "$STAGING_FIREBASE_RECAPTCHA_SITE_KEY" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo 'Invalid or missing staging reCAPTCHA site key for Firebase App Check'
+            exit 1
+          fi
+          mkdir -p app/src/debug/res/values
+          printf '<resources><string name="recaptcha_site_key" translatable="false">%s</string></resources>\n' \
+            "$STAGING_FIREBASE_RECAPTCHA_SITE_KEY" > app/src/debug/res/values/staging_app_check.xml
+
       - name: Build and verify staging APK
         run: |
           ./gradlew --no-daemon -PamarStaging=true \
