@@ -514,7 +514,7 @@ class VideoPlayerViewModel internal constructor(
 
     companion object {
         const val MAX_MEDIA_401_RENEWALS = 2
-        const val MAX_PREPARE_POLLS = 20
+        const val MAX_PREPARE_POLLS = 120
         const val PERIODIC_PROGRESS_SYNC_MS = 15_000L
         const val MIN_PROGRESS_DELTA_SECONDS = 5L
     }

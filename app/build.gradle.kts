@@ -10,6 +10,8 @@ plugins {
   alias(libs.plugins.hilt.android)
 }
 
+val useStagingWorker = providers.gradleProperty("amarStaging").map { it == "true" }.orElse(false)
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -22,6 +24,7 @@ android {
     versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    buildConfigField("boolean", "USE_STAGING_WORKER", "false")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -52,6 +55,7 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      buildConfigField("boolean", "USE_STAGING_WORKER", useStagingWorker.get().toString())
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")

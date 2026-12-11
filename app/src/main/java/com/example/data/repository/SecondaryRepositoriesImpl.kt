@@ -29,11 +29,13 @@ import com.example.domain.repository.LessonBookmarkRepository
 import com.example.domain.repository.PlaybackRepository
 import com.example.domain.repository.UserPreferencesRepository
 import com.squareup.moshi.Moshi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import java.util.Locale
 import javax.inject.Inject
@@ -240,6 +242,8 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
 
         val response = try {
             apiService.requestLessonPlayback(lessonId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: IOException) {
             return PlaybackAuthorizationResult.NetworkError(
                 "Network error while requesting playback authorization. Please check your connection."
@@ -256,12 +260,21 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
         return when (code) {
             200 -> {
                 val streamUrl = body?.url?.trim().orEmpty()
-                if (streamUrl.isBlank()) {
+                val url = streamUrl.toHttpUrlOrNull()
+                val authorization = body?.headers?.entries?.firstOrNull {
+                    it.key.equals(ApiConstants.HEADER_AUTHORIZATION, ignoreCase = true)
+                }?.value
+                if (url == null || !url.isHttps || url.host != ApiConstants.MEDIA_HOST || url.port != 443 ||
+                    url.username.isNotEmpty() || url.password.isNotEmpty() ||
+                    authorization == null || !authorization.startsWith(ApiConstants.BEARER_PREFIX) ||
+                    authorization.length <= ApiConstants.BEARER_PREFIX.length
+                ) {
+                    mediaAuthHeaderStore.clear()
                     PlaybackAuthorizationResult.Unavailable(
-                        body?.error ?: body?.message ?: "Stream URL missing from playback response."
+                        body?.error ?: body?.message ?: "Invalid stream URL or playback authorization."
                     )
                 } else {
-                    val headers = body?.headers.orEmpty()
+                    val headers = mapOf(ApiConstants.HEADER_AUTHORIZATION to authorization)
                     val accepted = mediaAuthHeaderStore.updateFromAuthorizedStream(
                         streamUrl = streamUrl,
                         headers = headers,
