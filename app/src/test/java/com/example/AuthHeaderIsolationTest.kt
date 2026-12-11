@@ -12,12 +12,14 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * Verifies strict host isolation between the Cloudflare Worker application session token
- * and short-lived X96 Mini media playback tokens.
+ * and short-lived playback Bearer tokens scoped exclusively to https://scholar.zone.id.
  */
 class AuthHeaderIsolationTest {
 
@@ -70,11 +72,11 @@ class AuthHeaderIsolationTest {
         )
         assertNull(healthReq.header("Authorization"))
 
-        // Blocked: media host must NEVER receive Worker app session token (even if pre-attached)
+        // Blocked: trusted media host scholar.zone.id must NEVER receive Worker app session token
         val mediaHostReq = captureRequest(
             client,
             Request.Builder()
-                .url("https://media.amarcourses.example/stream/123.mp4")
+                .url("https://${ApiConstants.MEDIA_HOST}/stream/123.mp4")
                 .header("Authorization", "Bearer leaked_token")
                 .build()
         )
@@ -89,35 +91,78 @@ class AuthHeaderIsolationTest {
     }
 
     @Test
-    fun mediaHostAuthInterceptor_scopesPlaybackTokenToApprovedHttpsMediaHost_andPreservesRange() {
+    fun mediaHostAuthInterceptor_scopesPlaybackTokenToTrustedScholarZoneOrigin_andPreservesRange() {
         val store = MediaAuthHeaderStore()
-        store.updateFromAuthorizedStream(
-            streamUrl = "https://x96.media.example/lessons/123/stream.mp4",
-            headers = mapOf("Authorization" to "Bearer playback_token_v1"),
-            expiresAt = "2026-04-01T12:30:00Z"
+
+        // Untrusted host, subdomain spoofing, non-443 port, HTTP, userinfo, and non-Bearer are all rejected
+        assertFalse(
+            store.updateFromAuthorizedStream(
+                streamUrl = "https://x96.media.example/lessons/123/stream.mp4",
+                headers = mapOf("Authorization" to "Bearer playback_token_v1")
+            )
+        )
+        assertFalse(
+            store.updateFromAuthorizedStream(
+                streamUrl = "https://evil.${ApiConstants.MEDIA_HOST}/lessons/123/stream.mp4",
+                headers = mapOf("Authorization" to "Bearer playback_token_v1")
+            )
+        )
+        assertFalse(
+            store.updateFromAuthorizedStream(
+                streamUrl = "https://${ApiConstants.MEDIA_HOST}:8443/lessons/123/stream.mp4",
+                headers = mapOf("Authorization" to "Bearer playback_token_v1")
+            )
+        )
+        assertFalse(
+            store.updateFromAuthorizedStream(
+                streamUrl = "http://${ApiConstants.MEDIA_HOST}/lessons/123/stream.mp4",
+                headers = mapOf("Authorization" to "Bearer playback_token_v1")
+            )
+        )
+        assertFalse(
+            store.updateFromAuthorizedStream(
+                streamUrl = "https://user:pass@${ApiConstants.MEDIA_HOST}/lessons/123/stream.mp4",
+                headers = mapOf("Authorization" to "Bearer playback_token_v1")
+            )
+        )
+        assertFalse(
+            store.updateFromAuthorizedStream(
+                streamUrl = "https://${ApiConstants.MEDIA_HOST}/lessons/123/stream.mp4",
+                headers = mapOf("Authorization" to "Basic abc123")
+            )
+        )
+        assertNull(store.current())
+
+        // Trusted origin https://scholar.zone.id with Bearer token is accepted
+        assertTrue(
+            store.updateFromAuthorizedStream(
+                streamUrl = "https://${ApiConstants.MEDIA_HOST}/lessons/123/stream.mp4",
+                headers = mapOf("Authorization" to "Bearer playback_token_v1"),
+                expiresAt = "2026-04-01T12:30:00Z"
+            )
         )
 
-        val interceptor = MediaHostAuthInterceptor(headerStore = store, requireHttps = true)
+        val interceptor = MediaHostAuthInterceptor(headerStore = store)
         val client = OkHttpClient.Builder()
             .addInterceptor(interceptor)
             .build()
 
-        // Approved HTTPS media host GET with Range header -> playback token added & Range preserved
+        // Trusted HTTPS media host GET with Range header -> playback token added & Range preserved
         val rangeReq = captureRequest(
             client,
             Request.Builder()
-                .url("https://x96.media.example/lessons/123/stream.mp4")
+                .url("https://${ApiConstants.MEDIA_HOST}/lessons/123/stream.mp4")
                 .header("Range", "bytes=0-1023")
                 .build()
         )
         assertEquals("Bearer playback_token_v1", rangeReq.header("Authorization"))
         assertEquals("bytes=0-1023", rangeReq.header("Range"))
 
-        // Approved HTTPS media host HEAD -> playback token added
+        // Trusted HTTPS media host HEAD -> playback token added
         val headReq = captureRequest(
             client,
             Request.Builder()
-                .url("https://x96.media.example/lessons/123/stream.mp4")
+                .url("https://${ApiConstants.MEDIA_HOST}/lessons/123/stream.mp4")
                 .head()
                 .build()
         )
@@ -143,16 +188,18 @@ class AuthHeaderIsolationTest {
         )
         assertNull(redirectReq.header("Authorization"))
 
-        // Same-URL renewal: updating store with new token takes effect immediately for identical URL
-        store.updateFromAuthorizedStream(
-            streamUrl = "https://x96.media.example/lessons/123/stream.mp4",
-            headers = mapOf("Authorization" to "Bearer playback_token_v2"),
-            expiresAt = "2026-04-01T12:45:00Z"
+        // Same-URL renewal: updating store with new token takes effect immediately for identical signed URL
+        assertTrue(
+            store.updateFromAuthorizedStream(
+                streamUrl = "https://${ApiConstants.MEDIA_HOST}/lessons/123/stream.mp4",
+                headers = mapOf("Authorization" to "Bearer playback_token_v2"),
+                expiresAt = "2026-04-01T12:45:00Z"
+            )
         )
         val renewedReq = captureRequest(
             client,
             Request.Builder()
-                .url("https://x96.media.example/lessons/123/stream.mp4")
+                .url("https://${ApiConstants.MEDIA_HOST}/lessons/123/stream.mp4")
                 .header("Range", "bytes=4096-8191")
                 .build()
         )
