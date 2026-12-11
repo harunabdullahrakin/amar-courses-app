@@ -483,15 +483,27 @@ private fun VideoLessonRow(
             Surface(
                 modifier = Modifier
                     .size(44.dp)
-                    .clickable(onClick = onPlayClick),
+                    .clickable(onClick = if (lesson.isPlayableVideo) onPlayClick else onClick),
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer
+                color = if (lesson.isPlayableVideo) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                }
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Play lesson",
-                        tint = MaterialTheme.colorScheme.primary
+                        imageVector = if (lesson.isPlayableVideo) {
+                            Icons.Rounded.PlayArrow
+                        } else {
+                            Icons.Rounded.Description
+                        },
+                        contentDescription = if (lesson.isPlayableVideo) "Play lesson" else "Open lesson details",
+                        tint = if (lesson.isPlayableVideo) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.secondary
+                        }
                     )
                 }
             }
@@ -649,23 +661,37 @@ fun LessonDetailsScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Button(
-                                    onClick = {
-                                        onPlayLesson(
-                                            lesson.id,
-                                            lesson.courseId.takeIf { it > 0L } ?: courseId,
-                                            lesson.title,
-                                            courseTitle
+                                if (lesson.isPlayableVideo) {
+                                    Button(
+                                        onClick = {
+                                            onPlayLesson(
+                                                lesson.id,
+                                                lesson.courseId.takeIf { it > 0L } ?: courseId,
+                                                lesson.title,
+                                                courseTitle
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("lesson_detail_play_button")
+                                    ) {
+                                        Icon(Icons.Rounded.PlayCircleFilled, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(text = "Play Lesson")
+                                    }
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = "Lesson type: ${lesson.lessonType?.uppercase() ?: "MATERIAL"}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                         )
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(50.dp)
-                                        .testTag("lesson_detail_play_button")
-                                ) {
-                                    Icon(Icons.Rounded.PlayCircleFilled, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(text = "Play Lesson")
+                                    }
                                 }
                             }
                         }

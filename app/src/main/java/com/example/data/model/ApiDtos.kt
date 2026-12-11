@@ -185,6 +185,7 @@ data class LessonDto(
     @Json(name = "order_index") val orderIndex: Int? = null,
     @Json(name = "sort_order") val sortOrder: Int? = null,
     @Json(name = "position") val position: Int? = null,
+    @Json(name = "lesson_type") val lessonType: String? = null,
     @Json(name = "has_video") val hasVideo: FlexBool? = null,
     @Json(name = "document_title") val documentTitle: String? = null,
     @Json(name = "lecture_sheet_title") val lectureSheetTitle: String? = null,
@@ -290,7 +291,7 @@ data class LessonPlayResponseDto(
     @Json(name = "expires_at") val expiresAt: String? = null,
     @Json(name = "retry_after_seconds") val retryAfterSeconds: Long? = null,
     @Json(name = "phase") val phase: String? = null,
-    @Json(name = "progress_percent") val progressPercent: Int? = null,
+    @Json(name = "progress_percent") val progressPercent: Double? = null,
     @Json(name = "code") val code: String? = null,
     @Json(name = "error") val error: String? = null,
     @Json(name = "message") val message: String? = null
@@ -445,6 +446,14 @@ fun LessonDto.toDomain(
         }
     }
 
+    val normalizedLessonType = lessonType?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+    val resolvedHasVideo = when {
+        normalizedLessonType == "video" -> true
+        hasVideo != null -> hasVideo.value
+        normalizedLessonType == null -> true
+        else -> false
+    }
+
     return VideoLesson(
         id = id,
         chapterId = chapterId ?: fallbackChapterId,
@@ -456,7 +465,8 @@ fun LessonDto.toDomain(
         durationLabel = formatDurationSeconds(sec),
         durationSeconds = sec,
         orderIndex = orderIndex ?: sortOrder ?: position ?: 0,
-        hasVideo = hasVideo?.value ?: true,
+        lessonType = normalizedLessonType,
+        hasVideo = resolvedHasVideo,
         documents = synthesizedDocs,
         isPreview = false,
         previewKey = null

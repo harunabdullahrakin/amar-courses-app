@@ -103,13 +103,19 @@ private data class WatchProgressRecord(
     val updatedAtMs: Long = 0L
 )
 
+interface LocalWatchProgressStore {
+    val watchHistory: Flow<List<WatchProgress>>
+    suspend fun getSavedPositionMs(lessonId: Long?, previewKey: String?): Long
+    suspend fun saveProgress(progress: WatchProgress)
+}
+
 @Singleton
 class PlaybackProgressDataStore @Inject constructor(
     @ApplicationContext private val context: Context
-) {
+) : LocalWatchProgressStore {
     private val json = Json { ignoreUnknownKeys = true }
 
-    val watchHistory: Flow<List<WatchProgress>> = context.appPreferencesDataStore.data.map { prefs ->
+    override val watchHistory: Flow<List<WatchProgress>> = context.appPreferencesDataStore.data.map { prefs ->
         val raw = prefs[KEY_WATCH_HISTORY] ?: return@map emptyList()
         runCatching {
             json.decodeFromString<List<WatchProgressRecord>>(raw)
@@ -131,12 +137,12 @@ class PlaybackProgressDataStore @Inject constructor(
         }.getOrDefault(emptyList())
     }
 
-    suspend fun getSavedPositionMs(lessonId: Long?, previewKey: String?): Long {
+    override suspend fun getSavedPositionMs(lessonId: Long?, previewKey: String?): Long {
         val targetKey = previewKey ?: "lesson_${lessonId ?: 0L}"
         return watchHistory.first().firstOrNull { it.storageKey == targetKey }?.positionMs ?: 0L
     }
 
-    suspend fun saveProgress(progress: WatchProgress) {
+    override suspend fun saveProgress(progress: WatchProgress) {
         context.appPreferencesDataStore.edit { prefs ->
             val existing = prefs[KEY_WATCH_HISTORY]?.let { raw ->
                 runCatching { json.decodeFromString<List<WatchProgressRecord>>(raw) }.getOrNull()

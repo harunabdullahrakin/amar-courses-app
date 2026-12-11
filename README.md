@@ -14,4 +14,20 @@ On Windows, run the checked-in wrapper with `java -classpath gradle/wrapper/grad
 
 Use Android SDK Platform 36.1 and the registered Android debug signing configuration. Set `GOOGLE_WEB_CLIENT_ID` in AI Studio Secrets or the local `.env` to the app's Google web OAuth client ID. Release builds use the production Worker. For a debug build against production, pass `-PamarStaging=false`.
 
-Sign in to staging with the test account and enroll its staging user in course `90001`. Open **My Courses → Staging media test course → Playback test → Verified Telegram sample** and play lesson `90003`. Check that video starts and that seeking resumes at a new position.
+## Staging test plan
+
+Sign in to staging (`https://course-platform-api-media-staging.harunabdullahrakin.workers.dev`) on an enrolled Android device using the staging test account (enrolled in the published staging courses), and report phone playback and seek results separately from the JVM unit tests.
+
+1. **ACS regression fixture (Telegram-backed):**
+   - Path: **ACS → ACS Physics Cycle 1** (course `90001`) → **Physics** → **General** → lesson `90003`
+   - Verify immediate playback start, scrub/seek via HTTP `206` byte ranges on `scholar.zone.id`, and resuming after seek.
+
+2. **Live Udvash fixture (shared player & early-playback flow):**
+   - Path: **Udvash → Udvash Science Course** (course `90002`, 487 video lessons across 5 subjects and 38 chapters) → **Physics 1st Paper** → **chapter 2** → **Archive class #12737**
+   - Lesson ID: `92463` · Media ID: `udvash_b0b4168df20811352fa8955b2a6de105`
+   - Verify `POST /api/lessons/92463/play` returning `200 streamable` (`delivery_source=origin`) starts Media3 immediately while Telegram upload runs, and verify seeking (HTTP `206` range requests on `scholar.zone.id`).
+   - Once the media box reports `ready`, verify playback continues from Telegram (`delivery_source=telegram`) on the same signed URL without losing playback position.
+
+3. **Multi-provider catalog check:**
+   - Open a **Fahad Biology** course and an **Other Courses** entry to confirm all providers share the same catalog, curriculum, and playback path.
+

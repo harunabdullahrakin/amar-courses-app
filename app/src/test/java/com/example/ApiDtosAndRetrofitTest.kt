@@ -5,14 +5,18 @@ import com.example.core.common.ErrorKind
 import com.example.core.network.ApiConstants
 import com.example.core.network.FlexBooleanAdapter
 import com.example.core.network.MediaAuthHeaderStore
-import com.example.data.local.PlaybackProgressDataStore
+import com.example.data.local.LocalWatchProgressStore
 import com.example.data.remote.AmarCoursesApiService
 import com.example.data.repository.AuthorizedPlaybackRepositoryImpl
+import com.example.data.repository.CourseRepositoryImpl
 import com.example.data.repository.LiveCurriculumRepositoryImpl
 import com.example.data.repository.SyncedLessonBookmarkRepositoryImpl
 import com.example.domain.model.PlaybackAuthorizationResult
+import com.example.domain.model.WatchProgress
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -392,7 +396,7 @@ class ApiDtosAndRetrofitTest {
         assertEquals(202, r202Body.code())
         assertEquals(7L, r202Body.body()?.retryAfterSeconds)
         assertEquals("downloading", r202Body.body()?.phase)
-        assertEquals(37, r202Body.body()?.progressPercent)
+        assertEquals(37.0, r202Body.body()?.progressPercent)
 
         // 200 streamable with trusted scholar.zone.id HTTPS URL + media_id + headers + expires_at + delivery_source
         nextStub = StubHttpResponse(
@@ -441,6 +445,252 @@ class ApiDtosAndRetrofitTest {
                 headers = mapOf("Authorization" to "Bearer secret")
             )
         )
+        assertNull(headerStore.current())
+    }
+
+    @Test
+    fun dynamicMultiProviderCatalog_andLessonTypeVideo_shareOneCodePathWithoutHardcoding() = runTest {
+        val (api, _, recorded) = buildTestHarness { req ->
+            when {
+                req.method == "GET" && req.path == "/api/providers" -> StubHttpResponse(
+                    200,
+                    """
+                    {
+                      "success": true,
+                      "count": 5,
+                      "providers": [
+                        {"id": 90001, "slug": "acs", "name": "ACS", "description": "Telegram-backed ACS staging lessons", "logo_url": null},
+                        {"id": 90002, "slug": "udvash", "name": "Udvash", "description": "Udvash course outlines", "logo_url": null},
+                        {"id": 90029, "slug": "fahad", "name": "Fahad Biology", "description": null, "logo_url": null},
+                        {"id": 90033, "slug": "other", "name": "Other Courses", "description": null, "logo_url": null},
+                        {"id": 90999, "slug": "new-partner", "name": "New Partner", "description": "Added server-side without APK update", "logo_url": null}
+                      ]
+                    }
+                    """.trimIndent()
+                )
+                req.method == "GET" && req.path == "/api/providers/fahad/courses" -> StubHttpResponse(
+                    200,
+                    """
+                    {
+                      "success": true,
+                      "count": 1,
+                      "courses": [
+                        {"id": 90029, "title": "Biology Survival 27 Dr. Fahad", "description": null, "thumbnail_url": null, "price_paisa": 0, "provider_id": 90029, "academic_year": null, "category": null}
+                      ]
+                    }
+                    """.trimIndent()
+                )
+                req.method == "GET" && req.path == "/api/providers/other/courses" -> StubHttpResponse(
+                    200,
+                    """
+                    {
+                      "success": true,
+                      "count": 1,
+                      "courses": [
+                        {"id": 90033, "title": "BANGLABAZ 8.0", "description": null, "thumbnail_url": null, "price_paisa": 0, "provider_id": 90033}
+                      ]
+                    }
+                    """.trimIndent()
+                )
+                req.method == "GET" && req.path == "/api/providers/new-partner/courses" -> StubHttpResponse(
+                    200,
+                    """
+                    {
+                      "success": true,
+                      "count": 1,
+                      "courses": [
+                        {"id": 99001, "title": "Future Dynamic Course", "description": "No APK update needed", "thumbnail_url": null, "price_paisa": 0, "provider_id": 90999}
+                      ]
+                    }
+                    """.trimIndent()
+                )
+                req.method == "GET" && req.path == "/api/chapters/90001/lessons" -> StubHttpResponse(
+                    200,
+                    """
+                    {
+                      "success": true,
+                      "lessons": [
+                        {
+                          "id": 90003,
+                          "chapter_id": 90001,
+                          "course_id": 90001,
+                          "title": "ACS Physics Lecture 1",
+                          "lesson_type": "video",
+                          "duration_seconds": 3600,
+                          "order_index": 1
+                        },
+                        {
+                          "id": 90004,
+                          "chapter_id": 90001,
+                          "course_id": 90001,
+                          "title": "Udvash Outline Video",
+                          "lesson_type": "VIDEO",
+                          "has_video": 0,
+                          "order_index": 2
+                        },
+                        {
+                          "id": 90005,
+                          "chapter_id": 90001,
+                          "course_id": 90001,
+                          "title": "Formula Sheet PDF",
+                          "lesson_type": "pdf",
+                          "order_index": 3
+                        }
+                      ]
+                    }
+                    """.trimIndent()
+                )
+                else -> StubHttpResponse(404, """{"error":"unexpected"}""")
+            }
+        }
+
+        val curriculumRepo = LiveCurriculumRepositoryImpl(api)
+        val courseRepo = CourseRepositoryImpl(api)
+
+        val providers = (curriculumRepo.getProviders() as AppResult.Success).data
+        assertEquals(listOf("acs", "udvash", "fahad", "other", "new-partner"), providers.map { it.slug })
+        assertEquals("Courses by Fahad Biology", providers.first { it.slug == "fahad" }.tagline)
+
+        val fahadCourses = (courseRepo.getProviderCourses("fahad") as AppResult.Success).data
+        assertEquals(listOf(90029L), fahadCourses.map { it.id })
+
+        val otherCourses = (courseRepo.getProviderCourses("other") as AppResult.Success).data
+        assertEquals(listOf(90033L), otherCourses.map { it.id })
+
+        val dynamicCourses = (courseRepo.getProviderCourses("new-partner") as AppResult.Success).data
+        assertEquals(listOf(99001L), dynamicCourses.map { it.id })
+
+        val lessons = (curriculumRepo.getChapterLessons(90001L, 90001L) as AppResult.Success).data
+        assertEquals(3, lessons.size)
+        // lesson_type="video" without has_video -> playable
+        assertEquals("video", lessons[0].lessonType)
+        assertTrue(lessons[0].hasVideo)
+        assertTrue(lessons[0].isPlayableVideo)
+        // lesson_type="VIDEO" even if has_video=0 -> playable
+        assertEquals("video", lessons[1].lessonType)
+        assertTrue(lessons[1].hasVideo)
+        assertTrue(lessons[1].isPlayableVideo)
+        // lesson_type="pdf" without has_video -> non-video
+        assertEquals("pdf", lessons[2].lessonType)
+        assertFalse(lessons[2].hasVideo)
+        assertFalse(lessons[2].isPlayableVideo)
+
+        assertTrue(recorded.any { it.path == "/api/providers/new-partner/courses" })
+    }
+
+    @Test
+    fun authorizedPlaybackRepository_mapsMockedUdvashAndAcsStatesConsistently() = runTest {
+        var nextStub = StubHttpResponse(404, """{"success":false,"code":"MEDIA_NOT_LINKED"}""")
+        val (api, moshi, _) = buildTestHarness { nextStub }
+        val headerStore = MediaAuthHeaderStore()
+        val emptyProgressStore = object : LocalWatchProgressStore {
+            override val watchHistory: Flow<List<WatchProgress>> = flowOf(emptyList())
+            override suspend fun getSavedPositionMs(lessonId: Long?, previewKey: String?): Long = 0L
+            override suspend fun saveProgress(progress: WatchProgress) = Unit
+        }
+        val repo = AuthorizedPlaybackRepositoryImpl(
+            apiService = api,
+            progressDataStore = emptyProgressStore,
+            mediaAuthHeaderStore = headerStore,
+            mediaOkHttpClient = OkHttpClient(),
+            moshi = moshi
+        )
+
+        // 1. 404 MEDIA_NOT_LINKED (e.g. Udvash outline with no media linked yet)
+        val notLinked = repo.requestAuthorizedPlayback(90002L, "Udvash Outline", "Udvash Science", 1)
+        assertTrue(notLinked is PlaybackAuthorizationResult.MediaNotLinked)
+
+        // 2. 503 MEDIA_SOURCE_UNAVAILABLE
+        nextStub = StubHttpResponse(
+            503,
+            """{"success":false,"code":"MEDIA_SOURCE_UNAVAILABLE","error":"Upstream offline"}"""
+        )
+        val sourceOffline = repo.requestAuthorizedPlayback(90002L, "Udvash Outline", "Udvash Science", 1)
+        assertTrue(sourceOffline is PlaybackAuthorizationResult.MediaSourceUnavailable)
+
+        // 3. 202 preparing with phase + null progress_percent + Retry-After header
+        nextStub = StubHttpResponse(
+            code = 202,
+            body = """{"status":"preparing","phase":"resolving","progress_percent":null,"retry_after_seconds":9}""",
+            headers = mapOf("Retry-After" to "3")
+        )
+        val prepNull = repo.requestAuthorizedPlayback(90002L, "Udvash Lesson", "Udvash Science", 1)
+        assertTrue(prepNull is PlaybackAuthorizationResult.Preparing)
+        prepNull as PlaybackAuthorizationResult.Preparing
+        assertEquals(3L, prepNull.retryAfterSeconds)
+        assertEquals("Resolving video source", prepNull.message)
+        assertNull(prepNull.progressPercent)
+
+        // 4. 202 preparing with fractional progress_percent + retry_after_seconds fallback
+        nextStub = StubHttpResponse(
+            code = 202,
+            body = """{"status":"preparing","phase":"downloading","progress_percent":42.6,"retry_after_seconds":5}"""
+        )
+        val prepFloat = repo.requestAuthorizedPlayback(90002L, "Udvash Lesson", "Udvash Science", 1)
+        assertTrue(prepFloat is PlaybackAuthorizationResult.Preparing)
+        prepFloat as PlaybackAuthorizationResult.Preparing
+        assertEquals(5L, prepFloat.retryAfterSeconds)
+        assertEquals(43, prepFloat.progressPercent)
+
+        // 5. 200 streamable with media_id, optional delivery_source="origin", trusted scholar.zone.id URL
+        nextStub = StubHttpResponse(
+            code = 200,
+            body = """
+            {
+              "success": true,
+              "status": "streamable",
+              "media_id": "1003553922773_252",
+              "delivery_source": "origin",
+              "url": "https://scholar.zone.id/api/v1/stream/1003553922773_252",
+              "headers": {"Authorization": "Bearer playback_jwt_1"},
+              "expires_at": "2026-12-11T22:00:00Z"
+            }
+            """.trimIndent()
+        )
+        val streamable = repo.requestAuthorizedPlayback(90003L, "ACS Physics 1", "ACS Physics Cycle 1", 1)
+        assertTrue(streamable is PlaybackAuthorizationResult.Ready)
+        streamable as PlaybackAuthorizationResult.Ready
+        assertEquals("streamable", streamable.media.playbackStatus)
+        assertEquals("1003553922773_252", streamable.media.mediaId)
+        assertEquals("origin", streamable.media.deliverySource)
+        assertEquals("Bearer playback_jwt_1", headerStore.current()?.headers?.get("Authorization"))
+
+        // 6. 200 ready on SAME URL with delivery_source="telegram"
+        nextStub = StubHttpResponse(
+            code = 200,
+            body = """
+            {
+              "success": true,
+              "status": "ready",
+              "media_id": "1003553922773_252",
+              "delivery_source": "telegram",
+              "url": "https://scholar.zone.id/api/v1/stream/1003553922773_252",
+              "headers": {"Authorization": "Bearer playback_jwt_2"},
+              "expires_at": "2026-12-11T22:30:00Z"
+            }
+            """.trimIndent()
+        )
+        val ready = repo.requestAuthorizedPlayback(90003L, "ACS Physics 1", "ACS Physics Cycle 1", 1)
+        assertTrue(ready is PlaybackAuthorizationResult.Ready)
+        ready as PlaybackAuthorizationResult.Ready
+        assertEquals("ready", ready.media.playbackStatus)
+        assertEquals("telegram", ready.media.deliverySource)
+        assertEquals("Bearer playback_jwt_2", headerStore.current()?.headers?.get("Authorization"))
+
+        // 7. Rejects untrusted stream origin even on HTTP 200
+        nextStub = StubHttpResponse(
+            code = 200,
+            body = """
+            {
+              "success": true,
+              "status": "ready",
+              "url": "https://untrusted.example.com/stream/123",
+              "headers": {"Authorization": "Bearer leaked_token"}
+            }
+            """.trimIndent()
+        )
+        val rejected = repo.requestAuthorizedPlayback(90003L, "ACS Physics 1", "ACS Physics Cycle 1", 1)
+        assertTrue(rejected is PlaybackAuthorizationResult.Unavailable)
         assertNull(headerStore.current())
     }
 }

@@ -97,11 +97,15 @@ data class VideoLesson(
     val durationLabel: String = "",
     val durationSeconds: Long = 0L,
     val orderIndex: Int = 0,
+    val lessonType: String? = null,
     val hasVideo: Boolean = true,
     val documents: List<StudyDocument> = emptyList(),
     val isPreview: Boolean = false,
     val previewKey: String? = null
-)
+) {
+    val isPlayableVideo: Boolean
+        get() = lessonType.equals("video", ignoreCase = true) || hasVideo
+}
 
 data class LessonBookmark(
     val lessonId: Long,

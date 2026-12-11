@@ -2,7 +2,11 @@ package com.example
 
 import com.example.core.common.AppResult
 import com.example.core.network.ApiConstants
+import com.example.core.network.FlexBooleanAdapter
 import com.example.core.network.MediaAuthHeaderStore
+import com.example.data.local.LocalWatchProgressStore
+import com.example.data.remote.AmarCoursesApiService
+import com.example.data.repository.AuthorizedPlaybackRepositoryImpl
 import com.example.domain.model.MediaUploadStatus
 import com.example.domain.model.PlaybackAuthorizationResult
 import com.example.domain.model.PlaybackMedia
@@ -11,7 +15,16 @@ import com.example.domain.repository.BookmarkRepository
 import com.example.domain.repository.PlaybackRepository
 import com.example.feature.player.PlaybackErrorCategory
 import com.example.feature.player.VideoPlayerViewModel
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CompletableDeferred
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -674,5 +687,206 @@ class BookmarksAndPlaybackBehaviorTest {
         advanceUntilIdle()
         assertEquals(3, repo.syncedProgressCalls.size)
         assertEquals(Triple(123L, 600L, true), repo.syncedProgressCalls[2])
+    }
+
+    @Test
+    fun mockedUdvashPlaybackStates_endToEndThroughRealRepository_handle202NullProgressStreamableReadyAndErrors() = runTest {
+        data class MockHttp(val code: Int, val body: String, val headers: Map<String, String> = emptyMap())
+
+        val directDispatcher = okhttp3.Dispatcher(
+            object : java.util.concurrent.AbstractExecutorService() {
+                private var terminated = false
+                override fun shutdown() { terminated = true }
+                override fun shutdownNow(): MutableList<Runnable> = mutableListOf<Runnable>().also { terminated = true }
+                override fun isShutdown(): Boolean = terminated
+                override fun isTerminated(): Boolean = terminated
+                override fun awaitTermination(timeout: Long, unit: java.util.concurrent.TimeUnit): Boolean = true
+                override fun execute(command: Runnable) = command.run()
+            }
+        )
+
+        val script = ArrayDeque<MockHttp>()
+        val headerStore = MediaAuthHeaderStore()
+        val moshi = Moshi.Builder()
+            .add(FlexBooleanAdapter())
+            .addLast(KotlinJsonAdapterFactory())
+            .build()
+        val workerClient = OkHttpClient.Builder()
+            .dispatcher(directDispatcher)
+            .addInterceptor(Interceptor { chain ->
+                val next = script.removeFirst()
+                val builder = Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(next.code)
+                    .message("Mock")
+                    .body(next.body.toResponseBody("application/json".toMediaType()))
+                next.headers.forEach { (k, v) -> builder.addHeader(k, v) }
+                builder.build()
+            })
+            .build()
+        val stubMediaClient = OkHttpClient.Builder()
+            .dispatcher(directDispatcher)
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """{"status":"uploading","download_progress":100,"upload_progress":40,"stream_available":true}"""
+                            .toResponseBody("application/json".toMediaType())
+                    )
+                    .build()
+            })
+            .build()
+        val apiService = Retrofit.Builder()
+            .baseUrl(ApiConstants.BASE_URL)
+            .client(workerClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(AmarCoursesApiService::class.java)
+
+        val noOpProgressStore = object : LocalWatchProgressStore {
+            override val watchHistory: Flow<List<WatchProgress>> = flowOf(emptyList())
+            override suspend fun getSavedPositionMs(lessonId: Long?, previewKey: String?): Long = 0L
+            override suspend fun saveProgress(progress: WatchProgress) = Unit
+        }
+        val realRepo = AuthorizedPlaybackRepositoryImpl(
+            apiService = apiService,
+            progressDataStore = noOpProgressStore,
+            mediaAuthHeaderStore = headerStore,
+            mediaOkHttpClient = stubMediaClient,
+            moshi = moshi
+        )
+
+        // 1. Mocked Udvash outline lesson -> 404 MEDIA_NOT_LINKED
+        script.addLast(MockHttp(404, """{"success":false,"code":"MEDIA_NOT_LINKED","error":"No media linked"}"""))
+        val vmNotLinked = VideoPlayerViewModel(
+            playbackRepository = realRepo,
+            mediaAuthHeaderStore = headerStore,
+            mediaOkHttpClient = stubMediaClient,
+            delayProvider = {},
+            clockMs = { 100_000L }
+        )
+        vmNotLinked.loadMedia(90201L, 90002L, "Udvash Physics Outline 1", "Udvash Science Course Outline")
+        advanceUntilIdle()
+        assertEquals(PlaybackErrorCategory.MEDIA_NOT_LINKED, vmNotLinked.uiState.value.errorCategory)
+        assertNull(vmNotLinked.uiState.value.media)
+
+        // 2. Mocked Udvash upstream offline -> 503 MEDIA_SOURCE_UNAVAILABLE
+        script.addLast(MockHttp(503, """{"success":false,"code":"MEDIA_SOURCE_UNAVAILABLE","error":"Udvash source offline"}"""))
+        val vmOffline = VideoPlayerViewModel(
+            playbackRepository = realRepo,
+            mediaAuthHeaderStore = headerStore,
+            mediaOkHttpClient = stubMediaClient,
+            delayProvider = {},
+            clockMs = { 100_000L }
+        )
+        vmOffline.loadMedia(90202L, 90002L, "Udvash Physics Outline 2", "Udvash Science Course Outline")
+        advanceUntilIdle()
+        assertEquals(PlaybackErrorCategory.MEDIA_SOURCE_UNAVAILABLE, vmOffline.uiState.value.errorCategory)
+        assertNull(vmOffline.uiState.value.media)
+
+        // 3. Live Udvash fixture contract (lesson 92463 / Archive class #12737):
+        //    202 (null progress_percent) -> 200 streamable (origin) -> proactive refresh to 200 ready (telegram, same URL)
+        val udvashMediaId = "udvash_b0b4168df20811352fa8955b2a6de105"
+        val sameUdvashUrl = "https://${ApiConstants.MEDIA_HOST}/api/v1/stream/$udvashMediaId"
+        val baseNowMs = Instant.parse("2026-12-11T12:00:00Z").toEpochMilli()
+        val prepGate = CompletableDeferred<Unit>()
+        val refreshGate = CompletableDeferred<Unit>()
+        val prepDelays = mutableListOf<Long>()
+        val refreshDelays = mutableListOf<Long>()
+
+        script.addLast(
+            MockHttp(
+                code = 202,
+                body = """{"status":"preparing","phase":"resolving","progress_percent":null,"retry_after_seconds":6}""",
+                headers = mapOf("Retry-After" to "3")
+            )
+        )
+        script.addLast(
+            MockHttp(
+                code = 200,
+                body = """
+                {
+                  "success": true,
+                  "status": "streamable",
+                  "media_id": "$udvashMediaId",
+                  "delivery_source": "origin",
+                  "url": "$sameUdvashUrl",
+                  "headers": {"Authorization": "Bearer udvash_streamable_jwt"},
+                  "expires_at": "2026-12-11T12:30:00Z"
+                }
+                """.trimIndent()
+            )
+        )
+        script.addLast(
+            MockHttp(
+                code = 200,
+                body = """
+                {
+                  "success": true,
+                  "status": "ready",
+                  "media_id": "$udvashMediaId",
+                  "delivery_source": "telegram",
+                  "url": "$sameUdvashUrl",
+                  "headers": {"Authorization": "Bearer udvash_ready_jwt"},
+                  "expires_at": "2026-12-11T13:00:00Z"
+                }
+                """.trimIndent()
+            )
+        )
+
+        val vmLiveFlow = VideoPlayerViewModel(
+            playbackRepository = realRepo,
+            mediaAuthHeaderStore = headerStore,
+            mediaOkHttpClient = stubMediaClient,
+            delayProvider = { millis ->
+                prepDelays += millis
+                prepGate.await()
+            },
+            clockMs = { baseNowMs },
+            proactiveRefreshDelayProvider = { millis ->
+                refreshDelays += millis
+                if (refreshDelays.size == 1) refreshGate.await() else CompletableDeferred<Unit>().await()
+            },
+            uploadStatusDelayProvider = { CompletableDeferred<Unit>().await() }
+        )
+
+        vmLiveFlow.loadMedia(92463L, 90002L, "Archive class #12737", "Udvash Science Course")
+        advanceUntilIdle()
+
+        // During 202: Retry-After header takes precedence, phase shown, progress_percent is null
+        assertTrue(vmLiveFlow.uiState.value.isPreparing)
+        assertEquals("Resolving video source", vmLiveFlow.uiState.value.preparingMessage)
+        assertNull(vmLiveFlow.uiState.value.preparingProgressPercent)
+        assertEquals(listOf(3_000L), prepDelays)
+
+        // Transition to 200 streamable: starts immediately with origin metadata & media_id
+        prepGate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(false, vmLiveFlow.uiState.value.isPreparing)
+        assertEquals(sameUdvashUrl, vmLiveFlow.uiState.value.media?.streamUrl)
+        assertEquals("streamable", vmLiveFlow.uiState.value.media?.playbackStatus)
+        assertEquals("origin", vmLiveFlow.uiState.value.media?.deliverySource)
+        assertEquals(udvashMediaId, vmLiveFlow.uiState.value.media?.mediaId)
+        val generationBeforeRefresh = vmLiveFlow.uiState.value.media?.authorizationGeneration
+        assertEquals(2, generationBeforeRefresh)
+        assertEquals("Bearer udvash_streamable_jwt", headerStore.current()?.headers?.get("Authorization"))
+
+        // Advance playback position, then trigger refresh returning status="ready" / delivery_source="telegram" on SAME URL
+        vmLiveFlow.updatePlaybackSnapshot(isPlaying = true, isBuffering = false, positionMs = 95_000L, durationMs = 600_000L)
+        refreshGate.complete(Unit)
+        advanceUntilIdle()
+
+        // Position preserved, player NOT restarted (authorizationGeneration unchanged), metadata & header updated cleanly
+        assertEquals(generationBeforeRefresh, vmLiveFlow.uiState.value.media?.authorizationGeneration)
+        assertEquals(95_000L, vmLiveFlow.uiState.value.currentPositionMs)
+        assertEquals("ready", vmLiveFlow.uiState.value.media?.playbackStatus)
+        assertEquals("telegram", vmLiveFlow.uiState.value.media?.deliverySource)
+        assertEquals("Bearer udvash_ready_jwt", headerStore.current()?.headers?.get("Authorization"))
+
+        vmLiveFlow.stopPolling()
     }
 }

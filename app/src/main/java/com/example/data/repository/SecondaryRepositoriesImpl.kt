@@ -7,6 +7,7 @@ import com.example.core.network.MediaAuthHeaderStore
 import com.example.core.network.MediaOkHttpClient
 import com.example.core.network.safeApiCall
 import com.example.data.local.BookmarksDataStore
+import com.example.data.local.LocalWatchProgressStore
 import com.example.data.local.PlaybackProgressDataStore
 import com.example.data.local.UserPreferencesDataStore
 import com.example.data.model.BookmarkLessonRequestDto
@@ -230,13 +231,28 @@ class SyncedLessonBookmarkRepositoryImpl @Inject constructor(
  * sample preview streams (never substituted for real lessons).
  */
 @Singleton
-class AuthorizedPlaybackRepositoryImpl @Inject constructor(
+class AuthorizedPlaybackRepositoryImpl internal constructor(
     private val apiService: AmarCoursesApiService,
-    private val progressDataStore: PlaybackProgressDataStore,
+    private val progressDataStore: LocalWatchProgressStore,
     private val mediaAuthHeaderStore: MediaAuthHeaderStore,
-    @MediaOkHttpClient private val mediaOkHttpClient: OkHttpClient,
+    private val mediaOkHttpClient: OkHttpClient,
     private val moshi: Moshi
 ) : PlaybackRepository {
+
+    @Inject
+    constructor(
+        apiService: AmarCoursesApiService,
+        progressDataStore: PlaybackProgressDataStore,
+        mediaAuthHeaderStore: MediaAuthHeaderStore,
+        @MediaOkHttpClient mediaOkHttpClient: OkHttpClient,
+        moshi: Moshi
+    ) : this(
+        apiService = apiService,
+        progressDataStore = progressDataStore as LocalWatchProgressStore,
+        mediaAuthHeaderStore = mediaAuthHeaderStore,
+        mediaOkHttpClient = mediaOkHttpClient,
+        moshi = moshi
+    )
 
     private val playResponseAdapter by lazy { moshi.adapter(LessonPlayResponseDto::class.java) }
     private val uploadStatusAdapter by lazy { moshi.adapter(MediaUploadStatusDto::class.java) }
@@ -346,8 +362,10 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
                 val bodyRetry = body?.retryAfterSeconds
                 val retryAfterSec = (headerRetry ?: bodyRetry ?: DEFAULT_PREPARING_RETRY_SEC)
                     .coerceIn(1L, MAX_PREPARING_RETRY_SEC)
-                val message = when (body?.phase) {
+                val normalizedPhase = body?.phase?.trim()?.lowercase(Locale.US)
+                val message = when (normalizedPhase) {
                     "queued" -> "Video queued"
+                    "resolving" -> "Resolving video source"
                     "downloading" -> "Downloading the video"
                     "uploading" -> "Saving the video to Telegram"
                     "verifying" -> "Verifying the saved video"
@@ -357,7 +375,7 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
                 PlaybackAuthorizationResult.Preparing(
                     retryAfterSeconds = retryAfterSec,
                     message = message,
-                    progressPercent = body?.progressPercent?.takeIf { it in 0..100 }
+                    progressPercent = body?.progressPercent?.roundToInt()?.takeIf { it in 0..100 }
                 )
             }
             401 -> {
@@ -372,7 +390,7 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
                 )
             }
             404 -> {
-                if (body?.code == "MEDIA_NOT_LINKED") {
+                if (body?.code.equals("MEDIA_NOT_LINKED", ignoreCase = true)) {
                     PlaybackAuthorizationResult.MediaNotLinked(
                         "This lesson has no video yet. Check back soon."
                     )
@@ -384,7 +402,7 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
                 }
             }
             409 -> {
-                if (body?.code == "MEDIA_NOT_LINKED") {
+                if (body?.code.equals("MEDIA_NOT_LINKED", ignoreCase = true)) {
                     PlaybackAuthorizationResult.MediaNotLinked(
                         "This lesson has no video yet. Check back soon."
                     )
@@ -396,31 +414,42 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
             }
             503 -> {
                 when {
-                    body?.code == "MEDIA_SOURCE_UNAVAILABLE" -> PlaybackAuthorizationResult.MediaSourceUnavailable(
-                        "Video source is temporarily offline. Try again in a few minutes."
-                    )
-                    body?.code == "MEDIA_UNAVAILABLE" -> PlaybackAuthorizationResult.NetworkError(
-                        "The media server couldn’t prepare this video. Tap Retry to check again."
-                    )
-                    body?.status?.equals("failed", ignoreCase = true) == true -> PlaybackAuthorizationResult.Failed(
-                        body.error?.takeIf { it.isNotBlank() }
-                            ?: body.message?.takeIf { it.isNotBlank() }
-                            ?: "Video preparation failed. Tap Retry to try again."
-                    )
+                    body?.code.equals("MEDIA_SOURCE_UNAVAILABLE", ignoreCase = true) ->
+                        PlaybackAuthorizationResult.MediaSourceUnavailable(
+                            "Video source is temporarily offline. Try again in a few minutes."
+                        )
+                    body?.code.equals("MEDIA_UNAVAILABLE", ignoreCase = true) ->
+                        PlaybackAuthorizationResult.NetworkError(
+                            "The media server couldn’t prepare this video. Tap Retry to check again."
+                        )
+                    body?.status?.equals("failed", ignoreCase = true) == true ->
+                        PlaybackAuthorizationResult.Failed(
+                            body.error?.takeIf { it.isNotBlank() }
+                                ?: body.message?.takeIf { it.isNotBlank() }
+                                ?: "Video preparation failed. Tap Retry to try again."
+                        )
                     else -> PlaybackAuthorizationResult.PendingIntegration(
                         body?.error ?: "Playback is unavailable on this server."
                     )
                 }
             }
             else -> {
-                if (code in 500..599 && body?.status?.equals("failed", ignoreCase = true) == true) {
-                    PlaybackAuthorizationResult.Failed(
-                        body.error?.takeIf { it.isNotBlank() }
-                            ?: body.message?.takeIf { it.isNotBlank() }
-                            ?: "Video preparation failed. Tap Retry to try again."
-                    )
-                } else {
-                    PlaybackAuthorizationResult.NetworkError(
+                when {
+                    body?.code.equals("MEDIA_NOT_LINKED", ignoreCase = true) ->
+                        PlaybackAuthorizationResult.MediaNotLinked(
+                            "This lesson has no video yet. Check back soon."
+                        )
+                    body?.code.equals("MEDIA_SOURCE_UNAVAILABLE", ignoreCase = true) ->
+                        PlaybackAuthorizationResult.MediaSourceUnavailable(
+                            "Video source is temporarily offline. Try again in a few minutes."
+                        )
+                    code in 500..599 && body?.status?.equals("failed", ignoreCase = true) == true ->
+                        PlaybackAuthorizationResult.Failed(
+                            body.error?.takeIf { it.isNotBlank() }
+                                ?: body.message?.takeIf { it.isNotBlank() }
+                                ?: "Video preparation failed. Tap Retry to try again."
+                        )
+                    else -> PlaybackAuthorizationResult.NetworkError(
                         body?.error ?: body?.message ?: "Playback request failed (HTTP $code)."
                     )
                 }

@@ -587,7 +587,16 @@ class VideoPlayerViewModel internal constructor(
 
                 if (status == null) {
                     consecutiveFailures++
-                    if (consecutiveFailures >= MAX_UPLOAD_STATUS_FAILURES) return@launch
+                    if (consecutiveFailures >= MAX_UPLOAD_STATUS_FAILURES) {
+                        _uiState.update { state ->
+                            if (state.cloudBackupProgressPercent == null && !state.isCloudBackupComplete) {
+                                state.copy(showCloudBackupBadge = false)
+                            } else {
+                                state
+                            }
+                        }
+                        return@launch
+                    }
                 } else {
                     consecutiveFailures = 0
                     if (status.status == "ready") {
