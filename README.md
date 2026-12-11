@@ -2,6 +2,8 @@
 
 ## Staging playback build
 
+Every push to `main` builds a signed APK and publishes it under [GitHub Releases](https://github.com/harunabdullahrakin/amar-courses-app/releases). Install `amar-courses-staging.apk`. It uses the separate `com.aistudio.amarcourses.xmkqvr.staging` package and can coexist with Amar Courses. The GitHub signing certificate and this package must be registered as an Android OAuth client to test Google sign-in.
+
 Debug builds, including the Google AI Studio preview, default to the staging Worker.
 
 ```sh

@@ -13,6 +13,7 @@ plugins {
 val useStagingWorker = providers.gradleProperty("amarStaging")
   .map { it.equals("true", ignoreCase = true) }
   .orElse(true)
+val stagingBuildNumber = providers.gradleProperty("amarStagingBuildNumber").map { it.toInt() }
 
 android {
   namespace = "com.example"
@@ -24,6 +25,7 @@ android {
     targetSdk = 36
     versionCode = 1
     versionName = "1.0.0"
+    manifestPlaceholders["appLabel"] = "@string/app_name"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("boolean", "USE_STAGING_WORKER", "false")
@@ -58,6 +60,12 @@ android {
     }
     debug {
       buildConfigField("boolean", "USE_STAGING_WORKER", useStagingWorker.get().toString())
+      if (stagingBuildNumber.isPresent) {
+        require(useStagingWorker.get()) { "GitHub staging APKs must use the staging Worker" }
+        applicationIdSuffix = ".staging"
+        versionNameSuffix = "-staging.${stagingBuildNumber.get()}"
+        manifestPlaceholders["appLabel"] = "Amar Courses Staging"
+      }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -75,6 +83,14 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+}
+
+androidComponents {
+  onVariants(selector().withBuildType("debug")) { variant ->
+    if (stagingBuildNumber.isPresent) {
+      variant.outputs.forEach { it.versionCode.set(stagingBuildNumber) }
+    }
   }
 }
 
