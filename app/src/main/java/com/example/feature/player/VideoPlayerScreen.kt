@@ -527,7 +527,12 @@ private fun PlayerViewport(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                    val progress = uiState.preparingProgressPercent
+                    if (progress == null) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                    } else {
+                        CircularProgressIndicator(progress = { progress / 100f }, color = Color.White, strokeWidth = 3.dp)
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = uiState.preparingMessage ?: "Preparing media stream...",
@@ -535,14 +540,12 @@ private fun PlayerViewport(
                         color = Color.White,
                         textAlign = TextAlign.Center
                     )
-                    uiState.preparingRetryAfterSeconds?.let { sec ->
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Checking again in ${sec}s",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.78f)
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = progress?.let { "$it%" } ?: "Checking automatically",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
                 }
             }
 

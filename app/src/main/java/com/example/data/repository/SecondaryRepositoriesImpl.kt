@@ -310,10 +310,18 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
                 val bodyRetry = body?.retryAfterSeconds
                 val retryAfterSec = (headerRetry ?: bodyRetry ?: DEFAULT_PREPARING_RETRY_SEC)
                     .coerceIn(1L, MAX_PREPARING_RETRY_SEC)
+                val message = when (body?.phase) {
+                    "queued" -> "Video queued"
+                    "downloading" -> "Downloading the video"
+                    "uploading" -> "Saving the video to Telegram"
+                    "verifying" -> "Verifying the saved video"
+                    "downloaded", "ready" -> "Getting the video ready to play"
+                    else -> body?.message?.takeIf { it.isNotBlank() } ?: "Preparing the video"
+                }
                 PlaybackAuthorizationResult.Preparing(
                     retryAfterSeconds = retryAfterSec,
-                    message = body?.message?.takeIf { it.isNotBlank() }
-                        ?: "Media server is preparing your video stream..."
+                    message = message,
+                    progressPercent = body?.progressPercent?.takeIf { it in 0..100 }
                 )
             }
             401 -> {
@@ -329,12 +337,20 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
             }
             404 -> {
                 PlaybackAuthorizationResult.Unavailable(
-                    body?.error ?: body?.message ?: "This lesson or media is unavailable."
+                    "This lesson is unavailable for your account. Check your course access."
+                )
+            }
+            409 -> {
+                PlaybackAuthorizationResult.Unavailable(
+                    if (body?.code == "MEDIA_NOT_LINKED") "A playable video hasn’t been added to this lesson yet."
+                    else body?.error ?: "The video source needs attention."
                 )
             }
             503 -> {
-                PlaybackAuthorizationResult.PendingIntegration(
-                    body?.error ?: body?.message ?: "Playback integration is currently pending or unavailable."
+                if (body?.code == "MEDIA_UNAVAILABLE") {
+                    PlaybackAuthorizationResult.NetworkError("The media server couldn’t prepare this video. Tap Retry to check again.")
+                } else PlaybackAuthorizationResult.PendingIntegration(
+                    body?.error ?: "Playback is unavailable on this server."
                 )
             }
             else -> {

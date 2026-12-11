@@ -36,7 +36,7 @@ data class VideoPlayerUiState(
     val isLoadingMedia: Boolean = true,
     val isPreparing: Boolean = false,
     val preparingMessage: String? = null,
-    val preparingRetryAfterSeconds: Long? = null,
+    val preparingProgressPercent: Int? = null,
     val isRenewingAuth: Boolean = false,
     val media: PlaybackMedia? = null,
     val resumePositionMs: Long = 0L,
@@ -182,7 +182,7 @@ class VideoPlayerViewModel internal constructor(
                     isRenewingAuth = isRenewal,
                     isPreparing = false,
                     preparingMessage = null,
-                    preparingRetryAfterSeconds = null,
+                    preparingProgressPercent = null,
                     resumePositionMs = savedPosition,
                     playbackError = null,
                     errorCategory = PlaybackErrorCategory.NONE
@@ -206,7 +206,7 @@ class VideoPlayerViewModel internal constructor(
                                 isLoadingMedia = false,
                                 isPreparing = false,
                                 preparingMessage = null,
-                                preparingRetryAfterSeconds = null,
+                                preparingProgressPercent = null,
                                 isRenewingAuth = false,
                                 media = result.media,
                                 resumePositionMs = savedPosition,
@@ -228,7 +228,7 @@ class VideoPlayerViewModel internal constructor(
                                     isPreparing = false,
                                     isRenewingAuth = false,
                                     preparingMessage = null,
-                                    preparingRetryAfterSeconds = null,
+                                    preparingProgressPercent = null,
                                     playbackError = "Video preparation is taking longer than expected. Tap Retry to check again.",
                                     errorCategory = PlaybackErrorCategory.PREPARING_TIMEOUT
                                 )
@@ -241,7 +241,7 @@ class VideoPlayerViewModel internal constructor(
                                 isPreparing = true,
                                 isRenewingAuth = false,
                                 preparingMessage = result.message,
-                                preparingRetryAfterSeconds = result.retryAfterSeconds,
+                                preparingProgressPercent = result.progressPercent,
                                 playbackError = null,
                                 errorCategory = PlaybackErrorCategory.NONE
                             )

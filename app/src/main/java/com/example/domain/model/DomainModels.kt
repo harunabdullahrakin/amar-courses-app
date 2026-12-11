@@ -129,7 +129,8 @@ sealed interface PlaybackAuthorizationResult {
     data class Ready(val media: PlaybackMedia) : PlaybackAuthorizationResult
     data class Preparing(
         val retryAfterSeconds: Long,
-        val message: String
+        val message: String,
+        val progressPercent: Int? = null
     ) : PlaybackAuthorizationResult
     data class PendingIntegration(val message: String) : PlaybackAuthorizationResult
     data class Unavailable(val message: String) : PlaybackAuthorizationResult

@@ -355,11 +355,13 @@ class ApiDtosAndRetrofitTest {
         // 202 with retry_after_seconds JSON field
         nextStub = StubHttpResponse(
             code = 202,
-            body = """{"status":"preparing","retry_after_seconds":7,"message":"Preparing media"}"""
+            body = """{"status":"preparing","retry_after_seconds":7,"phase":"downloading","progress_percent":37}"""
         )
         val r202Body = api.requestLessonPlayback(123L)
         assertEquals(202, r202Body.code())
         assertEquals(7L, r202Body.body()?.retryAfterSeconds)
+        assertEquals("downloading", r202Body.body()?.phase)
+        assertEquals(37, r202Body.body()?.progressPercent)
 
         // 200 ready with HTTPS URL + headers + expires_at
         nextStub = StubHttpResponse(

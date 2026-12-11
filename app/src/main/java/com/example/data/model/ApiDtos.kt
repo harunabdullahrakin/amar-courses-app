@@ -287,6 +287,9 @@ data class LessonPlayResponseDto(
     @Json(name = "headers") val headers: Map<String, String>? = null,
     @Json(name = "expires_at") val expiresAt: String? = null,
     @Json(name = "retry_after_seconds") val retryAfterSeconds: Long? = null,
+    @Json(name = "phase") val phase: String? = null,
+    @Json(name = "progress_percent") val progressPercent: Int? = null,
+    @Json(name = "code") val code: String? = null,
     @Json(name = "error") val error: String? = null,
     @Json(name = "message") val message: String? = null
 )
