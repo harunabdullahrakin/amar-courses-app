@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -10,7 +11,16 @@ plugins {
   alias(libs.plugins.hilt.android)
 }
 
-val useStagingWorker = providers.gradleProperty("amarStaging").map { it == "true" }.orElse(false)
+val previewEnvironment = providers.fileContents(rootProject.layout.projectDirectory.file(".env"))
+  .asText.map { text ->
+    val properties = Properties().apply { text.reader().use { load(it) } }
+    properties.getProperty("AMAR_STAGING", "false")
+  }
+val useStagingWorker = providers.gradleProperty("amarStaging")
+  .orElse(providers.environmentVariable("AMAR_STAGING"))
+  .orElse(previewEnvironment)
+  .map { it.trim().trim('"', '\'').equals("true", ignoreCase = true) }
+  .orElse(false)
 
 android {
   namespace = "com.example"
@@ -82,6 +92,7 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("AMAR_STAGING")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
