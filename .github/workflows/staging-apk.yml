@@ -71,7 +71,12 @@ jobs:
             "$STAGING_FIREBASE_RECAPTCHA_SITE_KEY" > app/src/debug/res/values/staging_app_check.xml
 
       - name: Build and verify staging APK
+        env:
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
         run: |
+          if [[ -n "$GOOGLE_WEB_CLIENT_ID" ]]; then
+            printf 'GOOGLE_WEB_CLIENT_ID=%s\n' "$GOOGLE_WEB_CLIENT_ID" > .env
+          fi
           ./gradlew --no-daemon -PamarStaging=true \
             -PamarStagingBuildNumber="$GITHUB_RUN_NUMBER" :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk amar-courses-staging.apk

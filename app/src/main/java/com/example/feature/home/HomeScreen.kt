@@ -1,6 +1,7 @@
 package com.example.feature.home
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -42,18 +44,28 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.R
 import com.example.core.common.LocalAppStrings
 import com.example.core.designsystem.components.CompactFeaturedCourseCard
 import com.example.core.designsystem.components.EmptyStateView
@@ -70,6 +82,7 @@ import com.example.domain.model.AppLanguage
 import com.example.domain.model.ProviderCategory
 import com.example.domain.model.WatchProgress
 import java.time.LocalTime
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -289,11 +302,11 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 20.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                items(3) {
+                                items(4) {
                                     Surface(
                                         modifier = Modifier
-                                            .width(148.dp)
-                                            .height(106.dp),
+                                            .width(116.dp)
+                                            .height(84.dp),
                                         shape = MaterialTheme.shapes.large,
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                                     ) {}
@@ -499,6 +512,18 @@ private fun ContinueWatchingCard(
     }
 }
 
+private fun bundledProviderLogoRes(provider: ProviderCategory): Int? {
+    val slug = provider.slug.lowercase(Locale.US).trim()
+    val name = provider.name.lowercase(Locale.US).trim()
+    return when {
+        slug == "acs" || slug.startsWith("acs-") || slug.startsWith("acs_") ||
+            name == "acs" || name.startsWith("acs ") -> R.drawable.img_provider_acs_1797028558350
+        "udvash" in slug || "udvash" in name -> R.drawable.img_provider_udvash_1797028559473
+        "fahad" in slug || "fahad" in name -> R.drawable.img_provider_fahad_1797028561897
+        else -> null
+    }
+}
+
 @Composable
 private fun ProviderCategoryCard(
     provider: ProviderCategory,
@@ -507,48 +532,106 @@ private fun ProviderCategoryCard(
 ) {
     val accent = Color(provider.accentHex)
     val displayName = if (language == AppLanguage.BANGLA) provider.banglaName else provider.name
+    val bundledLogoRes = remember(provider.slug, provider.name) { bundledProviderLogoRes(provider) }
+    val remoteLogoUrl = provider.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+    var remoteLoadFailed by remember(remoteLogoUrl) { mutableStateOf(false) }
+
+    val showRemoteLogo = remoteLogoUrl != null && !remoteLoadFailed
+    val showLogoTile = showRemoteLogo || bundledLogoRes != null
 
     Card(
         modifier = Modifier
-            .width(148.dp)
+            .width(116.dp)
+            .height(84.dp)
             .testTag("provider_card_${provider.slug}")
-            .clickable(onClick = onClick),
+            .semantics(mergeDescendants = true) {
+                contentDescription = displayName
+            }
+            .clickable(role = Role.Button, onClick = onClick),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = if (showLogoTile) Color.White else MaterialTheme.colorScheme.surface
+        ),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(Brush.linearGradient(listOf(accent, accent.copy(alpha = 0.72f)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = provider.name.take(2).uppercase(),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White
-                )
+        when {
+            showRemoteLogo -> {
+                val fallbackPainter = bundledLogoRes?.let { painterResource(id = it) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = remoteLogoUrl,
+                        contentDescription = null,
+                        placeholder = fallbackPainter,
+                        error = fallbackPainter,
+                        fallback = fallbackPainter,
+                        onError = {
+                            if (bundledLogoRes == null) {
+                                remoteLoadFailed = true
+                            }
+                        },
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
-            Text(
-                text = displayName,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = provider.tagline,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            bundledLogoRes != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = bundledLogoRes),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+            else -> {
+                val fallbackIcon = if (provider.slug.equals("other", ignoreCase = true)) {
+                    Icons.Rounded.AutoStories
+                } else {
+                    Icons.Rounded.School
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(accent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = fallbackIcon,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
