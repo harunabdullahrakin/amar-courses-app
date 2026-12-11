@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
 import com.example.domain.model.AuthSession
 import com.example.domain.model.User
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -19,7 +20,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private val Context.secureSessionDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "secure_session"
+    name = if (BuildConfig.USE_STAGING_WORKER) "secure_session_staging" else "secure_session"
 )
 
 @Serializable
