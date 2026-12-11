@@ -74,7 +74,7 @@ object NetworkModule {
         // MediaHostAuthInterceptor — never sends the Worker app session bearer or logs headers.
         return OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
             .followRedirects(true)
             .addNetworkInterceptor(mediaHostAuthInterceptor)
             .build()

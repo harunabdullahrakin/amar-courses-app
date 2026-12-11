@@ -335,6 +335,11 @@ class AuthorizedPlaybackRepositoryImpl internal constructor(
                                 else -> null
                             }
                         val workerMediaId = body.mediaId?.trim()?.takeIf { it.isNotEmpty() }
+                        val normalizedPhase = body.phase?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+                        val rawDownloadProgress = body.downloadProgress
+                            ?: if (normalizedPhase == "downloading") body.progressPercent else null
+                        val rawUploadProgress = body.uploadProgress
+                            ?: if (normalizedPhase == "uploading") body.progressPercent else null
                         PlaybackAuthorizationResult.Ready(
                             PlaybackMedia(
                                 lessonId = lessonId,
@@ -349,6 +354,9 @@ class AuthorizedPlaybackRepositoryImpl internal constructor(
                                 mediaId = workerMediaId,
                                 playbackStatus = playbackStatus,
                                 deliverySource = deliverySource,
+                                phase = normalizedPhase,
+                                downloadProgressPercent = rawDownloadProgress?.roundToInt()?.takeIf { it in 0..100 },
+                                uploadProgressPercent = rawUploadProgress?.roundToInt()?.takeIf { it in 0..100 },
                                 authorizationGeneration = generation
                             )
                         )
@@ -356,9 +364,9 @@ class AuthorizedPlaybackRepositoryImpl internal constructor(
                 }
             }
             202 -> {
-                val headerRetry = response.headers()[ApiConstants.HEADER_RETRY_AFTER]
-                    ?.trim()
-                    ?.toLongOrNull()
+                val rawHeaderRetry = response.headers()[ApiConstants.HEADER_RETRY_AFTER]?.trim()
+                val headerRetry = rawHeaderRetry?.toLongOrNull()
+                    ?: rawHeaderRetry?.toDoubleOrNull()?.roundToInt()?.toLong()
                 val bodyRetry = body?.retryAfterSeconds
                 val retryAfterSec = (headerRetry ?: bodyRetry ?: DEFAULT_PREPARING_RETRY_SEC)
                     .coerceIn(1L, MAX_PREPARING_RETRY_SEC)
@@ -370,12 +378,15 @@ class AuthorizedPlaybackRepositoryImpl internal constructor(
                     "uploading" -> "Saving the video to Telegram"
                     "verifying" -> "Verifying the saved video"
                     "downloaded", "ready" -> "Getting the video ready to play"
-                    else -> body?.message?.takeIf { it.isNotBlank() } ?: "Preparing the video"
+                    else -> body?.message?.takeIf { it.isNotBlank() } ?: "Getting video ready"
                 }
+                val resolvedProgress = (body?.progressPercent ?: body?.downloadProgress ?: body?.uploadProgress)
+                    ?.roundToInt()
+                    ?.takeIf { it in 0..100 }
                 PlaybackAuthorizationResult.Preparing(
                     retryAfterSeconds = retryAfterSec,
                     message = message,
-                    progressPercent = body?.progressPercent?.roundToInt()?.takeIf { it in 0..100 }
+                    progressPercent = resolvedProgress
                 )
             }
             401 -> {

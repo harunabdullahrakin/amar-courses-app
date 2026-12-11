@@ -292,6 +292,8 @@ data class LessonPlayResponseDto(
     @Json(name = "retry_after_seconds") val retryAfterSeconds: Long? = null,
     @Json(name = "phase") val phase: String? = null,
     @Json(name = "progress_percent") val progressPercent: Double? = null,
+    @Json(name = "download_progress") val downloadProgress: Double? = null,
+    @Json(name = "upload_progress") val uploadProgress: Double? = null,
     @Json(name = "code") val code: String? = null,
     @Json(name = "error") val error: String? = null,
     @Json(name = "message") val message: String? = null

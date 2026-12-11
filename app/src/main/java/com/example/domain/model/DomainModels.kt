@@ -129,6 +129,9 @@ data class PlaybackMedia(
     val mediaId: String? = null,
     val playbackStatus: String? = null,
     val deliverySource: String? = null,
+    val phase: String? = null,
+    val downloadProgressPercent: Int? = null,
+    val uploadProgressPercent: Int? = null,
     val authorizationGeneration: Int = 1
 )
 

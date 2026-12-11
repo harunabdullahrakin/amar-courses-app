@@ -889,4 +889,413 @@ class BookmarksAndPlaybackBehaviorTest {
 
         vmLiveFlow.stopPolling()
     }
+
+    @Test
+    fun freshTelegramEarlyStreaming_startsAt1PercentAndUnknownProgress_seeksBeyondCached_renewsToken_andSwitchesOnSameUrl() = runTest {
+        data class MockHttp(val code: Int, val body: String, val headers: Map<String, String> = emptyMap())
+
+        val directDispatcher = okhttp3.Dispatcher(
+            object : java.util.concurrent.AbstractExecutorService() {
+                private var terminated = false
+                override fun shutdown() { terminated = true }
+                override fun shutdownNow(): MutableList<Runnable> = mutableListOf<Runnable>().also { terminated = true }
+                override fun isShutdown(): Boolean = terminated
+                override fun isTerminated(): Boolean = terminated
+                override fun awaitTermination(timeout: Long, unit: java.util.concurrent.TimeUnit): Boolean = true
+                override fun execute(command: Runnable) = command.run()
+            }
+        )
+
+        val workerScript = ArrayDeque<MockHttp>()
+        val statusScript = ArrayDeque<MockHttp>()
+        val recordedWorkerPaths = mutableListOf<String>()
+        val headerStore = MediaAuthHeaderStore()
+        val moshi = Moshi.Builder()
+            .add(FlexBooleanAdapter())
+            .addLast(KotlinJsonAdapterFactory())
+            .build()
+        val workerClient = OkHttpClient.Builder()
+            .dispatcher(directDispatcher)
+            .addInterceptor(Interceptor { chain ->
+                val path = chain.request().url.encodedPath
+                recordedWorkerPaths += path
+                val next = if (path == "/api/progress") {
+                    MockHttp(200, """{"success":true}""")
+                } else {
+                    workerScript.removeFirst()
+                }
+                val builder = Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(next.code)
+                    .message("Mock")
+                    .body(next.body.toResponseBody("application/json".toMediaType()))
+                next.headers.forEach { (k, v) -> builder.addHeader(k, v) }
+                builder.build()
+            })
+            .build()
+        val mediaClient = OkHttpClient.Builder()
+            .dispatcher(directDispatcher)
+            .addInterceptor(Interceptor { chain ->
+                val next = if (statusScript.isNotEmpty()) statusScript.removeFirst() else MockHttp(404, "{}")
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(next.code)
+                    .message("Mock")
+                    .body(next.body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val apiService = Retrofit.Builder()
+            .baseUrl(ApiConstants.BASE_URL)
+            .client(workerClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(AmarCoursesApiService::class.java)
+        val noOpProgressStore = object : LocalWatchProgressStore {
+            override val watchHistory: Flow<List<WatchProgress>> = flowOf(emptyList())
+            override suspend fun getSavedPositionMs(lessonId: Long?, previewKey: String?): Long = 0L
+            override suspend fun saveProgress(progress: WatchProgress) = Unit
+        }
+        val realRepo = AuthorizedPlaybackRepositoryImpl(
+            apiService = apiService,
+            progressDataStore = noOpProgressStore,
+            mediaAuthHeaderStore = headerStore,
+            mediaOkHttpClient = mediaClient,
+            moshi = moshi
+        )
+
+        // Scenario A: Fresh uncached Telegram lesson starts immediately at 1% downloaded
+        val freshMediaId = "acs_fresh_90657"
+        val freshUrl = "https://${ApiConstants.MEDIA_HOST}/api/v1/stream/$freshMediaId"
+        val baseNowMs = Instant.parse("2026-12-11T14:00:00Z").toEpochMilli()
+        val statusGate = CompletableDeferred<Unit>()
+        val refreshGate = CompletableDeferred<Unit>()
+        val refreshDelays = mutableListOf<Long>()
+
+        workerScript.addLast(
+            MockHttp(
+                code = 200,
+                body = """
+                {
+                  "success": true,
+                  "status": "streamable",
+                  "media_id": "$freshMediaId",
+                  "delivery_source": "telegram",
+                  "phase": "downloading",
+                  "download_progress": 1.0,
+                  "url": "$freshUrl",
+                  "headers": {"Authorization": "Bearer fresh_tg_jwt_v1"},
+                  "expires_at": "2026-12-11T14:30:00Z"
+                }
+                """.trimIndent()
+            )
+        )
+        // Reactive 401 token renewal after seeking beyond the 1% downloaded portion
+        workerScript.addLast(
+            MockHttp(
+                code = 200,
+                body = """
+                {
+                  "success": true,
+                  "status": "streamable",
+                  "media_id": "$freshMediaId",
+                  "delivery_source": "telegram",
+                  "phase": "downloading",
+                  "download_progress": 12.0,
+                  "url": "$freshUrl",
+                  "headers": {"Authorization": "Bearer fresh_tg_jwt_v2"},
+                  "expires_at": "2026-12-11T15:00:00Z"
+                }
+                """.trimIndent()
+            )
+        )
+        // Proactive refresh on same URL transitioning to verified Telegram ready copy
+        workerScript.addLast(
+            MockHttp(
+                code = 200,
+                body = """
+                {
+                  "success": true,
+                  "status": "ready",
+                  "media_id": "$freshMediaId",
+                  "delivery_source": "telegram",
+                  "url": "$freshUrl",
+                  "headers": {"Authorization": "Bearer fresh_tg_jwt_v3_verified"},
+                  "expires_at": "2026-12-11T15:30:00Z"
+                }
+                """.trimIndent()
+            )
+        )
+
+        statusScript.addLast(
+            MockHttp(200, """{"status":"downloading","download_progress":1.0,"upload_progress":null,"stream_available":true}""")
+        )
+        statusScript.addLast(
+            MockHttp(200, """{"status":"downloading","download_progress":12.0,"upload_progress":null,"stream_available":true}""")
+        )
+
+        val vm1Percent = VideoPlayerViewModel(
+            playbackRepository = realRepo,
+            mediaAuthHeaderStore = headerStore,
+            mediaOkHttpClient = mediaClient,
+            delayProvider = {},
+            clockMs = { baseNowMs },
+            proactiveRefreshDelayProvider = { waitMs ->
+                refreshDelays += waitMs
+                if (refreshDelays.size == 2) refreshGate.await() else CompletableDeferred<Unit>().await()
+            },
+            uploadStatusDelayProvider = { statusGate.await() }
+        )
+
+        vm1Percent.loadMedia(90657L, 90001L, "Fresh ACS Early Stream", "ACS Physics Cycle 1")
+        advanceUntilIdle()
+
+        // Starts immediately at 1% downloaded with separate download status indicator and Media3 buffered position independent
+        assertEquals(false, vm1Percent.uiState.value.isPreparing)
+        assertEquals(freshUrl, vm1Percent.uiState.value.media?.streamUrl)
+        assertEquals("streamable", vm1Percent.uiState.value.media?.playbackStatus)
+        assertEquals("telegram", vm1Percent.uiState.value.media?.deliverySource)
+        assertEquals(com.example.feature.player.BackgroundTransferStage.DOWNLOADING, vm1Percent.uiState.value.backgroundTransferStage)
+        assertEquals(1, vm1Percent.uiState.value.backgroundDownloadProgressPercent)
+        assertEquals("Bearer fresh_tg_jwt_v1", headerStore.current()?.headers?.get("Authorization"))
+
+        // Media3 reports its own actual buffered position (30s of 3600s), completely separate from 1% box download progress
+        vm1Percent.updatePlaybackSnapshot(
+            isPlaying = true,
+            isBuffering = false,
+            positionMs = 12_000L,
+            durationMs = 3_600_000L,
+            bufferedPositionMs = 30_000L
+        )
+        assertEquals(30_000L, vm1Percent.uiState.value.bufferedPositionMs)
+
+        // Seek beyond the 1% locally downloaded portion (to 25:00 = 1_500_000ms) -> enters buffering and preserves position
+        vm1Percent.onUserSeek(targetPositionMs = 1_500_000L, durationMs = 3_600_000L)
+        vm1Percent.updatePlaybackSnapshot(
+            isPlaying = false,
+            isBuffering = true,
+            positionMs = 1_500_000L,
+            durationMs = 3_600_000L,
+            bufferedPositionMs = 1_500_000L
+        )
+        assertEquals(1_500_000L, vm1Percent.uiState.value.currentPositionMs)
+        assertEquals(1_500_000L, vm1Percent.uiState.value.resumePositionMs)
+        assertTrue(vm1Percent.uiState.value.isBuffering)
+
+        // Media host returns 401 during remote range seek -> renews token on SAME URL and preserves 1_500_000ms
+        vm1Percent.onMediaPlaybackError(httpStatusCode = 401, fallbackMessage = "401", currentPositionMs = 1_500_000L)
+        advanceUntilIdle()
+        assertEquals(freshUrl, vm1Percent.uiState.value.media?.streamUrl)
+        assertEquals(2, vm1Percent.uiState.value.media?.authorizationGeneration)
+        assertEquals(1_500_000L, vm1Percent.uiState.value.resumePositionMs)
+        assertEquals(1_500_000L, vm1Percent.uiState.value.currentPositionMs)
+        assertEquals("Bearer fresh_tg_jwt_v2", headerStore.current()?.headers?.get("Authorization"))
+
+        // Seek BACKWARD to 03:00 (180_000ms) -> proactive refresh switches same URL to verified ready copy while retaining 180_000ms
+        vm1Percent.onUserSeek(targetPositionMs = 180_000L, durationMs = 3_600_000L)
+        vm1Percent.updatePlaybackSnapshot(
+            isPlaying = true,
+            isBuffering = false,
+            positionMs = 180_000L,
+            durationMs = 3_600_000L,
+            bufferedPositionMs = 240_000L
+        )
+        refreshGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(freshUrl, vm1Percent.uiState.value.media?.streamUrl)
+        assertEquals(2, vm1Percent.uiState.value.media?.authorizationGeneration) // unchanged -> no player restart!
+        assertEquals(180_000L, vm1Percent.uiState.value.currentPositionMs)
+        assertEquals(180_000L, vm1Percent.uiState.value.resumePositionMs)
+        assertEquals("ready", vm1Percent.uiState.value.media?.playbackStatus)
+        assertEquals("telegram", vm1Percent.uiState.value.media?.deliverySource)
+        assertEquals(com.example.feature.player.BackgroundTransferStage.COMPLETE, vm1Percent.uiState.value.backgroundTransferStage)
+        assertEquals("Bearer fresh_tg_jwt_v3_verified", headerStore.current()?.headers?.get("Authorization"))
+        vm1Percent.stopPolling()
+
+        // Scenario B: Fresh lesson with UNKNOWN (null) download/upload progress starts immediately on 200 streamable
+        statusScript.clear()
+        val unknownMediaId = "acs_unknown_progress_90658"
+        val unknownUrl = "https://${ApiConstants.MEDIA_HOST}/api/v1/stream/$unknownMediaId"
+        workerScript.addLast(
+            MockHttp(
+                code = 200,
+                body = """
+                {
+                  "success": true,
+                  "status": "streamable",
+                  "media_id": "$unknownMediaId",
+                  "delivery_source": "telegram",
+                  "phase": "downloading",
+                  "progress_percent": null,
+                  "download_progress": null,
+                  "url": "$unknownUrl",
+                  "headers": {"Authorization": "Bearer unknown_progress_jwt"},
+                  "expires_at": "2026-12-11T15:30:00Z"
+                }
+                """.trimIndent()
+            )
+        )
+        statusScript.addLast(
+            MockHttp(200, """{"status":"downloading","download_progress":null,"upload_progress":null,"stream_available":true}""")
+        )
+
+        val unknownStatusPolled = CompletableDeferred<Unit>()
+        val vmUnknown = VideoPlayerViewModel(
+            playbackRepository = realRepo,
+            mediaAuthHeaderStore = headerStore,
+            mediaOkHttpClient = mediaClient,
+            delayProvider = {},
+            clockMs = { baseNowMs },
+            proactiveRefreshDelayProvider = { CompletableDeferred<Unit>().await() },
+            uploadStatusDelayProvider = {
+                unknownStatusPolled.complete(Unit)
+                CompletableDeferred<Unit>().await()
+            }
+        )
+
+        vmUnknown.loadMedia(90658L, 90001L, "Fresh ACS Unknown Progress", "ACS Physics Cycle 1")
+        advanceUntilIdle()
+        unknownStatusPolled.await()
+        advanceUntilIdle()
+
+        assertEquals(false, vmUnknown.uiState.value.isPreparing)
+        assertEquals(unknownUrl, vmUnknown.uiState.value.media?.streamUrl)
+        assertEquals("streamable", vmUnknown.uiState.value.media?.playbackStatus)
+        assertTrue(vmUnknown.uiState.value.showCloudBackupBadge)
+        assertEquals(com.example.feature.player.BackgroundTransferStage.DOWNLOADING, vmUnknown.uiState.value.backgroundTransferStage)
+        assertNull(vmUnknown.uiState.value.backgroundDownloadProgressPercent)
+        assertEquals("Bearer unknown_progress_jwt", headerStore.current()?.headers?.get("Authorization"))
+        vmUnknown.stopPolling()
+
+        // Scenario C: ACS lesson 90003 regression — 200 streamable (origin) -> status poll ready (verified Telegram copy, same URL)
+        statusScript.clear()
+        val acs90003MediaId = "1003553922773_252"
+        val acs90003Url = "https://${ApiConstants.MEDIA_HOST}/api/v1/stream/$acs90003MediaId"
+        val acsFirstStatusPolled = CompletableDeferred<Unit>()
+        val acsStatusGate = CompletableDeferred<Unit>()
+        workerScript.addLast(
+            MockHttp(
+                code = 200,
+                body = """
+                {
+                  "success": true,
+                  "status": "streamable",
+                  "media_id": "$acs90003MediaId",
+                  "delivery_source": "origin",
+                  "url": "$acs90003Url",
+                  "headers": {"Authorization": "Bearer acs_90003_jwt"},
+                  "expires_at": "2026-12-11T15:30:00Z"
+                }
+                """.trimIndent()
+            )
+        )
+        statusScript.addLast(
+            MockHttp(200, """{"status":"uploading","download_progress":100,"upload_progress":62,"stream_available":true}""")
+        )
+        statusScript.addLast(
+            MockHttp(200, """{"status":"ready","download_progress":100,"upload_progress":100,"stream_available":true}""")
+        )
+
+        val vmAcs90003 = VideoPlayerViewModel(
+            playbackRepository = realRepo,
+            mediaAuthHeaderStore = headerStore,
+            mediaOkHttpClient = mediaClient,
+            delayProvider = {},
+            clockMs = { baseNowMs },
+            proactiveRefreshDelayProvider = { CompletableDeferred<Unit>().await() },
+            uploadStatusDelayProvider = {
+                acsFirstStatusPolled.complete(Unit)
+                acsStatusGate.await()
+            }
+        )
+
+        vmAcs90003.loadMedia(90003L, 90001L, "ACS Lesson 90003", "ACS Physics Cycle 1")
+        advanceUntilIdle()
+        acsFirstStatusPolled.await()
+        advanceUntilIdle()
+        assertEquals(acs90003Url, vmAcs90003.uiState.value.media?.streamUrl)
+        assertEquals("origin", vmAcs90003.uiState.value.media?.deliverySource)
+        assertEquals(62, vmAcs90003.uiState.value.cloudBackupProgressPercent)
+
+        // Advance playback position and verify same-URL switch to verified Telegram copy retains position & generation
+        vmAcs90003.updatePlaybackSnapshot(
+            isPlaying = true,
+            isBuffering = false,
+            positionMs = 420_000L,
+            durationMs = 2_400_000L,
+            bufferedPositionMs = 465_000L
+        )
+        val genBeforeSwitch = vmAcs90003.uiState.value.media?.authorizationGeneration
+        acsStatusGate.complete(Unit)
+        advanceUntilIdle()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            kotlinx.coroutines.withTimeout(5_000L) {
+                while (!vmAcs90003.uiState.value.isCloudBackupComplete) {
+                    kotlinx.coroutines.delay(10L)
+                }
+            }
+        }
+        advanceUntilIdle()
+
+        assertEquals(genBeforeSwitch, vmAcs90003.uiState.value.media?.authorizationGeneration)
+        assertEquals(420_000L, vmAcs90003.uiState.value.currentPositionMs)
+        assertEquals(465_000L, vmAcs90003.uiState.value.bufferedPositionMs)
+        assertEquals("ready", vmAcs90003.uiState.value.media?.playbackStatus)
+        assertEquals("telegram", vmAcs90003.uiState.value.media?.deliverySource)
+        assertEquals(true, vmAcs90003.uiState.value.isCloudBackupComplete)
+        assertTrue(recordedWorkerPaths.contains("/api/progress"))
+        vmAcs90003.stopPolling()
+    }
+
+    @Test
+    fun playerFormattingAndBackgroundTransferLabels_stayAccurateAndSeparateFromSeekBar() {
+        assertEquals("00:00", com.example.feature.player.formatPlaybackTime(0L))
+        assertEquals("09:42", com.example.feature.player.formatPlaybackTime(582_000L))
+        assertEquals("1:05:09", com.example.feature.player.formatPlaybackTime(3_909_000L))
+        assertEquals("1x", com.example.feature.player.formatPlaybackSpeed(1.0f))
+        assertEquals("1.5x", com.example.feature.player.formatPlaybackSpeed(1.5f))
+        assertEquals("2x", com.example.feature.player.formatPlaybackSpeed(2.0f))
+
+        assertEquals(
+            "Caching 1%",
+            com.example.feature.player.backgroundTransferStatusLabel(
+                com.example.feature.player.VideoPlayerUiState(
+                    backgroundTransferStage = com.example.feature.player.BackgroundTransferStage.DOWNLOADING,
+                    backgroundDownloadProgressPercent = 1
+                )
+            )
+        )
+        assertEquals(
+            "Caching…",
+            com.example.feature.player.backgroundTransferStatusLabel(
+                com.example.feature.player.VideoPlayerUiState(
+                    backgroundTransferStage = com.example.feature.player.BackgroundTransferStage.DOWNLOADING,
+                    backgroundDownloadProgressPercent = null
+                )
+            )
+        )
+        assertEquals(
+            "Backup 45%",
+            com.example.feature.player.backgroundTransferStatusLabel(
+                com.example.feature.player.VideoPlayerUiState(
+                    backgroundTransferStage = com.example.feature.player.BackgroundTransferStage.UPLOADING,
+                    cloudBackupProgressPercent = 45
+                )
+            )
+        )
+        assertEquals(
+            "Backed up",
+            com.example.feature.player.backgroundTransferStatusLabel(
+                com.example.feature.player.VideoPlayerUiState(
+                    backgroundTransferStage = com.example.feature.player.BackgroundTransferStage.COMPLETE,
+                    isCloudBackupComplete = true
+                )
+            )
+        )
+    }
 }
+
+

@@ -36,12 +36,22 @@ enum class PlaybackErrorCategory {
     NETWORK_OR_STREAM
 }
 
+enum class BackgroundTransferStage {
+    NONE,
+    DOWNLOADING,
+    UPLOADING,
+    VERIFYING,
+    COMPLETE
+}
+
 data class VideoPlayerUiState(
     val isLoadingMedia: Boolean = true,
     val isPreparing: Boolean = false,
     val preparingMessage: String? = null,
     val preparingProgressPercent: Int? = null,
     val showCloudBackupBadge: Boolean = false,
+    val backgroundTransferStage: BackgroundTransferStage = BackgroundTransferStage.NONE,
+    val backgroundDownloadProgressPercent: Int? = null,
     val cloudBackupProgressPercent: Int? = null,
     val isCloudBackupComplete: Boolean = false,
     val isRenewingAuth: Boolean = false,
@@ -51,6 +61,7 @@ data class VideoPlayerUiState(
     val isBuffering: Boolean = true,
     val isPlaying: Boolean = false,
     val currentPositionMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val isFullscreen: Boolean = false,
     val playbackError: String? = null,
@@ -200,10 +211,13 @@ class VideoPlayerViewModel internal constructor(
                     isPreparing = false,
                     preparingMessage = null,
                     preparingProgressPercent = null,
-                    showCloudBackupBadge = false,
-                    cloudBackupProgressPercent = null,
-                    isCloudBackupComplete = false,
+                    showCloudBackupBadge = if (isRenewal) it.showCloudBackupBadge else false,
+                    backgroundTransferStage = if (isRenewal) it.backgroundTransferStage else BackgroundTransferStage.NONE,
+                    backgroundDownloadProgressPercent = if (isRenewal) it.backgroundDownloadProgressPercent else null,
+                    cloudBackupProgressPercent = if (isRenewal) it.cloudBackupProgressPercent else null,
+                    isCloudBackupComplete = if (isRenewal) it.isCloudBackupComplete else false,
                     resumePositionMs = savedPosition,
+                    currentPositionMs = savedPosition,
                     playbackError = null,
                     errorCategory = PlaybackErrorCategory.NONE
                 )
@@ -223,19 +237,29 @@ class VideoPlayerViewModel internal constructor(
                     is PlaybackAuthorizationResult.Ready -> {
                         val isStreamable = result.media.playbackStatus == "streamable"
                         val workerMediaId = result.media.mediaId?.takeIf { it.isNotBlank() }
+                        val initialStage = resolveInitialTransferStage(
+                            isStreamable = isStreamable,
+                            workerMediaId = workerMediaId,
+                            media = result.media
+                        )
+                        val shouldShowTransferBadge = isStreamable &&
+                            (workerMediaId != null || initialStage != BackgroundTransferStage.NONE)
                         _uiState.update {
                             it.copy(
                                 isLoadingMedia = false,
                                 isPreparing = false,
                                 preparingMessage = null,
                                 preparingProgressPercent = null,
-                                showCloudBackupBadge = isStreamable && workerMediaId != null,
-                                cloudBackupProgressPercent = null,
+                                showCloudBackupBadge = shouldShowTransferBadge,
+                                backgroundTransferStage = initialStage,
+                                backgroundDownloadProgressPercent = result.media.downloadProgressPercent,
+                                cloudBackupProgressPercent = result.media.uploadProgressPercent,
                                 isCloudBackupComplete = false,
                                 isRenewingAuth = false,
                                 media = result.media,
                                 resumePositionMs = savedPosition,
                                 currentPositionMs = savedPosition,
+                                bufferedPositionMs = 0L,
                                 isBuffering = true,
                                 playbackError = null,
                                 errorCategory = PlaybackErrorCategory.NONE
@@ -410,7 +434,7 @@ class VideoPlayerViewModel internal constructor(
         fallbackMessage: String,
         currentPositionMs: Long
     ) {
-        val preservedPos = currentPositionMs.coerceAtLeast(_uiState.value.currentPositionMs)
+        val preservedPos = resolvePreservedPositionMs(currentPositionMs)
         val lessonId = activeLessonId
 
         if (lessonId != null && httpStatusCode == 401) {
@@ -429,6 +453,7 @@ class VideoPlayerViewModel internal constructor(
                         isPlaying = false,
                         isRenewingAuth = false,
                         resumePositionMs = preservedPos,
+                        currentPositionMs = preservedPos,
                         playbackError = "Playback authorization could not be renewed. Tap Retry to re-authorize.",
                         errorCategory = PlaybackErrorCategory.RENEWAL_EXHAUSTED
                     )
@@ -445,6 +470,7 @@ class VideoPlayerViewModel internal constructor(
                     isPlaying = false,
                     isRenewingAuth = false,
                     resumePositionMs = preservedPos,
+                    currentPositionMs = preservedPos,
                     playbackError = "Playback access denied by media server (HTTP 403). Your account session remains active.",
                     errorCategory = PlaybackErrorCategory.ACCESS_DENIED
                 )
@@ -458,6 +484,7 @@ class VideoPlayerViewModel internal constructor(
                 isPlaying = false,
                 isRenewingAuth = false,
                 resumePositionMs = preservedPos,
+                currentPositionMs = preservedPos,
                 playbackError = fallbackMessage,
                 errorCategory = PlaybackErrorCategory.NETWORK_OR_STREAM
             )
@@ -466,7 +493,7 @@ class VideoPlayerViewModel internal constructor(
 
     fun retryManual() {
         val lessonId = activeLessonId
-        val preservedPos = _uiState.value.currentPositionMs.coerceAtLeast(_uiState.value.resumePositionMs)
+        val preservedPos = resolvePreservedPositionMs()
         if (lessonId != null) {
             media401RenewalAttempts = 0
             authorizeRealLesson(
@@ -543,7 +570,7 @@ class VideoPlayerViewModel internal constructor(
                             // URL unchanged: keep authorizationGeneration identical so ExoPlayer does not re-prepare.
                             result.media.copy(authorizationGeneration = activeMedia.authorizationGeneration)
                         }
-                        val preservedPos = _uiState.value.currentPositionMs.coerceAtLeast(_uiState.value.resumePositionMs)
+                        val preservedPos = resolvePreservedPositionMs()
                         val becameReady = updatedMedia.playbackStatus == "ready"
                         if (becameReady) {
                             uploadStatusJob?.cancel()
@@ -553,6 +580,16 @@ class VideoPlayerViewModel internal constructor(
                             state.copy(
                                 media = updatedMedia,
                                 resumePositionMs = if (urlChanged) preservedPos else state.resumePositionMs,
+                                backgroundTransferStage = if (becameReady && state.showCloudBackupBadge) {
+                                    BackgroundTransferStage.COMPLETE
+                                } else {
+                                    state.backgroundTransferStage
+                                },
+                                backgroundDownloadProgressPercent = if (becameReady && state.showCloudBackupBadge) {
+                                    100
+                                } else {
+                                    updatedMedia.downloadProgressPercent ?: state.backgroundDownloadProgressPercent
+                                },
                                 isCloudBackupComplete = if (becameReady && state.showCloudBackupBadge) true else state.isCloudBackupComplete,
                                 cloudBackupProgressPercent = if (becameReady && state.showCloudBackupBadge) 100 else state.cloudBackupProgressPercent
                             )
@@ -571,9 +608,9 @@ class VideoPlayerViewModel internal constructor(
 
     /**
      * Optional non-blocking background poll of GET https://scholar.zone.id/api/v1/media/{media_id}/status
-     * while a streamable lesson is uploading to Telegram. Updates cosmetic backup progress and flips
-     * the display badge to "ready" / "telegram" without ever bumping authorizationGeneration or
-     * interrupting Media3 playback.
+     * while a streamable lesson is downloading or uploading in the background. Updates the separate
+     * transfer status indicator and flips the display badge to "ready" / "telegram" without ever
+     * bumping authorizationGeneration or interrupting Media3 playback.
      */
     private fun scheduleUploadStatusPolling(lessonId: Long, mediaId: String) {
         uploadStatusJob?.cancel()
@@ -589,8 +626,14 @@ class VideoPlayerViewModel internal constructor(
                     consecutiveFailures++
                     if (consecutiveFailures >= MAX_UPLOAD_STATUS_FAILURES) {
                         _uiState.update { state ->
-                            if (state.cloudBackupProgressPercent == null && !state.isCloudBackupComplete) {
-                                state.copy(showCloudBackupBadge = false)
+                            if (state.cloudBackupProgressPercent == null &&
+                                state.backgroundDownloadProgressPercent == null &&
+                                !state.isCloudBackupComplete
+                            ) {
+                                state.copy(
+                                    showCloudBackupBadge = false,
+                                    backgroundTransferStage = BackgroundTransferStage.NONE
+                                )
                             } else {
                                 state
                             }
@@ -614,15 +657,28 @@ class VideoPlayerViewModel internal constructor(
                             state.copy(
                                 media = updatedMedia,
                                 showCloudBackupBadge = true,
+                                backgroundTransferStage = BackgroundTransferStage.COMPLETE,
+                                backgroundDownloadProgressPercent = 100,
                                 cloudBackupProgressPercent = 100,
                                 isCloudBackupComplete = true
                             )
                         }
                         return@launch
                     } else {
+                        val stage = when {
+                            status.status == "downloading" -> BackgroundTransferStage.DOWNLOADING
+                            status.status == "verifying" -> BackgroundTransferStage.VERIFYING
+                            status.status == "uploading" -> BackgroundTransferStage.UPLOADING
+                            status.downloadProgressPercent != null &&
+                                status.downloadProgressPercent < 100 &&
+                                status.uploadProgressPercent == null -> BackgroundTransferStage.DOWNLOADING
+                            else -> BackgroundTransferStage.UPLOADING
+                        }
                         _uiState.update { state ->
                             state.copy(
                                 showCloudBackupBadge = true,
+                                backgroundTransferStage = stage,
+                                backgroundDownloadProgressPercent = status.downloadProgressPercent,
                                 cloudBackupProgressPercent = status.uploadProgressPercent,
                                 isCloudBackupComplete = false
                             )
@@ -639,6 +695,32 @@ class VideoPlayerViewModel internal constructor(
         }
     }
 
+    private fun resolveInitialTransferStage(
+        isStreamable: Boolean,
+        workerMediaId: String?,
+        media: PlaybackMedia
+    ): BackgroundTransferStage {
+        if (!isStreamable) return BackgroundTransferStage.NONE
+        return when {
+            media.phase == "downloading" ||
+                (media.downloadProgressPercent != null && media.downloadProgressPercent < 100) ->
+                BackgroundTransferStage.DOWNLOADING
+            media.phase == "verifying" -> BackgroundTransferStage.VERIFYING
+            workerMediaId != null || media.uploadProgressPercent != null || media.phase == "uploading" ->
+                BackgroundTransferStage.UPLOADING
+            else -> BackgroundTransferStage.NONE
+        }
+    }
+
+    private fun resolvePreservedPositionMs(reportedPositionMs: Long? = null): Long {
+        val state = _uiState.value
+        return when {
+            reportedPositionMs != null && reportedPositionMs > 0L -> reportedPositionMs
+            state.currentPositionMs > 0L -> state.currentPositionMs
+            else -> state.resumePositionMs.coerceAtLeast(0L)
+        }
+    }
+
     fun stopPolling() {
         authorizationJob?.cancel()
         authorizationJob = null
@@ -648,18 +730,49 @@ class VideoPlayerViewModel internal constructor(
         uploadStatusJob = null
     }
 
+    fun onUserSeek(targetPositionMs: Long, durationMs: Long) {
+        val safeDur = durationMs.coerceAtLeast(_uiState.value.durationMs).coerceAtLeast(0L)
+        val safeTarget = if (safeDur > 0L) {
+            targetPositionMs.coerceIn(0L, safeDur)
+        } else {
+            targetPositionMs.coerceAtLeast(0L)
+        }
+        _uiState.update { state ->
+            state.copy(
+                currentPositionMs = safeTarget,
+                resumePositionMs = safeTarget,
+                durationMs = if (safeDur > 0L) safeDur else state.durationMs
+            )
+        }
+        recordWatchProgress(
+            positionMs = safeTarget,
+            durationMs = safeDur,
+            forceSync = true
+        )
+    }
+
     fun updatePlaybackSnapshot(
         isPlaying: Boolean,
         isBuffering: Boolean,
         positionMs: Long,
-        durationMs: Long
+        durationMs: Long,
+        bufferedPositionMs: Long = _uiState.value.bufferedPositionMs
     ) {
-        _uiState.update {
-            it.copy(
+        val safePos = positionMs.coerceAtLeast(0L)
+        val safeDur = durationMs.coerceAtLeast(0L)
+        val safeBuffered = bufferedPositionMs.coerceAtLeast(0L)
+            .let { if (safeDur > 0L) it.coerceAtMost(safeDur) else it }
+        _uiState.update { state ->
+            val preservePendingResume = safePos == 0L && state.resumePositionMs > 0L && !isPlaying && isBuffering
+            val resolvedPos = if (preservePendingResume) state.currentPositionMs else safePos
+            val resolvedDur = if (safeDur > 0L) safeDur else state.durationMs
+            state.copy(
                 isPlaying = isPlaying,
                 isBuffering = isBuffering,
-                currentPositionMs = positionMs.coerceAtLeast(0L),
-                durationMs = durationMs.coerceAtLeast(0L)
+                currentPositionMs = resolvedPos,
+                resumePositionMs = if (resolvedPos > 0L) resolvedPos else state.resumePositionMs,
+                durationMs = resolvedDur,
+                bufferedPositionMs = safeBuffered
             )
         }
     }
