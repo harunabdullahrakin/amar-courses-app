@@ -3,7 +3,7 @@ package com.example
 import com.example.core.common.AppResult
 import com.example.core.network.ApiConstants
 import com.example.core.network.MediaAuthHeaderStore
-import com.example.domain.model.DeliverySource
+import com.example.domain.model.MediaUploadStatus
 import com.example.domain.model.PlaybackAuthorizationResult
 import com.example.domain.model.PlaybackMedia
 import com.example.domain.model.WatchProgress
@@ -48,9 +48,11 @@ class BookmarksAndPlaybackBehaviorTest {
 
     private class FakePlaybackRepository(
         private val headerStore: MediaAuthHeaderStore,
-        private val authScript: MutableList<(Long, Int) -> PlaybackAuthorizationResult> = mutableListOf()
+        private val authScript: MutableList<(Long, Int) -> PlaybackAuthorizationResult> = mutableListOf(),
+        private val uploadStatusScript: MutableList<(String) -> MediaUploadStatus?> = mutableListOf()
     ) : PlaybackRepository {
         var authRequestCount = 0
+        val uploadStatusMediaIds = mutableListOf<String>()
         var savedPositionMs = 0L
         val syncedProgressCalls = mutableListOf<Triple<Long, Long, Boolean>>()
         val localProgressSaves = mutableListOf<WatchProgress>()
@@ -74,6 +76,13 @@ class BookmarksAndPlaybackBehaviorTest {
             return result
         }
 
+        override suspend fun fetchMediaUploadStatus(mediaId: String): MediaUploadStatus? {
+            uploadStatusMediaIds += mediaId
+            if (uploadStatusScript.isEmpty()) return null
+            val next = if (uploadStatusScript.size > 1) uploadStatusScript.removeAt(0) else uploadStatusScript.first()
+            return next(mediaId)
+        }
+
         override fun resolveSamplePreviewMedia(
             previewKey: String,
             lessonTitle: String,
@@ -94,6 +103,7 @@ class BookmarksAndPlaybackBehaviorTest {
         override suspend fun saveLocalWatchProgress(progress: WatchProgress) {
             localProgressSaves += progress
         }
+
         override suspend fun syncWatchProgress(
             lessonId: Long,
             positionSeconds: Long,
@@ -126,7 +136,7 @@ class BookmarksAndPlaybackBehaviorTest {
     }
 
     @Test
-    fun play202_showsPhaseAndProgress_startsOnStreamable_andCancelsCleanlyOnStopPolling() = runTest {
+    fun play202_showsPreparingProgress_startsOn200WithDeliverySource_andCancelsCleanlyOnStopPolling() = runTest {
         val headerStore = MediaAuthHeaderStore()
         val recordedDelays = mutableListOf<Long>()
         val firstGate = CompletableDeferred<Unit>()
@@ -139,8 +149,7 @@ class BookmarksAndPlaybackBehaviorTest {
                 { _, _ ->
                     PlaybackAuthorizationResult.Preparing(
                         retryAfterSeconds = 4L,
-                        message = "Preparing Udvash stream...",
-                        phase = "downloading",
+                        message = "Downloading the video",
                         progressPercent = 35
                     )
                 },
@@ -150,13 +159,12 @@ class BookmarksAndPlaybackBehaviorTest {
                             lessonId = id,
                             title = "Vectors",
                             subtitle = "Physics",
-                            streamUrl = "https://${ApiConstants.MEDIA_HOST}/media/123/stream.mp4",
-                            headers = mapOf("Authorization" to "Bearer token_streamable"),
+                            streamUrl = "https://${ApiConstants.MEDIA_HOST}/api/v1/stream/1003553922773_252",
+                            headers = mapOf("Authorization" to "Bearer token_origin"),
                             expiresAt = "2026-04-01T12:30:00Z",
                             isHls = false,
                             isSamplePreview = false,
-                            deliverySource = DeliverySource.ORIGIN,
-                            playbackStatus = "streamable",
+                            deliverySource = "origin",
                             authorizationGeneration = gen
                         )
                     )
@@ -173,34 +181,32 @@ class BookmarksAndPlaybackBehaviorTest {
                 delayCalls++
                 if (delayCalls == 1) firstGate.await() else secondGate.await()
             },
-            clockMs = { 100_000L }
+            clockMs = { 100_000L },
+            proactiveRefreshDelayProvider = { CompletableDeferred<Unit>().await() }
         )
 
         vm.loadMedia(lessonId = 123L, courseId = 5L, lessonTitle = "Vectors", courseTitle = "Physics")
         advanceUntilIdle()
 
-        // First 202 received; exposes optional phase, progress_percent, and retry_after
         assertTrue(vm.uiState.value.isPreparing)
-        assertEquals("downloading", vm.uiState.value.preparingPhase)
+        assertEquals("Downloading the video", vm.uiState.value.preparingMessage)
         assertEquals(35, vm.uiState.value.preparingProgressPercent)
-        assertEquals(4L, vm.uiState.value.preparingRetryAfterSeconds)
         assertEquals(listOf(4_000L), recordedDelays)
 
-        // Release first poll -> 200 streamable starts Media3 immediately with display-only ORIGIN badge
         firstGate.complete(Unit)
         advanceUntilIdle()
         assertEquals(2, repo.authRequestCount)
-        assertEquals("streamable", vm.uiState.value.media?.playbackStatus)
-        assertEquals(DeliverySource.ORIGIN, vm.uiState.value.media?.deliverySource)
-        assertNull(vm.uiState.value.preparingPhase)
+        assertEquals("origin", vm.uiState.value.media?.deliverySource)
+        assertNull(vm.uiState.value.preparingMessage)
         assertNull(vm.uiState.value.preparingProgressPercent)
+        vm.stopPolling()
 
         // Separate cancellation check: stopPolling() cancels immediately during 202 wait
         val cancelGate = CompletableDeferred<Unit>()
         val cancelRepo = FakePlaybackRepository(
             headerStore = headerStore,
             authScript = mutableListOf(
-                { _, _ -> PlaybackAuthorizationResult.Preparing(retryAfterSeconds = 5L, message = "Queued") }
+                { _, _ -> PlaybackAuthorizationResult.Preparing(retryAfterSeconds = 5L, message = "Video queued") }
             )
         )
         val cancelVm = VideoPlayerViewModel(
@@ -220,9 +226,96 @@ class BookmarksAndPlaybackBehaviorTest {
     }
 
     @Test
-    fun proactiveRefreshForSameSignedUrl_updatesTokenAndDeliverySourceWithoutInterruptingPlayback() = runTest {
+    fun streamableStartsImmediately_pollsWorkerMediaIdStatus_andTransitionsToReadyWithoutRePrepare() = runTest {
         val headerStore = MediaAuthHeaderStore()
-        val sameSignedUrl = "https://${ApiConstants.MEDIA_HOST}/media/123/stream.mp4"
+        val uploadPollGate = CompletableDeferred<Unit>()
+        val recordedUploadDelays = mutableListOf<Long>()
+
+        val repo = FakePlaybackRepository(
+            headerStore = headerStore,
+            authScript = mutableListOf(
+                { id, gen ->
+                    PlaybackAuthorizationResult.Ready(
+                        PlaybackMedia(
+                            lessonId = id,
+                            title = "Lesson 90003",
+                            subtitle = "Physics Cycle 1",
+                            streamUrl = "https://${ApiConstants.MEDIA_HOST}/api/v1/stream/1003553922773_252",
+                            headers = mapOf("Authorization" to "Bearer token_streamable"),
+                            expiresAt = "2026-04-01T12:30:00Z",
+                            isHls = false,
+                            isSamplePreview = false,
+                            mediaId = "1003553922773_252",
+                            playbackStatus = "streamable",
+                            deliverySource = "origin",
+                            authorizationGeneration = gen
+                        )
+                    )
+                }
+            ),
+            uploadStatusScript = mutableListOf(
+                {
+                    MediaUploadStatus(
+                        status = "uploading",
+                        downloadProgressPercent = 100,
+                        uploadProgressPercent = 45,
+                        streamAvailable = true
+                    )
+                },
+                {
+                    MediaUploadStatus(
+                        status = "ready",
+                        downloadProgressPercent = 100,
+                        uploadProgressPercent = 100,
+                        streamAvailable = true
+                    )
+                }
+            )
+        )
+
+        val vm = VideoPlayerViewModel(
+            playbackRepository = repo,
+            mediaAuthHeaderStore = headerStore,
+            mediaOkHttpClient = OkHttpClient(),
+            delayProvider = {},
+            clockMs = { 100_000L },
+            proactiveRefreshDelayProvider = { CompletableDeferred<Unit>().await() },
+            uploadStatusDelayProvider = { waitMs ->
+                recordedUploadDelays += waitMs
+                uploadPollGate.await()
+            }
+        )
+
+        vm.loadMedia(lessonId = 90003L, courseId = 90001L, lessonTitle = "Lesson 90003", courseTitle = "Physics Cycle 1")
+        advanceUntilIdle()
+
+        // Playback starts immediately on status="streamable" without waiting for upload
+        assertEquals(false, vm.uiState.value.isPreparing)
+        assertEquals(1, vm.uiState.value.media?.authorizationGeneration)
+        assertEquals("streamable", vm.uiState.value.media?.playbackStatus)
+        assertEquals("origin", vm.uiState.value.media?.deliverySource)
+        assertTrue(vm.uiState.value.showCloudBackupBadge)
+        assertEquals(45, vm.uiState.value.cloudBackupProgressPercent)
+        assertEquals(false, vm.uiState.value.isCloudBackupComplete)
+        assertEquals(listOf("1003553922773_252"), repo.uploadStatusMediaIds)
+        assertEquals(listOf(VideoPlayerViewModel.UPLOAD_STATUS_POLL_INTERVAL_MS), recordedUploadDelays)
+
+        // Next poll returns status="ready" -> transitions badge to Telegram/Backed up WITHOUT bumping authorizationGeneration
+        uploadPollGate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.media?.authorizationGeneration)
+        assertEquals("ready", vm.uiState.value.media?.playbackStatus)
+        assertEquals("telegram", vm.uiState.value.media?.deliverySource)
+        assertEquals(true, vm.uiState.value.isCloudBackupComplete)
+        assertEquals(100, vm.uiState.value.cloudBackupProgressPercent)
+        assertEquals(2, repo.uploadStatusMediaIds.size)
+        vm.stopPolling()
+    }
+
+    @Test
+    fun proactiveRefreshAtExpiresMinus60s_updatesTokenInPlaceWithoutBumpingGenerationWhenUrlUnchanged() = runTest {
+        val headerStore = MediaAuthHeaderStore()
+        val sameStreamUrl = "https://${ApiConstants.MEDIA_HOST}/api/v1/stream/1003553922773_252"
         val baseNowMs = Instant.parse("2026-04-01T12:00:00Z").toEpochMilli()
         val refreshGate = CompletableDeferred<Unit>()
         val recordedRefreshDelays = mutableListOf<Long>()
@@ -236,13 +329,12 @@ class BookmarksAndPlaybackBehaviorTest {
                             lessonId = id,
                             title = "Lesson 123",
                             subtitle = "Physics",
-                            streamUrl = sameSignedUrl,
+                            streamUrl = sameStreamUrl,
                             headers = mapOf("Authorization" to "Bearer token_origin_v1"),
-                            expiresAt = "2026-04-01T12:05:00Z", // 300s TTL -> 60s lead -> 240s wait
+                            expiresAt = "2026-04-01T12:30:00Z", // 1800s TTL -> 60s lead -> 1740s wait
                             isHls = false,
                             isSamplePreview = false,
-                            deliverySource = DeliverySource.ORIGIN,
-                            playbackStatus = "streamable",
+                            deliverySource = "origin",
                             authorizationGeneration = gen
                         )
                     )
@@ -253,13 +345,12 @@ class BookmarksAndPlaybackBehaviorTest {
                             lessonId = id,
                             title = "Lesson 123",
                             subtitle = "Physics",
-                            streamUrl = sameSignedUrl,
+                            streamUrl = sameStreamUrl,
                             headers = mapOf("Authorization" to "Bearer token_telegram_v2"),
-                            expiresAt = "2026-04-01T12:15:00Z",
+                            expiresAt = "2026-04-01T13:00:00Z",
                             isHls = false,
                             isSamplePreview = false,
-                            deliverySource = DeliverySource.TELEGRAM,
-                            playbackStatus = "ready",
+                            deliverySource = "telegram",
                             authorizationGeneration = gen
                         )
                     )
@@ -287,22 +378,102 @@ class BookmarksAndPlaybackBehaviorTest {
         advanceUntilIdle()
 
         assertEquals(1, vm.uiState.value.media?.authorizationGeneration)
-        assertEquals(1, vm.uiState.value.media?.playerReloadGeneration)
-        assertEquals(DeliverySource.ORIGIN, vm.uiState.value.media?.deliverySource)
+        assertEquals("origin", vm.uiState.value.media?.deliverySource)
         assertEquals("Bearer token_origin_v1", headerStore.current()?.headers?.get("Authorization"))
-        assertEquals(listOf(240_000L), recordedRefreshDelays)
+        assertEquals(listOf(1_740_000L), recordedRefreshDelays)
 
-        // Trigger proactive background refresh before expires_at
+        // Fire proactive refresh at expires_at - 60s
         refreshGate.complete(Unit)
         advanceUntilIdle()
 
-        // Token & display-only delivery_source updated seamlessly while playerReloadGeneration stayed 1!
-        assertEquals(sameSignedUrl, vm.uiState.value.media?.streamUrl)
-        assertEquals(2, vm.uiState.value.media?.authorizationGeneration)
-        assertEquals(1, vm.uiState.value.media?.playerReloadGeneration)
-        assertEquals(DeliverySource.TELEGRAM, vm.uiState.value.media?.deliverySource)
-        assertEquals("ready", vm.uiState.value.media?.playbackStatus)
+        // URL unchanged -> authorizationGeneration stays 1 (no ExoPlayer re-prepare!),
+        // while MediaAuthHeaderStore and display-only deliverySource update in place.
+        assertEquals(sameStreamUrl, vm.uiState.value.media?.streamUrl)
+        assertEquals(1, vm.uiState.value.media?.authorizationGeneration)
+        assertEquals("telegram", vm.uiState.value.media?.deliverySource)
         assertEquals("Bearer token_telegram_v2", headerStore.current()?.headers?.get("Authorization"))
+
+        vm.stopPolling()
+    }
+
+    @Test
+    fun proactiveRefreshAtExpiresMinus60s_bumpsGenerationAndPreservesPositionWhenUrlChanges() = runTest {
+        val headerStore = MediaAuthHeaderStore()
+        val urlV1 = "https://${ApiConstants.MEDIA_HOST}/api/v1/stream/1003553922773_252_v1"
+        val urlV2 = "https://${ApiConstants.MEDIA_HOST}/api/v1/stream/1003553922773_252_v2"
+        val baseNowMs = Instant.parse("2026-04-01T12:00:00Z").toEpochMilli()
+        val refreshGate = CompletableDeferred<Unit>()
+        val recordedRefreshDelays = mutableListOf<Long>()
+
+        val repo = FakePlaybackRepository(
+            headerStore = headerStore,
+            authScript = mutableListOf(
+                { id, gen ->
+                    PlaybackAuthorizationResult.Ready(
+                        PlaybackMedia(
+                            lessonId = id,
+                            title = "Lesson 123",
+                            subtitle = "Physics",
+                            streamUrl = urlV1,
+                            headers = mapOf("Authorization" to "Bearer token_v1"),
+                            expiresAt = "2026-04-01T12:05:00Z", // 300s TTL -> 60s lead -> 240s wait
+                            isHls = false,
+                            isSamplePreview = false,
+                            deliverySource = "origin",
+                            authorizationGeneration = gen
+                        )
+                    )
+                },
+                { id, gen ->
+                    PlaybackAuthorizationResult.Ready(
+                        PlaybackMedia(
+                            lessonId = id,
+                            title = "Lesson 123",
+                            subtitle = "Physics",
+                            streamUrl = urlV2,
+                            headers = mapOf("Authorization" to "Bearer token_v2"),
+                            expiresAt = "2026-04-01T12:35:00Z",
+                            isHls = false,
+                            isSamplePreview = false,
+                            deliverySource = "telegram",
+                            authorizationGeneration = gen
+                        )
+                    )
+                }
+            )
+        )
+
+        val vm = VideoPlayerViewModel(
+            playbackRepository = repo,
+            mediaAuthHeaderStore = headerStore,
+            mediaOkHttpClient = OkHttpClient(),
+            delayProvider = {},
+            clockMs = { baseNowMs },
+            proactiveRefreshDelayProvider = { waitMs ->
+                recordedRefreshDelays += waitMs
+                if (recordedRefreshDelays.size == 1) {
+                    refreshGate.await()
+                } else {
+                    CompletableDeferred<Unit>().await()
+                }
+            }
+        )
+
+        vm.loadMedia(lessonId = 123L, courseId = 5L, lessonTitle = "Lesson 123", courseTitle = "Physics")
+        advanceUntilIdle()
+
+        vm.updatePlaybackSnapshot(isPlaying = true, isBuffering = false, positionMs = 180_000L, durationMs = 600_000L)
+        assertEquals(1, vm.uiState.value.media?.authorizationGeneration)
+        assertEquals(listOf(240_000L), recordedRefreshDelays)
+
+        refreshGate.complete(Unit)
+        advanceUntilIdle()
+
+        // URL changed -> authorizationGeneration bumped to 2 and position preserved.
+        assertEquals(urlV2, vm.uiState.value.media?.streamUrl)
+        assertEquals(2, vm.uiState.value.media?.authorizationGeneration)
+        assertEquals(180_000L, vm.uiState.value.resumePositionMs)
+        assertEquals("Bearer token_v2", headerStore.current()?.headers?.get("Authorization"))
 
         vm.stopPolling()
     }
@@ -310,7 +481,7 @@ class BookmarksAndPlaybackBehaviorTest {
     @Test
     fun media401_renewsTokenForSameUrl_preservesSeekPosition_andStopsAfterBoundedRetries() = runTest {
         val headerStore = MediaAuthHeaderStore()
-        val sameStreamUrl = "https://${ApiConstants.MEDIA_HOST}/streams/123/index.m3u8"
+        val sameStreamUrl = "https://${ApiConstants.MEDIA_HOST}/api/v1/stream/1003553922773_252"
 
         val repo = FakePlaybackRepository(
             headerStore = headerStore,
@@ -324,7 +495,7 @@ class BookmarksAndPlaybackBehaviorTest {
                             streamUrl = sameStreamUrl,
                             headers = mapOf("Authorization" to "Bearer token_gen_$gen"),
                             expiresAt = "2026-04-01T12:15:00Z",
-                            isHls = true,
+                            isHls = false,
                             isSamplePreview = false,
                             authorizationGeneration = gen
                         )
@@ -338,23 +509,22 @@ class BookmarksAndPlaybackBehaviorTest {
             mediaAuthHeaderStore = headerStore,
             mediaOkHttpClient = OkHttpClient(),
             delayProvider = {},
-            clockMs = { 100_000L }
+            clockMs = { 100_000L },
+            proactiveRefreshDelayProvider = { CompletableDeferred<Unit>().await() }
         )
 
         vm.loadMedia(lessonId = 123L, courseId = 5L, lessonTitle = "Lesson 123", courseTitle = "Physics")
         advanceUntilIdle()
 
         assertEquals(1, vm.uiState.value.media?.authorizationGeneration)
-        assertEquals(1, vm.uiState.value.media?.playerReloadGeneration)
         assertEquals("Bearer token_gen_1", headerStore.current()?.headers?.get("Authorization"))
 
-        // 1st media host 401 at 45s -> renews token for SAME URL, bumps playerReloadGeneration, preserves 45_000ms
+        // 1st media host 401 at 45s -> renews token for SAME URL, bumps authorizationGeneration, preserves 45_000ms
         vm.onMediaPlaybackError(httpStatusCode = 401, fallbackMessage = "401", currentPositionMs = 45_000L)
         advanceUntilIdle()
 
         assertEquals(sameStreamUrl, vm.uiState.value.media?.streamUrl)
         assertEquals(2, vm.uiState.value.media?.authorizationGeneration)
-        assertEquals(2, vm.uiState.value.media?.playerReloadGeneration)
         assertEquals(45_000L, vm.uiState.value.resumePositionMs)
         assertEquals("Bearer token_gen_2", headerStore.current()?.headers?.get("Authorization"))
         assertEquals(PlaybackErrorCategory.NONE, vm.uiState.value.errorCategory)
@@ -363,26 +533,37 @@ class BookmarksAndPlaybackBehaviorTest {
         vm.onMediaPlaybackError(httpStatusCode = 401, fallbackMessage = "401", currentPositionMs = 46_000L)
         advanceUntilIdle()
         assertEquals(3, vm.uiState.value.media?.authorizationGeneration)
-        assertEquals(3, vm.uiState.value.media?.playerReloadGeneration)
         assertEquals(46_000L, vm.uiState.value.resumePositionMs)
 
-        // 3rd consecutive media host 401 -> bounded stop, NO infinite loop!
+        // 3rd consecutive media host 401 -> bounded stop, NO infinite loop
         vm.onMediaPlaybackError(httpStatusCode = 401, fallbackMessage = "401", currentPositionMs = 46_000L)
         advanceUntilIdle()
         assertEquals(3, repo.authRequestCount)
         assertEquals(PlaybackErrorCategory.RENEWAL_EXHAUSTED, vm.uiState.value.errorCategory)
+        vm.stopPolling()
     }
 
     @Test
-    fun distinctErrorStates_pendingFailedNotLinkedSourceUnavailable_and403_neverSubstituteSample() = runTest {
+    fun distinctErrorStates_failedNotLinkedSourceUnavailablePending_andMedia403_neverSubstituteSample() = runTest {
         val headerStore = MediaAuthHeaderStore()
 
+        val sourceUnavailableMessage =
+            "Video source is temporarily offline. Try again in a few minutes."
+        val notLinkedMessage =
+            "This lesson has no video yet. Check back soon."
+        val failedMessage =
+            "Video preparation failed. Tap Retry to try again."
         val cases = listOf(
-            PlaybackAuthorizationResult.Pending("Queued") to PlaybackErrorCategory.PENDING,
-            PlaybackAuthorizationResult.PendingIntegration("Integration pending") to PlaybackErrorCategory.PENDING_INTEGRATION,
-            PlaybackAuthorizationResult.Failed("Preparation failed") to PlaybackErrorCategory.FAILED,
-            PlaybackAuthorizationResult.MediaNotLinked("Not linked") to PlaybackErrorCategory.MEDIA_NOT_LINKED,
-            PlaybackAuthorizationResult.MediaSourceUnavailable("Source down") to PlaybackErrorCategory.MEDIA_SOURCE_UNAVAILABLE
+            PlaybackAuthorizationResult.Failed(failedMessage) to
+                PlaybackErrorCategory.FAILED,
+            PlaybackAuthorizationResult.MediaNotLinked(notLinkedMessage) to
+                PlaybackErrorCategory.MEDIA_NOT_LINKED,
+            PlaybackAuthorizationResult.MediaSourceUnavailable(sourceUnavailableMessage) to
+                PlaybackErrorCategory.MEDIA_SOURCE_UNAVAILABLE,
+            PlaybackAuthorizationResult.PendingIntegration("Playback integration pending") to
+                PlaybackErrorCategory.PENDING_INTEGRATION,
+            PlaybackAuthorizationResult.Unavailable("Lesson unavailable") to
+                PlaybackErrorCategory.UNAVAILABLE
         )
 
         cases.forEachIndexed { idx, (result, expectedCategory) ->
@@ -402,6 +583,15 @@ class BookmarksAndPlaybackBehaviorTest {
 
             assertNull(vm.uiState.value.media)
             assertEquals(expectedCategory, vm.uiState.value.errorCategory)
+            when (expectedCategory) {
+                PlaybackErrorCategory.MEDIA_SOURCE_UNAVAILABLE ->
+                    assertEquals(sourceUnavailableMessage, vm.uiState.value.playbackError)
+                PlaybackErrorCategory.MEDIA_NOT_LINKED ->
+                    assertEquals(notLinkedMessage, vm.uiState.value.playbackError)
+                PlaybackErrorCategory.FAILED ->
+                    assertEquals(failedMessage, vm.uiState.value.playbackError)
+                else -> Unit
+            }
         }
 
         // Media host 403 does not trigger renewal and sets ACCESS_DENIED
@@ -439,7 +629,7 @@ class BookmarksAndPlaybackBehaviorTest {
                             lessonId = id,
                             title = "Lesson 123",
                             subtitle = "Physics",
-                            streamUrl = "https://${ApiConstants.MEDIA_HOST}/123.mp4",
+                            streamUrl = "https://${ApiConstants.MEDIA_HOST}/api/v1/stream/1003553922773_252",
                             headers = mapOf("Authorization" to "Bearer progress_token"),
                             isHls = false,
                             isSamplePreview = false,

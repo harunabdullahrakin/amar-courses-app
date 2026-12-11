@@ -9,6 +9,7 @@ import com.example.domain.model.Course
 import com.example.domain.model.EnrolledCourse
 import com.example.domain.model.HealthStatus
 import com.example.domain.model.LessonBookmark
+import com.example.domain.model.MediaUploadStatus
 import com.example.domain.model.PlaybackAuthorizationResult
 import com.example.domain.model.PlaybackMedia
 import com.example.domain.model.ProviderCategory
@@ -65,6 +66,8 @@ interface PlaybackRepository {
         lessonTitle: String,
         courseTitle: String
     ): PlaybackMedia
+
+    suspend fun fetchMediaUploadStatus(mediaId: String): MediaUploadStatus? = null
 
     fun observeWatchHistory(): Flow<List<WatchProgress>>
     suspend fun fetchContinueWatching(): AppResult<List<WatchProgress>>

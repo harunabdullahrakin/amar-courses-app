@@ -342,6 +342,37 @@ class ApiDtosAndRetrofitTest {
             .fromJson(r503.errorBody()!!.string())
         assertEquals("Playback integration pending", err503?.error)
 
+        // 503 MEDIA_SOURCE_UNAVAILABLE
+        nextStub = StubHttpResponse(
+            code = 503,
+            body = """{"success":false,"code":"MEDIA_SOURCE_UNAVAILABLE","error":"Upstream unavailable"}"""
+        )
+        val r503Source = api.requestLessonPlayback(123L)
+        assertEquals(503, r503Source.code())
+        val err503Source = moshi.adapter(com.example.data.model.LessonPlayResponseDto::class.java)
+            .fromJson(r503Source.errorBody()!!.string())
+        assertEquals("MEDIA_SOURCE_UNAVAILABLE", err503Source?.code)
+
+        // 404 MEDIA_NOT_LINKED (unlinked Udvash/ACS lesson)
+        nextStub = StubHttpResponse(
+            code = 404,
+            body = """{"success":false,"code":"MEDIA_NOT_LINKED","error":"No media linked"}"""
+        )
+        val r404NotLinked = api.requestLessonPlayback(123L)
+        assertEquals(404, r404NotLinked.code())
+        val err404NotLinked = moshi.adapter(com.example.data.model.LessonPlayResponseDto::class.java)
+            .fromJson(r404NotLinked.errorBody()!!.string())
+        assertEquals("MEDIA_NOT_LINKED", err404NotLinked?.code)
+
+        // 200 status=failed
+        nextStub = StubHttpResponse(
+            code = 200,
+            body = """{"success":false,"status":"failed","error":"Download failed"}"""
+        )
+        val r200Failed = api.requestLessonPlayback(123L)
+        assertEquals(200, r200Failed.code())
+        assertEquals("failed", r200Failed.body()?.status)
+
         // 202 with Retry-After header
         nextStub = StubHttpResponse(
             code = 202,
@@ -363,13 +394,16 @@ class ApiDtosAndRetrofitTest {
         assertEquals("downloading", r202Body.body()?.phase)
         assertEquals(37, r202Body.body()?.progressPercent)
 
-        // 200 ready with HTTPS URL + headers + expires_at
+        // 200 streamable with trusted scholar.zone.id HTTPS URL + media_id + headers + expires_at + delivery_source
         nextStub = StubHttpResponse(
             code = 200,
             body = """
             {
               "success": true,
-              "url": "https://media.amarcourses.example/hls/123/index.m3u8",
+              "status": "streamable",
+              "media_id": "1003553922773_252",
+              "delivery_source": "origin",
+              "url": "https://scholar.zone.id/api/v1/stream/1003553922773_252",
               "headers": { "Authorization": "Bearer short-lived-token" },
               "expires_at": "2026-04-01T12:30:00Z"
             }
@@ -379,6 +413,9 @@ class ApiDtosAndRetrofitTest {
         assertEquals(200, r200.code())
         val readyDto = r200.body()
         assertNotNull(readyDto)
+        assertEquals("streamable", readyDto?.status)
+        assertEquals("1003553922773_252", readyDto?.mediaId)
+        assertEquals("origin", readyDto?.deliverySource)
         assertTrue(
             headerStore.updateFromAuthorizedStream(
                 streamUrl = readyDto!!.url!!,
@@ -386,13 +423,21 @@ class ApiDtosAndRetrofitTest {
                 expiresAt = readyDto.expiresAt
             )
         )
-        assertEquals("media.amarcourses.example", headerStore.current()?.approvedHost)
+        assertEquals(ApiConstants.MEDIA_HOST, headerStore.current()?.approvedHost)
         assertEquals("Bearer short-lived-token", headerStore.current()?.headers?.get("Authorization"))
+
+        // Decode MediaUploadStatusDto for non-blocking background upload progress polling
+        val statusDto = moshi.adapter(com.example.data.model.MediaUploadStatusDto::class.java)
+            .fromJson("""{"status":"uploading","download_progress":100,"upload_progress":45.4,"stream_available":true}""")
+        assertEquals("uploading", statusDto?.status)
+        assertEquals(100.0, statusDto?.downloadProgress)
+        assertEquals(45.4, statusDto?.uploadProgress)
+        assertEquals(true, statusDto?.streamAvailable)
 
         // Reject insecure HTTP media URL
         assertFalse(
             headerStore.updateFromAuthorizedStream(
-                streamUrl = "http://media.amarcourses.example/hls/123/index.m3u8",
+                streamUrl = "http://scholar.zone.id/api/v1/stream/1003553922773_252",
                 headers = mapOf("Authorization" to "Bearer secret")
             )
         )

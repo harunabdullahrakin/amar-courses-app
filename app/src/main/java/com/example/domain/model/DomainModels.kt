@@ -122,7 +122,17 @@ data class PlaybackMedia(
     val expiresAt: String? = null,
     val isHls: Boolean,
     val isSamplePreview: Boolean = false,
+    val mediaId: String? = null,
+    val playbackStatus: String? = null,
+    val deliverySource: String? = null,
     val authorizationGeneration: Int = 1
+)
+
+data class MediaUploadStatus(
+    val status: String,
+    val downloadProgressPercent: Int? = null,
+    val uploadProgressPercent: Int? = null,
+    val streamAvailable: Boolean = true
 )
 
 sealed interface PlaybackAuthorizationResult {
@@ -132,7 +142,10 @@ sealed interface PlaybackAuthorizationResult {
         val message: String,
         val progressPercent: Int? = null
     ) : PlaybackAuthorizationResult
+    data class Failed(val message: String) : PlaybackAuthorizationResult
+    data class MediaNotLinked(val message: String) : PlaybackAuthorizationResult
     data class PendingIntegration(val message: String) : PlaybackAuthorizationResult
+    data class MediaSourceUnavailable(val message: String) : PlaybackAuthorizationResult
     data class Unavailable(val message: String) : PlaybackAuthorizationResult
     data class AccessDenied(val message: String) : PlaybackAuthorizationResult
     data class SessionExpired(val message: String) : PlaybackAuthorizationResult

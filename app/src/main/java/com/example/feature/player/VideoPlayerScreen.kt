@@ -31,6 +31,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
@@ -410,6 +412,25 @@ fun VideoPlayerScreen(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
+                        val deliverySourceLabel = when (media?.deliverySource) {
+                            "origin" -> "Source: Origin"
+                            "telegram" -> "Source: Telegram"
+                            else -> null
+                        }
+                        if (deliverySourceLabel != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.testTag("player_delivery_source_badge")
+                            ) {
+                                Text(
+                                    text = deliverySourceLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -571,8 +592,14 @@ private fun PlayerViewport(
 
             uiState.playbackError != null -> {
                 val (icon, title) = when (uiState.errorCategory) {
+                    PlaybackErrorCategory.FAILED ->
+                        Icons.Rounded.WifiOff to "Video Preparation Failed"
+                    PlaybackErrorCategory.MEDIA_NOT_LINKED ->
+                        Icons.Rounded.HourglassTop to "Video Not Available Yet"
                     PlaybackErrorCategory.PENDING_INTEGRATION ->
                         Icons.Rounded.HourglassTop to "Playback Integration Pending"
+                    PlaybackErrorCategory.MEDIA_SOURCE_UNAVAILABLE ->
+                        Icons.Rounded.WifiOff to "Video Source Unavailable"
                     PlaybackErrorCategory.ACCESS_DENIED ->
                         Icons.Rounded.Lock to "Playback Access Denied"
                     PlaybackErrorCategory.UNAVAILABLE ->
@@ -633,6 +660,45 @@ private fun PlayerViewport(
                         strokeWidth = 3.dp,
                         modifier = Modifier.align(Alignment.Center)
                     )
+                }
+
+                if (uiState.showCloudBackupBadge) {
+                    val backupLabel = when {
+                        uiState.isCloudBackupComplete -> "Backed up"
+                        uiState.cloudBackupProgressPercent != null -> "Backup ${uiState.cloudBackupProgressPercent}%"
+                        else -> "Backing up..."
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .then(if (uiState.isFullscreen) Modifier.safeDrawingPadding() else Modifier)
+                            .padding(10.dp)
+                            .testTag("player_cloud_backup_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isCloudBackupComplete) {
+                                    Icons.Rounded.CloudDone
+                                } else {
+                                    Icons.Rounded.CloudUpload
+                                },
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = backupLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
 
                 if (controlsVisible) {

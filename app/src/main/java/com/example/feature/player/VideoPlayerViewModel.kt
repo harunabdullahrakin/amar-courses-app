@@ -18,13 +18,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import java.time.Instant
 import javax.inject.Inject
 import kotlin.math.abs
 
 enum class PlaybackErrorCategory {
     NONE,
     PREPARING_TIMEOUT,
+    FAILED,
+    MEDIA_NOT_LINKED,
     PENDING_INTEGRATION,
+    MEDIA_SOURCE_UNAVAILABLE,
     UNAVAILABLE,
     ACCESS_DENIED,
     SESSION_EXPIRED,
@@ -37,6 +41,9 @@ data class VideoPlayerUiState(
     val isPreparing: Boolean = false,
     val preparingMessage: String? = null,
     val preparingProgressPercent: Int? = null,
+    val showCloudBackupBadge: Boolean = false,
+    val cloudBackupProgressPercent: Int? = null,
+    val isCloudBackupComplete: Boolean = false,
     val isRenewingAuth: Boolean = false,
     val media: PlaybackMedia? = null,
     val resumePositionMs: Long = 0L,
@@ -56,7 +63,9 @@ class VideoPlayerViewModel internal constructor(
     val mediaAuthHeaderStore: MediaAuthHeaderStore,
     val mediaOkHttpClient: OkHttpClient,
     private val delayProvider: suspend (Long) -> Unit,
-    private val clockMs: () -> Long
+    private val clockMs: () -> Long,
+    private val proactiveRefreshDelayProvider: suspend (Long) -> Unit = { millis -> delay(millis) },
+    private val uploadStatusDelayProvider: suspend (Long) -> Unit = { millis -> delay(millis) }
 ) : ViewModel() {
 
     @Inject
@@ -69,7 +78,9 @@ class VideoPlayerViewModel internal constructor(
         mediaAuthHeaderStore = mediaAuthHeaderStore,
         mediaOkHttpClient = mediaOkHttpClient,
         delayProvider = { millis -> delay(millis) },
-        clockMs = { System.currentTimeMillis() }
+        clockMs = { System.currentTimeMillis() },
+        proactiveRefreshDelayProvider = { millis -> delay(millis) },
+        uploadStatusDelayProvider = { millis -> delay(millis) }
     )
 
     private val _uiState = MutableStateFlow(VideoPlayerUiState())
@@ -82,6 +93,8 @@ class VideoPlayerViewModel internal constructor(
     private var activeCourseTitle: String = ""
 
     private var authorizationJob: Job? = null
+    private var proactiveRefreshJob: Job? = null
+    private var uploadStatusJob: Job? = null
     private var authorizationGeneration: Int = 0
     private var media401RenewalAttempts: Int = 0
 
@@ -172,6 +185,10 @@ class VideoPlayerViewModel internal constructor(
         isRenewal: Boolean
     ) {
         authorizationJob?.cancel()
+        proactiveRefreshJob?.cancel()
+        proactiveRefreshJob = null
+        uploadStatusJob?.cancel()
+        uploadStatusJob = null
         authorizationJob = viewModelScope.launch {
             val savedPosition = preservePositionMs
                 ?: playbackRepository.getSavedPositionMs(lessonId = lessonId, previewKey = null)
@@ -183,6 +200,9 @@ class VideoPlayerViewModel internal constructor(
                     isPreparing = false,
                     preparingMessage = null,
                     preparingProgressPercent = null,
+                    showCloudBackupBadge = false,
+                    cloudBackupProgressPercent = null,
+                    isCloudBackupComplete = false,
                     resumePositionMs = savedPosition,
                     playbackError = null,
                     errorCategory = PlaybackErrorCategory.NONE
@@ -201,12 +221,17 @@ class VideoPlayerViewModel internal constructor(
                     )
                 ) {
                     is PlaybackAuthorizationResult.Ready -> {
+                        val isStreamable = result.media.playbackStatus == "streamable"
+                        val workerMediaId = result.media.mediaId?.takeIf { it.isNotBlank() }
                         _uiState.update {
                             it.copy(
                                 isLoadingMedia = false,
                                 isPreparing = false,
                                 preparingMessage = null,
                                 preparingProgressPercent = null,
+                                showCloudBackupBadge = isStreamable && workerMediaId != null,
+                                cloudBackupProgressPercent = null,
+                                isCloudBackupComplete = false,
                                 isRenewingAuth = false,
                                 media = result.media,
                                 resumePositionMs = savedPosition,
@@ -214,6 +239,13 @@ class VideoPlayerViewModel internal constructor(
                                 isBuffering = true,
                                 playbackError = null,
                                 errorCategory = PlaybackErrorCategory.NONE
+                            )
+                        }
+                        scheduleProactiveRefresh(lessonId = lessonId, initialMedia = result.media)
+                        if (isStreamable && workerMediaId != null) {
+                            scheduleUploadStatusPolling(
+                                lessonId = lessonId,
+                                mediaId = workerMediaId
                             )
                         }
                         return@launch
@@ -253,6 +285,34 @@ class VideoPlayerViewModel internal constructor(
                         }
                     }
 
+                    is PlaybackAuthorizationResult.Failed -> {
+                        _uiState.update {
+                            it.copy(
+                                isLoadingMedia = false,
+                                isPreparing = false,
+                                isRenewingAuth = false,
+                                media = null,
+                                playbackError = result.message,
+                                errorCategory = PlaybackErrorCategory.FAILED
+                            )
+                        }
+                        return@launch
+                    }
+
+                    is PlaybackAuthorizationResult.MediaNotLinked -> {
+                        _uiState.update {
+                            it.copy(
+                                isLoadingMedia = false,
+                                isPreparing = false,
+                                isRenewingAuth = false,
+                                media = null,
+                                playbackError = result.message,
+                                errorCategory = PlaybackErrorCategory.MEDIA_NOT_LINKED
+                            )
+                        }
+                        return@launch
+                    }
+
                     is PlaybackAuthorizationResult.PendingIntegration -> {
                         // Never silently substitute a sample stream for a real lesson!
                         _uiState.update {
@@ -263,6 +323,20 @@ class VideoPlayerViewModel internal constructor(
                                 media = null,
                                 playbackError = result.message,
                                 errorCategory = PlaybackErrorCategory.PENDING_INTEGRATION
+                            )
+                        }
+                        return@launch
+                    }
+
+                    is PlaybackAuthorizationResult.MediaSourceUnavailable -> {
+                        _uiState.update {
+                            it.copy(
+                                isLoadingMedia = false,
+                                isPreparing = false,
+                                isRenewingAuth = false,
+                                media = null,
+                                playbackError = result.message,
+                                errorCategory = PlaybackErrorCategory.MEDIA_SOURCE_UNAVAILABLE
                             )
                         }
                         return@launch
@@ -415,9 +489,154 @@ class VideoPlayerViewModel internal constructor(
         media401RenewalAttempts = 0
     }
 
+    /**
+     * Proactively refreshes playback JWT at expires_at minus 60s.
+     * Updates MediaAuthHeaderStore in place; if the stream URL is unchanged, keeps
+     * authorizationGeneration identical so ExoPlayer is NOT re-prepared. If the URL changed,
+     * bumps authorizationGeneration and preserves position so ExoPlayer switches cleanly.
+     */
+    private fun scheduleProactiveRefresh(lessonId: Long, initialMedia: PlaybackMedia) {
+        proactiveRefreshJob?.cancel()
+        proactiveRefreshJob = viewModelScope.launch {
+            var currentMedia = initialMedia
+            var lastExpiryMs: Long? = null
+
+            while (true) {
+                val expiryRaw = currentMedia.expiresAt?.trim()
+                if (expiryRaw.isNullOrEmpty()) return@launch
+                val expiryMs = runCatching { Instant.parse(expiryRaw).toEpochMilli() }.getOrNull()
+                    ?: return@launch
+                if (lastExpiryMs != null && expiryMs <= lastExpiryMs) return@launch
+                lastExpiryMs = expiryMs
+
+                val remainingMs = expiryMs - clockMs()
+                if (remainingMs <= 0L) return@launch
+                val waitMs = if (remainingMs > PROACTIVE_REFRESH_LEAD_MS) {
+                    remainingMs - PROACTIVE_REFRESH_LEAD_MS
+                } else {
+                    (remainingMs / 2L).coerceAtLeast(MIN_PROACTIVE_REFRESH_DELAY_MS)
+                }
+
+                try {
+                    proactiveRefreshDelayProvider(waitMs)
+                } catch (e: CancellationException) {
+                    throw e
+                }
+
+                if (activeLessonId != lessonId) return@launch
+                val activeMedia = _uiState.value.media ?: return@launch
+
+                val result = playbackRepository.requestAuthorizedPlayback(
+                    lessonId = lessonId,
+                    lessonTitle = activeLessonTitle,
+                    courseTitle = activeCourseTitle,
+                    generation = activeMedia.authorizationGeneration
+                )
+
+                when (result) {
+                    is PlaybackAuthorizationResult.Ready -> {
+                        val urlChanged = result.media.streamUrl != activeMedia.streamUrl
+                        val updatedMedia = if (urlChanged) {
+                            val nextGen = ++authorizationGeneration
+                            result.media.copy(authorizationGeneration = nextGen)
+                        } else {
+                            // URL unchanged: keep authorizationGeneration identical so ExoPlayer does not re-prepare.
+                            result.media.copy(authorizationGeneration = activeMedia.authorizationGeneration)
+                        }
+                        val preservedPos = _uiState.value.currentPositionMs.coerceAtLeast(_uiState.value.resumePositionMs)
+                        val becameReady = updatedMedia.playbackStatus == "ready"
+                        if (becameReady) {
+                            uploadStatusJob?.cancel()
+                            uploadStatusJob = null
+                        }
+                        _uiState.update { state ->
+                            state.copy(
+                                media = updatedMedia,
+                                resumePositionMs = if (urlChanged) preservedPos else state.resumePositionMs,
+                                isCloudBackupComplete = if (becameReady && state.showCloudBackupBadge) true else state.isCloudBackupComplete,
+                                cloudBackupProgressPercent = if (becameReady && state.showCloudBackupBadge) 100 else state.cloudBackupProgressPercent
+                            )
+                        }
+                        currentMedia = updatedMedia
+                    }
+                    else -> {
+                        // Do not interrupt active playback on transient proactive refresh failure;
+                        // reactive 401 handler will renew if the active token later expires.
+                        return@launch
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Optional non-blocking background poll of GET https://scholar.zone.id/api/v1/media/{media_id}/status
+     * while a streamable lesson is uploading to Telegram. Updates cosmetic backup progress and flips
+     * the display badge to "ready" / "telegram" without ever bumping authorizationGeneration or
+     * interrupting Media3 playback.
+     */
+    private fun scheduleUploadStatusPolling(lessonId: Long, mediaId: String) {
+        uploadStatusJob?.cancel()
+        uploadStatusJob = viewModelScope.launch {
+            var consecutiveFailures = 0
+            while (true) {
+                if (activeLessonId != lessonId || _uiState.value.media == null) return@launch
+
+                val status = playbackRepository.fetchMediaUploadStatus(mediaId)
+                if (activeLessonId != lessonId) return@launch
+
+                if (status == null) {
+                    consecutiveFailures++
+                    if (consecutiveFailures >= MAX_UPLOAD_STATUS_FAILURES) return@launch
+                } else {
+                    consecutiveFailures = 0
+                    if (status.status == "ready") {
+                        _uiState.update { state ->
+                            val current = state.media
+                            val updatedMedia = if (current != null && current.lessonId == lessonId) {
+                                // Keep streamUrl and authorizationGeneration identical so Media3 is NOT re-prepared.
+                                current.copy(
+                                    playbackStatus = "ready",
+                                    deliverySource = "telegram"
+                                )
+                            } else {
+                                current
+                            }
+                            state.copy(
+                                media = updatedMedia,
+                                showCloudBackupBadge = true,
+                                cloudBackupProgressPercent = 100,
+                                isCloudBackupComplete = true
+                            )
+                        }
+                        return@launch
+                    } else {
+                        _uiState.update { state ->
+                            state.copy(
+                                showCloudBackupBadge = true,
+                                cloudBackupProgressPercent = status.uploadProgressPercent,
+                                isCloudBackupComplete = false
+                            )
+                        }
+                    }
+                }
+
+                try {
+                    uploadStatusDelayProvider(UPLOAD_STATUS_POLL_INTERVAL_MS)
+                } catch (e: CancellationException) {
+                    throw e
+                }
+            }
+        }
+    }
+
     fun stopPolling() {
         authorizationJob?.cancel()
         authorizationJob = null
+        proactiveRefreshJob?.cancel()
+        proactiveRefreshJob = null
+        uploadStatusJob?.cancel()
+        uploadStatusJob = null
     }
 
     fun updatePlaybackSnapshot(
@@ -517,5 +736,9 @@ class VideoPlayerViewModel internal constructor(
         const val MAX_PREPARE_POLLS = 120
         const val PERIODIC_PROGRESS_SYNC_MS = 15_000L
         const val MIN_PROGRESS_DELTA_SECONDS = 5L
+        const val PROACTIVE_REFRESH_LEAD_MS = 60_000L
+        const val UPLOAD_STATUS_POLL_INTERVAL_MS = 20_000L
+        private const val MIN_PROACTIVE_REFRESH_DELAY_MS = 1_000L
+        private const val MAX_UPLOAD_STATUS_FAILURES = 5
     }
 }

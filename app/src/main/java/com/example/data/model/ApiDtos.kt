@@ -283,6 +283,8 @@ data class ContinueWatchingResponseDto(
 data class LessonPlayResponseDto(
     @Json(name = "success") val success: Boolean? = null,
     @Json(name = "status") val status: String? = null,
+    @Json(name = "media_id") val mediaId: String? = null,
+    @Json(name = "delivery_source") val deliverySource: String? = null,
     @Json(name = "url") val url: String? = null,
     @Json(name = "headers") val headers: Map<String, String>? = null,
     @Json(name = "expires_at") val expiresAt: String? = null,
@@ -292,6 +294,14 @@ data class LessonPlayResponseDto(
     @Json(name = "code") val code: String? = null,
     @Json(name = "error") val error: String? = null,
     @Json(name = "message") val message: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class MediaUploadStatusDto(
+    @Json(name = "status") val status: String? = null,
+    @Json(name = "download_progress") val downloadProgress: Double? = null,
+    @Json(name = "upload_progress") val uploadProgress: Double? = null,
+    @Json(name = "stream_available") val streamAvailable: Boolean? = null
 )
 
 fun UserDto.toDomain(): User = User(

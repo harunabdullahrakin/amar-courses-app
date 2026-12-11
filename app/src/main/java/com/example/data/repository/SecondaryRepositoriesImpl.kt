@@ -4,12 +4,14 @@ import com.example.core.common.AppResult
 import com.example.core.common.ErrorKind
 import com.example.core.network.ApiConstants
 import com.example.core.network.MediaAuthHeaderStore
+import com.example.core.network.MediaOkHttpClient
 import com.example.core.network.safeApiCall
 import com.example.data.local.BookmarksDataStore
 import com.example.data.local.PlaybackProgressDataStore
 import com.example.data.local.UserPreferencesDataStore
 import com.example.data.model.BookmarkLessonRequestDto
 import com.example.data.model.LessonPlayResponseDto
+import com.example.data.model.MediaUploadStatusDto
 import com.example.data.model.WatchProgressRequestDto
 import com.example.data.model.toDomain
 import com.example.data.remote.AmarCoursesApiService
@@ -17,6 +19,7 @@ import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.Chapter
 import com.example.domain.model.LessonBookmark
+import com.example.domain.model.MediaUploadStatus
 import com.example.domain.model.PlaybackAuthorizationResult
 import com.example.domain.model.PlaybackMedia
 import com.example.domain.model.ProviderCategory
@@ -30,16 +33,22 @@ import com.example.domain.repository.PlaybackRepository
 import com.example.domain.repository.UserPreferencesRepository
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.IOException
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.roundToInt
 
 /**
  * Live Cloudflare Worker curriculum & providers repository.
@@ -225,10 +234,12 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
     private val apiService: AmarCoursesApiService,
     private val progressDataStore: PlaybackProgressDataStore,
     private val mediaAuthHeaderStore: MediaAuthHeaderStore,
+    @MediaOkHttpClient private val mediaOkHttpClient: OkHttpClient,
     private val moshi: Moshi
 ) : PlaybackRepository {
 
     private val playResponseAdapter by lazy { moshi.adapter(LessonPlayResponseDto::class.java) }
+    private val uploadStatusAdapter by lazy { moshi.adapter(MediaUploadStatusDto::class.java) }
 
     override suspend fun requestAuthorizedPlayback(
         lessonId: Long,
@@ -259,6 +270,16 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
 
         return when (code) {
             200 -> {
+                val normalizedStatus = body?.status?.trim()?.lowercase(Locale.US)
+                if (normalizedStatus == "failed") {
+                    mediaAuthHeaderStore.clear()
+                    return PlaybackAuthorizationResult.Failed(
+                        body.error?.takeIf { it.isNotBlank() }
+                            ?: body.message?.takeIf { it.isNotBlank() }
+                            ?: "Video preparation failed. Tap Retry to try again."
+                    )
+                }
+
                 val streamUrl = body?.url?.trim().orEmpty()
                 val url = streamUrl.toHttpUrlOrNull()
                 val authorization = body?.headers?.entries?.firstOrNull {
@@ -278,7 +299,7 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
                     val accepted = mediaAuthHeaderStore.updateFromAuthorizedStream(
                         streamUrl = streamUrl,
                         headers = headers,
-                        expiresAt = body?.expiresAt
+                        expiresAt = body.expiresAt
                     )
                     if (!accepted) {
                         PlaybackAuthorizationResult.Unavailable(
@@ -286,6 +307,18 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
                         )
                     } else {
                         val isHls = streamUrl.lowercase(Locale.US).contains(".m3u8")
+                        val playbackStatus = normalizedStatus
+                            ?.takeIf { it == "streamable" || it == "ready" }
+                        val deliverySource = body.deliverySource
+                            ?.trim()
+                            ?.lowercase(Locale.US)
+                            ?.takeIf { it == "origin" || it == "telegram" }
+                            ?: when (playbackStatus) {
+                                "streamable" -> "origin"
+                                "ready" -> "telegram"
+                                else -> null
+                            }
+                        val workerMediaId = body.mediaId?.trim()?.takeIf { it.isNotEmpty() }
                         PlaybackAuthorizationResult.Ready(
                             PlaybackMedia(
                                 lessonId = lessonId,
@@ -294,9 +327,12 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
                                 subtitle = courseTitle,
                                 streamUrl = streamUrl,
                                 headers = headers,
-                                expiresAt = body?.expiresAt,
+                                expiresAt = body.expiresAt,
                                 isHls = isHls,
                                 isSamplePreview = false,
+                                mediaId = workerMediaId,
+                                playbackStatus = playbackStatus,
+                                deliverySource = deliverySource,
                                 authorizationGeneration = generation
                             )
                         )
@@ -336,27 +372,58 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
                 )
             }
             404 -> {
-                PlaybackAuthorizationResult.Unavailable(
-                    "This lesson is unavailable for your account. Check your course access."
-                )
+                if (body?.code == "MEDIA_NOT_LINKED") {
+                    PlaybackAuthorizationResult.MediaNotLinked(
+                        "This lesson has no video yet. Check back soon."
+                    )
+                } else {
+                    PlaybackAuthorizationResult.Unavailable(
+                        body?.error?.takeIf { it.isNotBlank() }
+                            ?: "This lesson is unavailable for your account. Check your course access."
+                    )
+                }
             }
             409 -> {
-                PlaybackAuthorizationResult.Unavailable(
-                    if (body?.code == "MEDIA_NOT_LINKED") "A playable video hasn’t been added to this lesson yet."
-                    else body?.error ?: "The video source needs attention."
-                )
+                if (body?.code == "MEDIA_NOT_LINKED") {
+                    PlaybackAuthorizationResult.MediaNotLinked(
+                        "This lesson has no video yet. Check back soon."
+                    )
+                } else {
+                    PlaybackAuthorizationResult.Unavailable(
+                        body?.error?.takeIf { it.isNotBlank() } ?: "The video source needs attention."
+                    )
+                }
             }
             503 -> {
-                if (body?.code == "MEDIA_UNAVAILABLE") {
-                    PlaybackAuthorizationResult.NetworkError("The media server couldn’t prepare this video. Tap Retry to check again.")
-                } else PlaybackAuthorizationResult.PendingIntegration(
-                    body?.error ?: "Playback is unavailable on this server."
-                )
+                when {
+                    body?.code == "MEDIA_SOURCE_UNAVAILABLE" -> PlaybackAuthorizationResult.MediaSourceUnavailable(
+                        "Video source is temporarily offline. Try again in a few minutes."
+                    )
+                    body?.code == "MEDIA_UNAVAILABLE" -> PlaybackAuthorizationResult.NetworkError(
+                        "The media server couldn’t prepare this video. Tap Retry to check again."
+                    )
+                    body?.status?.equals("failed", ignoreCase = true) == true -> PlaybackAuthorizationResult.Failed(
+                        body.error?.takeIf { it.isNotBlank() }
+                            ?: body.message?.takeIf { it.isNotBlank() }
+                            ?: "Video preparation failed. Tap Retry to try again."
+                    )
+                    else -> PlaybackAuthorizationResult.PendingIntegration(
+                        body?.error ?: "Playback is unavailable on this server."
+                    )
+                }
             }
             else -> {
-                PlaybackAuthorizationResult.NetworkError(
-                    body?.error ?: body?.message ?: "Playback request failed (HTTP $code)."
-                )
+                if (code in 500..599 && body?.status?.equals("failed", ignoreCase = true) == true) {
+                    PlaybackAuthorizationResult.Failed(
+                        body.error?.takeIf { it.isNotBlank() }
+                            ?: body.message?.takeIf { it.isNotBlank() }
+                            ?: "Video preparation failed. Tap Retry to try again."
+                    )
+                } else {
+                    PlaybackAuthorizationResult.NetworkError(
+                        body?.error ?: body?.message ?: "Playback request failed (HTTP $code)."
+                    )
+                }
             }
         }
     }
@@ -381,6 +448,42 @@ class AuthorizedPlaybackRepositoryImpl @Inject constructor(
             isSamplePreview = true,
             authorizationGeneration = 1
         )
+    }
+
+    override suspend fun fetchMediaUploadStatus(mediaId: String): MediaUploadStatus? {
+        val cleanMediaId = mediaId.trim().takeIf { it.isNotEmpty() } ?: return null
+        val statusUrl = HttpUrl.Builder()
+            .scheme("https")
+            .host(ApiConstants.MEDIA_HOST)
+            .addPathSegments("api/v1/media")
+            .addPathSegment(cleanMediaId)
+            .addPathSegment("status")
+            .build()
+
+        return withContext(Dispatchers.IO) {
+            try {
+                val request = Request.Builder().url(statusUrl).get().build()
+                mediaOkHttpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@withContext null
+                    val raw = response.body?.string() ?: return@withContext null
+                    val dto = runCatching { uploadStatusAdapter.fromJson(raw) }.getOrNull()
+                        ?: return@withContext null
+                    val normalizedStatus = dto.status?.trim()?.lowercase(Locale.US)
+                        ?.takeIf { it.isNotEmpty() } ?: return@withContext null
+                    MediaUploadStatus(
+                        status = normalizedStatus,
+                        downloadProgressPercent = dto.downloadProgress?.roundToInt()?.coerceIn(0, 100),
+                        uploadProgressPercent = dto.uploadProgress?.roundToInt()?.coerceIn(0, 100),
+                        streamAvailable = dto.streamAvailable ?: true
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Non-blocking cosmetic status poll must never interrupt active playback.
+                null
+            }
+        }
     }
 
     override fun observeWatchHistory(): Flow<List<WatchProgress>> = progressDataStore.watchHistory
