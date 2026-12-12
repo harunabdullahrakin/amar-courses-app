@@ -26,6 +26,8 @@ data class OfflineGrant(
     val downloadUrl: String,
     val headers: Map<String, String> = emptyMap(),
     val expiresAtEpochMs: Long,
+    val licenseToken: String? = null,
+    val downloadExpiresAtEpochMs: Long? = null,
     val totalBytes: Long? = null,
     val mimeType: String = "video/mp4",
     val isOfflineAllowed: Boolean = true,
@@ -47,6 +49,13 @@ data class OfflineDownloadItem(
     val totalChunks: Int? = null,
     val chunkSize: Int = DEFAULT_OFFLINE_CHUNK_SIZE,
     val expiresAtEpochMs: Long = 0L,
+    val grantId: String = "",
+    val licenseToken: String = "",
+    val downloadExpiresAtEpochMs: Long? = null,
+    val preparingPhase: String? = null,
+    val preparingProgressPercent: Int? = null,
+    val needsRedownload: Boolean = false,
+    val accessRevoked: Boolean = false,
     val ciphertextPath: String = "",
     val wrappedKeyIvBase64: String = "",
     val wrappedKeyCipherBase64: String = "",
@@ -62,6 +71,9 @@ data class OfflineDownloadItem(
             return (downloadedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
         }
 
+    val progressPercent: Int?
+        get() = progressFraction?.let { (it * 100f).toInt().coerceIn(0, 100) }
+
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
         return expiresAtEpochMs <= 0L || nowMs >= expiresAtEpochMs
     }
@@ -72,6 +84,7 @@ data class OfflineDownloadItem(
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         if (status != OfflineDownloadStatus.READY) return false
+        if (needsRedownload || accessRevoked) return false
         if (currentAccountId.isNullOrBlank() || currentAccountId != accountId) return false
         if (currentDeviceId.isBlank() || currentDeviceId != deviceId) return false
         if (isExpired(nowMs)) return false

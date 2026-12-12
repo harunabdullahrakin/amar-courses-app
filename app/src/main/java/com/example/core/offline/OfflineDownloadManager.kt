@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -93,6 +94,7 @@ class OfflineDownloadManager(
     private val freeSpaceProvider: FreeSpaceProvider,
     private val foregroundNotifier: OfflineForegroundNotifier,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val delayProvider: suspend (Long) -> Unit = { millis -> delay(millis) },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val chunkSize: Int = ChunkedMediaCipher.DEFAULT_CHUNK_SIZE,
     private val minFreeHeadroomBytes: Long = DEFAULT_MIN_FREE_HEADROOM_BYTES,
@@ -204,6 +206,7 @@ class OfflineDownloadManager(
     }
 
     suspend fun checkLessonOfflineEligibility(lessonId: Long): OfflineEligibility {
+        grantProvider.refreshCapabilities(force = false)
         if (!grantProvider.isRealOfflineGrantSupported) {
             return OfflineEligibility(
                 lessonId = lessonId,
@@ -230,12 +233,40 @@ class OfflineDownloadManager(
             if (item.status == OfflineDownloadStatus.READY && item.isExpired(now)) {
                 allItems[itemKey(accountId, lessonId)] = item.copy(
                     status = OfflineDownloadStatus.EXPIRED,
+                    errorMessage = WorkerOfflineGrantProvider.EXPIRED_ACCESS_REASON,
                     updatedAtMs = now
                 )
                 persistAndPublishLocked()
                 return false
             }
             if (!item.isPlayableOffline(accountId, deviceId, now)) return false
+            if (item.licenseToken.isNotBlank()) {
+                when (
+                    val verified = grantProvider.verifyPersistedLicense(
+                        licenseToken = item.licenseToken,
+                        expectedAccountId = accountId,
+                        expectedLessonId = lessonId,
+                        expectedDeviceId = deviceId,
+                        expectedContentVersion = item.contentVersion,
+                        expectedGrantId = item.grantId.takeIf { it.isNotBlank() },
+                        nowMs = now
+                    )
+                ) {
+                    is LicenseVerificationResult.Valid -> Unit
+                    is LicenseVerificationResult.Expired -> {
+                        allItems[itemKey(accountId, lessonId)] = item.copy(
+                            status = OfflineDownloadStatus.EXPIRED,
+                            errorMessage = verified.reason,
+                            updatedAtMs = now
+                        )
+                        persistAndPublishLocked()
+                        return false
+                    }
+                    is LicenseVerificationResult.Invalid -> {
+                        return false
+                    }
+                }
+            }
             return isSafePrivateFile(item.ciphertextPath)
         }
     }
@@ -268,6 +299,10 @@ class OfflineDownloadManager(
                     courseTitle = courseTitle,
                     lessonTitle = lessonTitle,
                     status = initialStatus,
+                    needsRedownload = false,
+                    accessRevoked = false,
+                    preparingPhase = null,
+                    preparingProgressPercent = null,
                     errorMessage = null,
                     updatedAtMs = now
                 )
@@ -327,6 +362,10 @@ class OfflineDownloadManager(
             }
             allItems[key] = existing.copy(
                 status = nextStatus,
+                needsRedownload = false,
+                accessRevoked = false,
+                preparingPhase = null,
+                preparingProgressPercent = null,
                 errorMessage = null,
                 updatedAtMs = clockMs()
             )
@@ -443,14 +482,17 @@ class OfflineDownloadManager(
         val accountId = currentAccountId ?: return
         enforceExpiry()
         if (!networkStatusProvider.isNetworkConnected()) return
+        grantProvider.refreshCapabilities(force = false)
         val deviceId = deviceIdProvider.getDeviceId()
         val candidates = synchronized(stateLock) {
             allItems.values.filter {
                 it.accountId == accountId &&
-                    (it.status == OfflineDownloadStatus.READY || it.status == OfflineDownloadStatus.EXPIRED)
+                    (it.status == OfflineDownloadStatus.READY ||
+                        (it.status == OfflineDownloadStatus.EXPIRED && !it.needsRedownload))
             }
         }
         for (item in candidates) {
+            if (item.contentVersion.isBlank()) continue
             when (
                 val recheck = grantProvider.recheckOfflineGrant(
                     lessonId = item.lessonId,
@@ -464,7 +506,6 @@ class OfflineDownloadManager(
                         val key = itemKey(accountId, item.lessonId)
                         val latest = allItems[key] ?: return@synchronized
                         if (recheck.contentVersion != null && recheck.contentVersion != latest.contentVersion) {
-                            // Content version changed on server -> invalidate old offline copy safely.
                             deleteCiphertextFile(latest.ciphertextPath)
                             allItems[key] = latest.copy(
                                 status = OfflineDownloadStatus.EXPIRED,
@@ -472,13 +513,22 @@ class OfflineDownloadManager(
                                 verifiedChunks = 0,
                                 wrappedKeyIvBase64 = "",
                                 wrappedKeyCipherBase64 = "",
-                                errorMessage = "Lesson updated on server. Please re-download.",
+                                licenseToken = "",
+                                needsRedownload = true,
+                                errorMessage = WorkerOfflineGrantProvider.CONTENT_CHANGED_REASON,
                                 updatedAtMs = clockMs()
                             )
                             persistAndPublishLocked()
                         } else if (recheck.updatedExpiresAtEpochMs != null) {
                             val newExpiry = recheck.updatedExpiresAtEpochMs
-                            val newStatus = if (clockMs() < newExpiry && latest.status == OfflineDownloadStatus.EXPIRED) {
+                            val hasLocalFile = latest.ciphertextPath.isNotBlank() &&
+                                File(latest.ciphertextPath).exists() &&
+                                latest.wrappedKeyIvBase64.isNotBlank() &&
+                                latest.wrappedKeyCipherBase64.isNotBlank()
+                            val newStatus = if (clockMs() < newExpiry &&
+                                latest.status == OfflineDownloadStatus.EXPIRED &&
+                                hasLocalFile
+                            ) {
                                 OfflineDownloadStatus.READY
                             } else {
                                 latest.status
@@ -486,6 +536,30 @@ class OfflineDownloadManager(
                             allItems[key] = latest.copy(
                                 status = newStatus,
                                 expiresAtEpochMs = newExpiry,
+                                licenseToken = recheck.licenseToken?.takeIf { it.isNotBlank() } ?: latest.licenseToken,
+                                grantId = recheck.grantId?.takeIf { it.isNotBlank() } ?: latest.grantId,
+                                errorMessage = if (newStatus == OfflineDownloadStatus.READY) null else latest.errorMessage,
+                                updatedAtMs = clockMs()
+                            )
+                            persistAndPublishLocked()
+                        }
+                    }
+                }
+                is OfflineGrantRecheckResult.ContentChanged -> {
+                    synchronized(stateLock) {
+                        val key = itemKey(accountId, item.lessonId)
+                        allItems[key]?.let { latest ->
+                            deleteCiphertextFile(latest.ciphertextPath)
+                            allItems[key] = latest.copy(
+                                status = OfflineDownloadStatus.EXPIRED,
+                                downloadedBytes = 0L,
+                                verifiedChunks = 0,
+                                wrappedKeyIvBase64 = "",
+                                wrappedKeyCipherBase64 = "",
+                                licenseToken = "",
+                                needsRedownload = true,
+                                accessRevoked = false,
+                                errorMessage = recheck.reason,
                                 updatedAtMs = clockMs()
                             )
                             persistAndPublishLocked()
@@ -506,7 +580,25 @@ class OfflineDownloadManager(
                     }
                 }
                 is OfflineGrantRecheckResult.Revoked -> {
-                    deleteDownload(item.lessonId)
+                    synchronized(stateLock) {
+                        val key = itemKey(accountId, item.lessonId)
+                        allItems[key]?.let { latest ->
+                            deleteCiphertextFile(latest.ciphertextPath)
+                            allItems[key] = latest.copy(
+                                status = OfflineDownloadStatus.FAILED,
+                                downloadedBytes = 0L,
+                                verifiedChunks = 0,
+                                wrappedKeyIvBase64 = "",
+                                wrappedKeyCipherBase64 = "",
+                                licenseToken = "",
+                                accessRevoked = true,
+                                needsRedownload = false,
+                                errorMessage = recheck.reason,
+                                updatedAtMs = clockMs()
+                            )
+                            persistAndPublishLocked()
+                        }
+                    }
                 }
                 OfflineGrantRecheckResult.OfflineOrUnreachable,
                 OfflineGrantRecheckResult.BackendNotSupported -> Unit
@@ -538,27 +630,25 @@ class OfflineDownloadManager(
         updateItem(key) {
             it.copy(
                 status = OfflineDownloadStatus.DOWNLOADING,
+                preparingPhase = null,
+                preparingProgressPercent = null,
+                needsRedownload = false,
+                accessRevoked = false,
                 errorMessage = null,
                 updatedAtMs = clockMs()
             )
         }
         updateForegroundNotification()
 
-        val grantResult = grantProvider.requestOfflineGrant(
+        var grant = awaitOfflineGrant(
+            key = key,
             lessonId = lessonId,
             accountId = accountId,
             deviceId = deviceId
-        )
-        val grant = when (grantResult) {
-            is AppResult.Success -> grantResult.data
-            is AppResult.Error -> {
-                markFailed(key, grantResult.message)
-                return
-            }
-        }
+        ) ?: return
 
         if (!grant.isOfflineAllowed) {
-            markFailed(key, "This lesson is not authorized for offline download.")
+            markFailed(key, WorkerOfflineGrantProvider.PACKAGE_DENIED_REASON)
             return
         }
         if (grant.accountId != accountId || grant.deviceId != deviceId || grant.lessonId != lessonId) {
@@ -570,7 +660,7 @@ class OfflineDownloadManager(
                 it.copy(
                     status = OfflineDownloadStatus.EXPIRED,
                     expiresAtEpochMs = grant.expiresAtEpochMs,
-                    errorMessage = "Offline grant expired.",
+                    errorMessage = WorkerOfflineGrantProvider.EXPIRED_ACCESS_REASON,
                     updatedAtMs = clockMs()
                 )
             }
@@ -596,7 +686,7 @@ class OfflineDownloadManager(
             initialItem.wrappedKeyCipherBase64.isNotBlank() &&
             ciphertextFile.exists()
 
-        val binding = ChunkAuthBinding(
+        var binding = ChunkAuthBinding(
             lessonId = lessonId,
             contentVersion = grant.contentVersion,
             accountId = accountId,
@@ -635,140 +725,203 @@ class OfflineDownloadManager(
         val effectiveChunkSize = initialItem.chunkSize.coerceAtLeast(1024)
         var currentVerifiedChunks = startChunkIndex
         var currentDownloadedBytes = startChunkIndex.toLong() * effectiveChunkSize.toLong()
+        var bearerRenewalAttempts = 0
 
         try {
-            // Pre-flight storage check before network transfer.
-            val knownRemaining = grant.totalBytes?.let { (it - currentDownloadedBytes).coerceAtLeast(0L) }
-                ?: effectiveChunkSize.toLong()
-            if (!hasSufficientStorage(knownRemaining)) {
-                markFailed(key, LOW_STORAGE_ERROR)
-                return
-            }
-
-            updateItem(key) {
-                it.copy(
-                    contentVersion = grant.contentVersion,
-                    totalBytes = grant.totalBytes ?: it.totalBytes,
-                    downloadedBytes = currentDownloadedBytes,
-                    verifiedChunks = currentVerifiedChunks,
-                    expiresAtEpochMs = grant.expiresAtEpochMs,
-                    ciphertextPath = ciphertextFile.absolutePath,
-                    wrappedKeyIvBase64 = wrappedKey.ivBase64,
-                    wrappedKeyCipherBase64 = wrappedKey.cipherBase64,
-                    downloadUrl = grant.downloadUrl,
-                    mimeType = grant.mimeType,
-                    updatedAtMs = clockMs()
-                )
-            }
-
-            val requestBuilder = Request.Builder()
-                .url(grant.downloadUrl)
-                .get()
-
-            // Attach ONLY grant-scoped headers (never Worker app session bearer).
-            grant.headers.forEach { (headerName, headerValue) ->
-                requestBuilder.header(headerName, headerValue)
-            }
-            if (currentDownloadedBytes > 0L) {
-                requestBuilder.header("Range", "bytes=$currentDownloadedBytes-")
-            }
-
-            mediaHttpClient.newCall(requestBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful && response.code != 206) {
-                    markFailed(key, "Download failed (HTTP ${response.code}).")
+            while (true) {
+                // Pre-flight storage check before network transfer.
+                val knownRemaining = grant.totalBytes?.let { (it - currentDownloadedBytes).coerceAtLeast(0L) }
+                    ?: effectiveChunkSize.toLong()
+                if (!hasSufficientStorage(knownRemaining)) {
+                    markFailed(key, LOW_STORAGE_ERROR)
                     return
                 }
 
-                // If we requested Range resume but server responded 200 OK instead of 206 Partial Content,
-                // restart cleanly from chunk 0 with a brand-new DEK so nonces & offsets stay strictly valid.
-                if (currentDownloadedBytes > 0L && response.code == 200) {
-                    deleteCiphertextFile(ciphertextFile.absolutePath)
-                    Arrays.fill(rawDek, 0)
-                    rawDek = keyWrapper.generateFreshContentKey()
-                    wrappedKey = keyWrapper.wrapKey(rawDek, binding)
-                    currentVerifiedChunks = 0
-                    currentDownloadedBytes = 0L
-                    updateItem(key) {
-                        it.copy(
-                            downloadedBytes = 0L,
-                            verifiedChunks = 0,
-                            wrappedKeyIvBase64 = wrappedKey.ivBase64,
-                            wrappedKeyCipherBase64 = wrappedKey.cipherBase64,
-                            updatedAtMs = clockMs()
-                        )
+                updateItem(key) {
+                    it.copy(
+                        contentVersion = grant.contentVersion,
+                        totalBytes = grant.totalBytes ?: it.totalBytes,
+                        downloadedBytes = currentDownloadedBytes,
+                        verifiedChunks = currentVerifiedChunks,
+                        expiresAtEpochMs = grant.expiresAtEpochMs,
+                        grantId = grant.grantId,
+                        licenseToken = grant.licenseToken.orEmpty(),
+                        downloadExpiresAtEpochMs = grant.downloadExpiresAtEpochMs,
+                        preparingPhase = null,
+                        preparingProgressPercent = null,
+                        ciphertextPath = ciphertextFile.absolutePath,
+                        wrappedKeyIvBase64 = wrappedKey.ivBase64,
+                        wrappedKeyCipherBase64 = wrappedKey.cipherBase64,
+                        downloadUrl = grant.downloadUrl,
+                        mimeType = grant.mimeType,
+                        updatedAtMs = clockMs()
+                    )
+                }
+
+                val requestBuilder = Request.Builder()
+                    .url(grant.downloadUrl)
+                    .get()
+
+                // Attach ONLY grant-scoped media headers (never Worker session bearer or license_token).
+                grant.headers.forEach { (headerName, headerValue) ->
+                    requestBuilder.header(headerName, headerValue)
+                }
+                if (currentDownloadedBytes > 0L) {
+                    requestBuilder.header("Range", "bytes=$currentDownloadedBytes-")
+                }
+
+                var shouldRenewAndRetry = false
+                mediaHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+                    // Short-lived media bearer expired -> renew grant, verify content_version, and resume via Range.
+                    if (response.code == 401 && bearerRenewalAttempts < MAX_MEDIA_BEARER_RENEWALS) {
+                        bearerRenewalAttempts++
+                        shouldRenewAndRetry = true
+                        return@use
                     }
-                }
 
-                val body = response.body ?: run {
-                    markFailed(key, "Empty response body from media server.")
-                    return
-                }
-                val contentLength = body.contentLength().takeIf { it > 0L }
-                val resolvedTotalBytes = when {
-                    response.code == 206 && contentLength != null -> currentDownloadedBytes + contentLength
-                    response.code == 200 && contentLength != null -> contentLength
-                    else -> grant.totalBytes
-                }
-
-                if (resolvedTotalBytes != null) {
-                    val remaining = (resolvedTotalBytes - currentDownloadedBytes).coerceAtLeast(0L)
-                    if (!hasSufficientStorage(remaining)) {
-                        markFailed(key, LOW_STORAGE_ERROR)
+                    if (!response.isSuccessful && response.code != 206) {
+                        markFailed(key, "Download failed (HTTP ${response.code}).")
                         return
                     }
-                    updateItem(key) {
-                        it.copy(
-                            totalBytes = resolvedTotalBytes,
-                            totalChunks = ((resolvedTotalBytes + effectiveChunkSize - 1) / effectiveChunkSize).toInt(),
-                            updatedAtMs = clockMs()
-                        )
-                    }
-                }
 
-                val chunkBuffer = ByteArray(effectiveChunkSize)
-                var bufferedLen = 0
-                val dekBytes = rawDek
-
-                try {
-                    RandomAccessFile(ciphertextFile, "rw").use { raf ->
-                        // Truncate any unverified trailing partial bytes from an earlier crash.
-                        val resumeFileOffset = ChunkedMediaCipher.chunkFileOffset(
-                            currentVerifiedChunks,
-                            effectiveChunkSize
-                        )
-                        if (raf.length() > resumeFileOffset) {
-                            raf.setLength(resumeFileOffset)
+                    // If we requested Range resume but server responded 200 OK instead of 206 Partial Content,
+                    // restart cleanly from chunk 0 with a brand-new DEK so nonces & offsets stay strictly valid.
+                    if (currentDownloadedBytes > 0L && response.code == 200) {
+                        deleteCiphertextFile(ciphertextFile.absolutePath)
+                        Arrays.fill(rawDek, 0)
+                        rawDek = keyWrapper.generateFreshContentKey()
+                        wrappedKey = keyWrapper.wrapKey(rawDek, binding)
+                        currentVerifiedChunks = 0
+                        currentDownloadedBytes = 0L
+                        updateItem(key) {
+                            it.copy(
+                                downloadedBytes = 0L,
+                                verifiedChunks = 0,
+                                wrappedKeyIvBase64 = wrappedKey.ivBase64,
+                                wrappedKeyCipherBase64 = wrappedKey.cipherBase64,
+                                updatedAtMs = clockMs()
+                            )
                         }
-                        raf.seek(resumeFileOffset)
+                    }
 
-                        body.byteStream().use { input ->
-                            while (true) {
-                                if (!scope.isActive) throw CancellationException("Download scope cancelled")
-                                val activeJob = activeJobs[key]
-                                if (activeJob != null && !activeJob.isActive) {
-                                    throw CancellationException("Download paused or cancelled")
-                                }
-                                if (_wifiOnly.value && !networkStatusProvider.isWifiConnected()) {
-                                    updateItem(key) {
-                                        it.copy(
-                                            status = OfflineDownloadStatus.WAITING_FOR_WIFI,
-                                            updatedAtMs = clockMs()
-                                        )
+                    val body = response.body ?: run {
+                        markFailed(key, "Empty response body from media server.")
+                        return
+                    }
+                    val contentLength = body.contentLength().takeIf { it > 0L }
+                    val resolvedTotalBytes = when {
+                        response.code == 206 && contentLength != null -> currentDownloadedBytes + contentLength
+                        response.code == 200 && contentLength != null -> contentLength
+                        else -> grant.totalBytes
+                    }
+
+                    if (resolvedTotalBytes != null) {
+                        val remaining = (resolvedTotalBytes - currentDownloadedBytes).coerceAtLeast(0L)
+                        if (!hasSufficientStorage(remaining)) {
+                            markFailed(key, LOW_STORAGE_ERROR)
+                            return
+                        }
+                        updateItem(key) {
+                            it.copy(
+                                totalBytes = resolvedTotalBytes,
+                                totalChunks = ((resolvedTotalBytes + effectiveChunkSize - 1) / effectiveChunkSize).toInt(),
+                                updatedAtMs = clockMs()
+                            )
+                        }
+                    }
+
+                    val chunkBuffer = ByteArray(effectiveChunkSize)
+                    var bufferedLen = 0
+                    val dekBytes = rawDek
+
+                    try {
+                        RandomAccessFile(ciphertextFile, "rw").use { raf ->
+                            // Truncate any unverified trailing partial bytes from an earlier crash.
+                            val resumeFileOffset = ChunkedMediaCipher.chunkFileOffset(
+                                currentVerifiedChunks,
+                                effectiveChunkSize
+                            )
+                            if (raf.length() > resumeFileOffset) {
+                                raf.setLength(resumeFileOffset)
+                            }
+                            raf.seek(resumeFileOffset)
+
+                            body.byteStream().use { input ->
+                                while (true) {
+                                    if (!scope.isActive) throw CancellationException("Download scope cancelled")
+                                    val activeJob = activeJobs[key]
+                                    if (activeJob != null && !activeJob.isActive) {
+                                        throw CancellationException("Download paused or cancelled")
                                     }
-                                    return
+                                    if (_wifiOnly.value && !networkStatusProvider.isWifiConnected()) {
+                                        updateItem(key) {
+                                            it.copy(
+                                                status = OfflineDownloadStatus.WAITING_FOR_WIFI,
+                                                updatedAtMs = clockMs()
+                                            )
+                                        }
+                                        return
+                                    }
+
+                                    // Proactive media bearer renewal if downloadExpiresAt is imminent during a large transfer.
+                                    val dlExp = grant.downloadExpiresAtEpochMs
+                                    if (dlExp != null &&
+                                        clockMs() >= dlExp - MEDIA_BEARER_REFRESH_LEAD_MS &&
+                                        bearerRenewalAttempts < MAX_MEDIA_BEARER_RENEWALS &&
+                                        bufferedLen == 0 &&
+                                        currentVerifiedChunks > 0
+                                    ) {
+                                        bearerRenewalAttempts++
+                                        shouldRenewAndRetry = true
+                                        break
+                                    }
+
+                                    val read = input.read(
+                                        chunkBuffer,
+                                        bufferedLen,
+                                        effectiveChunkSize - bufferedLen
+                                    )
+                                    if (read == -1) break
+                                    if (read == 0) continue
+                                    bufferedLen += read
+
+                                    if (bufferedLen == effectiveChunkSize) {
+                                        if (!hasSufficientStorage(effectiveChunkSize.toLong())) {
+                                            markFailed(key, LOW_STORAGE_ERROR)
+                                            return
+                                        }
+                                        val encryptedFrame = ChunkedMediaCipher.encryptChunk(
+                                            dek = dekBytes,
+                                            plaintext = chunkBuffer,
+                                            plaintextLength = bufferedLen,
+                                            chunkIndex = currentVerifiedChunks,
+                                            binding = binding
+                                        )
+                                        raf.seek(
+                                            ChunkedMediaCipher.chunkFileOffset(
+                                                currentVerifiedChunks,
+                                                effectiveChunkSize
+                                            )
+                                        )
+                                        raf.write(encryptedFrame)
+                                        currentVerifiedChunks++
+                                        currentDownloadedBytes += bufferedLen
+                                        bufferedLen = 0
+
+                                        updateItem(key) {
+                                            it.copy(
+                                                downloadedBytes = currentDownloadedBytes,
+                                                verifiedChunks = currentVerifiedChunks,
+                                                updatedAtMs = clockMs()
+                                            )
+                                        }
+                                        updateForegroundNotification()
+                                    }
                                 }
 
-                                val read = input.read(
-                                    chunkBuffer,
-                                    bufferedLen,
-                                    effectiveChunkSize - bufferedLen
-                                )
-                                if (read == -1) break
-                                if (read == 0) continue
-                                bufferedLen += read
-
-                                if (bufferedLen == effectiveChunkSize) {
-                                    if (!hasSufficientStorage(effectiveChunkSize.toLong())) {
+                                // Flush final partial chunk if transfer finished naturally (not renewing).
+                                if (!shouldRenewAndRetry && bufferedLen > 0) {
+                                    if (!hasSufficientStorage(bufferedLen.toLong())) {
                                         markFailed(key, LOW_STORAGE_ERROR)
                                         return
                                     }
@@ -789,84 +942,89 @@ class OfflineDownloadManager(
                                     currentVerifiedChunks++
                                     currentDownloadedBytes += bufferedLen
                                     bufferedLen = 0
-
-                                    updateItem(key) {
-                                        it.copy(
-                                            downloadedBytes = currentDownloadedBytes,
-                                            verifiedChunks = currentVerifiedChunks,
-                                            updatedAtMs = clockMs()
-                                        )
-                                    }
-                                    updateForegroundNotification()
                                 }
                             }
-
-                            // Flush final partial chunk if any bytes remain.
-                            if (bufferedLen > 0) {
-                                if (!hasSufficientStorage(bufferedLen.toLong())) {
-                                    markFailed(key, LOW_STORAGE_ERROR)
-                                    return
-                                }
-                                val encryptedFrame = ChunkedMediaCipher.encryptChunk(
-                                    dek = dekBytes,
-                                    plaintext = chunkBuffer,
-                                    plaintextLength = bufferedLen,
-                                    chunkIndex = currentVerifiedChunks,
-                                    binding = binding
-                                )
-                                raf.seek(
-                                    ChunkedMediaCipher.chunkFileOffset(
-                                        currentVerifiedChunks,
-                                        effectiveChunkSize
-                                    )
-                                )
-                                raf.write(encryptedFrame)
-                                currentVerifiedChunks++
-                                currentDownloadedBytes += bufferedLen
-                                bufferedLen = 0
-                            }
+                            raf.fd.sync()
                         }
-                        raf.fd.sync()
+                    } finally {
+                        Arrays.fill(chunkBuffer, 0)
                     }
-                } finally {
-                    Arrays.fill(chunkBuffer, 0)
-                }
 
-                if (currentDownloadedBytes <= 0L || currentVerifiedChunks <= 0) {
-                    markFailed(key, "Downloaded stream contained no media bytes.")
+                    if (shouldRenewAndRetry) {
+                        return@use
+                    }
+
+                    if (currentDownloadedBytes <= 0L || currentVerifiedChunks <= 0) {
+                        markFailed(key, "Downloaded stream contained no media bytes.")
+                        return
+                    }
+
+                    // Transition to VERIFYING and authenticate first + last chunks before marking READY.
+                    updateItem(key) {
+                        it.copy(
+                            status = OfflineDownloadStatus.VERIFYING,
+                            downloadedBytes = currentDownloadedBytes,
+                            totalBytes = resolvedTotalBytes ?: currentDownloadedBytes,
+                            verifiedChunks = currentVerifiedChunks,
+                            totalChunks = currentVerifiedChunks,
+                            updatedAtMs = clockMs()
+                        )
+                    }
+                    verifyDownloadedChunks(
+                        file = ciphertextFile,
+                        rawDek = dekBytes,
+                        chunkSize = effectiveChunkSize,
+                        totalPlaintextBytes = currentDownloadedBytes,
+                        chunkCount = currentVerifiedChunks,
+                        binding = binding
+                    )
+
+                    updateItem(key) {
+                        it.copy(
+                            status = OfflineDownloadStatus.READY,
+                            downloadedBytes = currentDownloadedBytes,
+                            totalBytes = currentDownloadedBytes,
+                            verifiedChunks = currentVerifiedChunks,
+                            totalChunks = currentVerifiedChunks,
+                            preparingPhase = null,
+                            preparingProgressPercent = null,
+                            needsRedownload = false,
+                            accessRevoked = false,
+                            errorMessage = null,
+                            updatedAtMs = clockMs()
+                        )
+                    }
                     return
                 }
 
-                // Transition to VERIFYING and authenticate first + last chunks before marking READY.
-                updateItem(key) {
-                    it.copy(
-                        status = OfflineDownloadStatus.VERIFYING,
-                        downloadedBytes = currentDownloadedBytes,
-                        totalBytes = resolvedTotalBytes ?: currentDownloadedBytes,
-                        verifiedChunks = currentVerifiedChunks,
-                        totalChunks = currentVerifiedChunks,
-                        updatedAtMs = clockMs()
-                    )
-                }
-                verifyDownloadedChunks(
-                    file = ciphertextFile,
-                    rawDek = dekBytes,
-                    chunkSize = effectiveChunkSize,
-                    totalPlaintextBytes = currentDownloadedBytes,
-                    chunkCount = currentVerifiedChunks,
-                    binding = binding
-                )
-
-                updateItem(key) {
-                    it.copy(
-                        status = OfflineDownloadStatus.READY,
-                        downloadedBytes = currentDownloadedBytes,
-                        totalBytes = currentDownloadedBytes,
-                        verifiedChunks = currentVerifiedChunks,
-                        totalChunks = currentVerifiedChunks,
-                        errorMessage = null,
-                        updatedAtMs = clockMs()
-                    )
+                if (shouldRenewAndRetry) {
+                    val renewed = awaitOfflineGrant(
+                        key = key,
+                        lessonId = lessonId,
+                        accountId = accountId,
+                        deviceId = deviceId
+                    ) ?: return
+                    if (!renewed.isOfflineAllowed || !isApprovedDownloadUrl(renewed.downloadUrl)) {
+                        markFailed(key, "Renewed offline download grant was rejected.")
+                        return
+                    }
+                    if (renewed.contentVersion != grant.contentVersion) {
+                        // Content version changed mid-transfer -> wipe partial ciphertext & mint fresh DEK.
+                        deleteCiphertextFile(ciphertextFile.absolutePath)
+                        Arrays.fill(rawDek, 0)
+                        binding = ChunkAuthBinding(
+                            lessonId = lessonId,
+                            contentVersion = renewed.contentVersion,
+                            accountId = accountId,
+                            deviceId = deviceId
+                        )
+                        rawDek = keyWrapper.generateFreshContentKey()
+                        wrappedKey = keyWrapper.wrapKey(rawDek, binding)
+                        currentVerifiedChunks = 0
+                        currentDownloadedBytes = 0L
+                    }
+                    grant = renewed
+                    continue
                 }
             }
         } catch (ce: CancellationException) {
@@ -876,6 +1034,71 @@ class OfflineDownloadManager(
         } finally {
             Arrays.fill(rawDek, 0)
             updateForegroundNotification()
+        }
+    }
+
+    private suspend fun awaitOfflineGrant(
+        key: String,
+        lessonId: Long,
+        accountId: String,
+        deviceId: String
+    ): OfflineGrant? {
+        var pollCount = 0
+        while (true) {
+            if (!scope.isActive) throw CancellationException("Download scope cancelled")
+            val activeJob = activeJobs[key]
+            if (activeJob != null && !activeJob.isActive) {
+                throw CancellationException("Download paused or cancelled")
+            }
+
+            when (
+                val result = grantProvider.requestOfflineGrant(
+                    lessonId = lessonId,
+                    accountId = accountId,
+                    deviceId = deviceId
+                )
+            ) {
+                is OfflineGrantRequestResult.Granted -> return result.grant
+                is OfflineGrantRequestResult.Preparing -> {
+                    pollCount++
+                    if (pollCount > MAX_GRANT_PREPARE_POLLS) {
+                        markFailed(
+                            key,
+                            "Video preparation for offline download timed out. Tap Retry to check again."
+                        )
+                        return null
+                    }
+                    updateItem(key) {
+                        it.copy(
+                            status = OfflineDownloadStatus.DOWNLOADING,
+                            preparingPhase = result.phase ?: result.message,
+                            preparingProgressPercent = result.progressPercent,
+                            errorMessage = null,
+                            updatedAtMs = clockMs()
+                        )
+                    }
+                    updateForegroundNotification()
+                    delayProvider(result.retryAfterSeconds * 1000L)
+                }
+                is OfflineGrantRequestResult.Denied -> {
+                    updateItem(key) {
+                        it.copy(
+                            status = OfflineDownloadStatus.FAILED,
+                            accessRevoked = true,
+                            preparingPhase = null,
+                            preparingProgressPercent = null,
+                            errorMessage = result.reason,
+                            updatedAtMs = clockMs()
+                        )
+                    }
+                    updateForegroundNotification()
+                    return null
+                }
+                is OfflineGrantRequestResult.Error -> {
+                    markFailed(key, result.message)
+                    return null
+                }
+            }
         }
     }
 
@@ -920,16 +1143,46 @@ class OfflineDownloadManager(
             if (found.isExpired(now)) {
                 allItems[itemKey(accountId, lessonId)] = found.copy(
                     status = OfflineDownloadStatus.EXPIRED,
+                    errorMessage = WorkerOfflineGrantProvider.EXPIRED_ACCESS_REASON,
                     updatedAtMs = now
                 )
                 persistAndPublishLocked()
-                throw IOException("Offline download license expired. Go online to renew.")
+                throw IOException(WorkerOfflineGrantProvider.EXPIRED_ACCESS_REASON)
             }
             found
         }
 
         if (!item.isPlayableOffline(accountId, deviceId, now)) {
             throw IOException("Offline download is not authorized for this account or device.")
+        }
+        if (item.licenseToken.isNotBlank()) {
+            when (
+                val verified = grantProvider.verifyPersistedLicense(
+                    licenseToken = item.licenseToken,
+                    expectedAccountId = accountId,
+                    expectedLessonId = lessonId,
+                    expectedDeviceId = deviceId,
+                    expectedContentVersion = item.contentVersion,
+                    expectedGrantId = item.grantId.takeIf { it.isNotBlank() },
+                    nowMs = now
+                )
+            ) {
+                is LicenseVerificationResult.Valid -> Unit
+                is LicenseVerificationResult.Expired -> {
+                    synchronized(stateLock) {
+                        allItems[itemKey(accountId, lessonId)] = item.copy(
+                            status = OfflineDownloadStatus.EXPIRED,
+                            errorMessage = verified.reason,
+                            updatedAtMs = now
+                        )
+                        persistAndPublishLocked()
+                    }
+                    throw IOException(verified.reason)
+                }
+                is LicenseVerificationResult.Invalid -> {
+                    throw IOException(verified.reason)
+                }
+            }
         }
         val file = File(item.ciphertextPath)
         if (!isSafePrivateFile(item.ciphertextPath) || !file.exists()) {
@@ -1099,10 +1352,11 @@ class OfflineDownloadManager(
 
     private fun isApprovedDownloadUrl(url: String): Boolean {
         val parsed = url.toHttpUrlOrNull() ?: return false
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
         if (allowLoopbackForTests && (parsed.host == "127.0.0.1" || parsed.host == "localhost")) {
             return true
         }
-        if (!parsed.isHttps) return false
+        if (!parsed.isHttps || parsed.port != 443) return false
         return parsed.host.equals(ApiConstants.MEDIA_HOST, ignoreCase = true)
     }
 
@@ -1137,6 +1391,9 @@ class OfflineDownloadManager(
     companion object {
         const val OFFLINE_DIR_NAME = "offline_media"
         const val MAX_CONCURRENT_DOWNLOADS = 2
+        const val MAX_MEDIA_BEARER_RENEWALS = 5
+        const val MAX_GRANT_PREPARE_POLLS = 120
+        const val MEDIA_BEARER_REFRESH_LEAD_MS = 15_000L
         const val DEFAULT_MIN_FREE_HEADROOM_BYTES = 50L * 1024L * 1024L // 50 MiB safety margin
         const val LOW_STORAGE_ERROR = "Not enough storage space to complete this offline download."
 

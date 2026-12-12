@@ -1,10 +1,15 @@
 package com.example.feature.player
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -13,6 +18,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,13 +48,16 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -64,13 +73,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -112,13 +124,9 @@ internal fun PlayerOverlayHost(
     val strings = LocalAppStrings.current
     val safeInsetModifier = if (isFullViewport) Modifier.safeDrawingPadding() else Modifier
     val currentOnToggleControls by rememberUpdatedState(onToggleControls)
+    val backdropInteraction = remember { MutableInteractionSource() }
 
-    Box(
-        modifier = modifier
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { currentOnToggleControls() })
-            }
-    ) {
+    Box(modifier = modifier) {
         when {
             uiState.isPreparing -> {
                 PreparingVideoOverlay(
@@ -148,6 +156,19 @@ internal fun PlayerOverlayHost(
             }
 
             else -> {
+                // Dedicated background tap scrim sits *behind* the transport buttons so tapping
+                // Play/Pause, Seek, or Fullscreen never competes with toggling controls visibility.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = backdropInteraction,
+                            indication = null,
+                            onClick = { currentOnToggleControls() }
+                        )
+                        .testTag("player_surface_tap_target")
+                )
+
                 // Separate small background download/upload status indicator — never coupled to seek bar.
                 if (uiState.showCloudBackupBadge && !controlsVisible) {
                     BackgroundTransferStatusPill(
@@ -170,8 +191,8 @@ internal fun PlayerOverlayHost(
 
                 AnimatedVisibility(
                     visible = controlsVisible,
-                    enter = fadeIn(animationSpec = tween(180)),
-                    exit = fadeOut(animationSpec = tween(220)),
+                    enter = fadeIn(animationSpec = tween(150)),
+                    exit = fadeOut(animationSpec = tween(180)),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     ActivePlaybackControlsOverlay(
@@ -192,6 +213,101 @@ internal fun PlayerOverlayHost(
                         onToggleFullscreen = onToggleFullscreen
                     )
                 }
+            }
+        }
+    }
+}
+
+private enum class PlayPauseButtonState {
+    PLAY,
+    PAUSE,
+    REPLAY
+}
+
+@Composable
+private fun PlayerTransportPlayPauseButton(
+    showPauseIcon: Boolean,
+    hasEnded: Boolean,
+    isBuffering: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.91f else 1f,
+        animationSpec = tween(durationMillis = 90),
+        label = "playPausePressScale"
+    )
+
+    val buttonState = when {
+        hasEnded -> PlayPauseButtonState.REPLAY
+        showPauseIcon -> PlayPauseButtonState.PAUSE
+        else -> PlayPauseButtonState.PLAY
+    }
+    val contentDesc = when (buttonState) {
+        PlayPauseButtonState.PAUSE -> "Pause"
+        PlayPauseButtonState.REPLAY -> "Replay"
+        PlayPauseButtonState.PLAY -> "Play"
+    }
+
+    Box(
+        modifier = modifier.size(82.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isBuffering) {
+            CircularProgressIndicator(
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.22f),
+                strokeWidth = 3.dp,
+                modifier = Modifier.size(80.dp)
+            )
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = Color.White.copy(alpha = 0.14f),
+                modifier = Modifier.size(76.dp)
+            ) {}
+        }
+
+        FilledIconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+            interactionSource = interactionSource,
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ),
+            modifier = Modifier
+                .size(66.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .testTag("player_play_pause_button")
+        ) {
+            AnimatedContent(
+                targetState = buttonState,
+                transitionSpec = {
+                    (fadeIn(tween(110)) + scaleIn(initialScale = 0.82f, animationSpec = tween(110)))
+                        .togetherWith(fadeOut(tween(90)) + scaleOut(targetScale = 0.82f, animationSpec = tween(90)))
+                },
+                label = "playPauseIconTransition"
+            ) { state ->
+                val icon = when (state) {
+                    PlayPauseButtonState.PAUSE -> Icons.Rounded.Pause
+                    PlayPauseButtonState.REPLAY -> Icons.Rounded.Replay
+                    PlayPauseButtonState.PLAY -> Icons.Rounded.PlayArrow
+                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDesc,
+                    modifier = Modifier.size(36.dp)
+                )
             }
         }
     }
@@ -538,38 +654,15 @@ private fun ActivePlaybackControlsOverlay(
                 }
             }
 
-            Box(contentAlignment = Alignment.Center) {
-                if (uiState.isBuffering) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        trackColor = Color.White.copy(alpha = 0.2f),
-                        strokeWidth = 3.dp,
-                        modifier = Modifier.size(72.dp)
-                    )
+            PlayerTransportPlayPauseButton(
+                showPauseIcon = uiState.showPauseIcon,
+                hasEnded = uiState.hasEnded,
+                isBuffering = uiState.isBuffering,
+                onClick = {
+                    onUserInteraction()
+                    onTogglePlayPause()
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    shadowElevation = 6.dp
-                ) {
-                    IconButton(
-                        onClick = {
-                            onUserInteraction()
-                            onTogglePlayPause()
-                        },
-                        modifier = Modifier
-                            .size(60.dp)
-                            .testTag("player_play_pause_button")
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (uiState.isPlaying) "Pause" else "Play",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                }
-            }
+            )
 
             Surface(
                 shape = CircleShape,

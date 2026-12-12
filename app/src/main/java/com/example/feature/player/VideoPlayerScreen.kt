@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -136,13 +137,14 @@ fun VideoPlayerScreen(
     // Auto-hide playback controls while actively playing without user scrubbing or open menus.
     LaunchedEffect(
         controlsVisible,
-        uiState.isPlaying,
+        uiState.playWhenReady,
+        uiState.hasEnded,
         uiState.isBuffering,
         isScrubbing,
         speedMenuOpen,
         interactionNonce
     ) {
-        if (controlsVisible && uiState.isPlaying && !uiState.isBuffering && !isScrubbing && !speedMenuOpen) {
+        if (controlsVisible && uiState.playWhenReady && !uiState.hasEnded && !uiState.isBuffering && !isScrubbing && !speedMenuOpen) {
             delay(CONTROLS_AUTO_HIDE_MS)
             controlsVisible = false
         }
@@ -203,9 +205,11 @@ fun VideoPlayerScreen(
     LaunchedEffect(exoPlayer, media?.streamUrl, media?.authorizationGeneration) {
         if (media != null) {
             val targetStartPos = uiState.resumePositionMs.coerceAtLeast(0L)
+            val shouldPlay = !userPaused
+            viewModel.setPlayWhenReady(shouldPlay)
             exoPlayer.setMediaItem(MediaItem.fromUri(media.streamUrl), targetStartPos)
             exoPlayer.prepare()
-            exoPlayer.playWhenReady = !userPaused
+            exoPlayer.playWhenReady = shouldPlay
         }
     }
 
@@ -214,18 +218,26 @@ fun VideoPlayerScreen(
     }
 
     DisposableEffect(exoPlayer) {
+        fun pushPlayerSnapshot(playbackState: Int = exoPlayer.playbackState) {
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val dur = exoPlayer.duration.coerceAtLeast(0L)
+            val buffered = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+            viewModel.updatePlaybackSnapshot(
+                isPlaying = exoPlayer.isPlaying,
+                isBuffering = playbackState == Player.STATE_BUFFERING,
+                positionMs = pos,
+                durationMs = dur,
+                bufferedPositionMs = buffered,
+                playWhenReady = exoPlayer.playWhenReady,
+                hasEnded = playbackState == Player.STATE_ENDED
+            )
+        }
+
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                pushPlayerSnapshot(playbackState)
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val dur = exoPlayer.duration.coerceAtLeast(0L)
-                val buffered = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-                viewModel.updatePlaybackSnapshot(
-                    isPlaying = exoPlayer.isPlaying,
-                    isBuffering = playbackState == Player.STATE_BUFFERING,
-                    positionMs = pos,
-                    durationMs = dur,
-                    bufferedPositionMs = buffered
-                )
                 if (playbackState == Player.STATE_READY) {
                     viewModel.onPlaybackStartedCleanly()
                 } else if (playbackState == Player.STATE_ENDED) {
@@ -239,18 +251,25 @@ fun VideoPlayerScreen(
                 }
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                pushPlayerSnapshot()
+                if (!playWhenReady) {
+                    controlsVisible = true
+                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val dur = exoPlayer.duration.coerceAtLeast(0L)
+                    viewModel.recordWatchProgress(
+                        positionMs = pos,
+                        durationMs = dur,
+                        forceSync = true
+                    )
+                }
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                val dur = exoPlayer.duration.coerceAtLeast(0L)
-                val buffered = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-                viewModel.updatePlaybackSnapshot(
-                    isPlaying = isPlaying,
-                    isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING,
-                    positionMs = pos,
-                    durationMs = dur,
-                    bufferedPositionMs = buffered
-                )
-                if (!isPlaying) {
+                pushPlayerSnapshot()
+                if (!isPlaying && !exoPlayer.playWhenReady) {
+                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val dur = exoPlayer.duration.coerceAtLeast(0L)
                     viewModel.recordWatchProgress(
                         positionMs = pos,
                         durationMs = dur,
@@ -264,16 +283,7 @@ fun VideoPlayerScreen(
                 newPosition: Player.PositionInfo,
                 reason: Int
             ) {
-                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                val dur = exoPlayer.duration.coerceAtLeast(0L)
-                val buffered = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-                viewModel.updatePlaybackSnapshot(
-                    isPlaying = exoPlayer.isPlaying,
-                    isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING,
-                    positionMs = pos,
-                    durationMs = dur,
-                    bufferedPositionMs = buffered
-                )
+                pushPlayerSnapshot()
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -307,19 +317,24 @@ fun VideoPlayerScreen(
     // Smoothly poll Media3 playback position and actual buffered position for the seek bar.
     LaunchedEffect(exoPlayer) {
         while (true) {
-            delay(250L)
+            val playing = exoPlayer.isPlaying
+            val state = exoPlayer.playbackState
+            delay(if (playing || state == Player.STATE_BUFFERING) 250L else 500L)
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val dur = exoPlayer.duration.coerceAtLeast(0L)
             val buffered = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-            val playing = exoPlayer.isPlaying
+            val nowPlaying = exoPlayer.isPlaying
+            val nowState = exoPlayer.playbackState
             viewModel.updatePlaybackSnapshot(
-                isPlaying = playing,
-                isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING,
+                isPlaying = nowPlaying,
+                isBuffering = nowState == Player.STATE_BUFFERING,
                 positionMs = pos,
                 durationMs = dur,
-                bufferedPositionMs = buffered
+                bufferedPositionMs = buffered,
+                playWhenReady = exoPlayer.playWhenReady,
+                hasEnded = nowState == Player.STATE_ENDED
             )
-            if (playing && pos > 0L) {
+            if (nowPlaying && pos > 0L) {
                 viewModel.recordWatchProgress(
                     positionMs = pos,
                     durationMs = dur,
@@ -329,48 +344,95 @@ fun VideoPlayerScreen(
         }
     }
 
-    val retryPlayback: () -> Unit = {
-        userPaused = false
-        speedMenuOpen = false
-        if (lessonId > 0L) {
-            viewModel.retryManual()
-        } else {
-            val lastPosition = uiState.currentPositionMs.coerceAtLeast(uiState.resumePositionMs)
-            viewModel.retryManual()
-            exoPlayer.seekTo(lastPosition)
-            exoPlayer.prepare()
-            exoPlayer.playWhenReady = true
-        }
-    }
-
-    val seekAndSync: (Long) -> Unit = { targetMs ->
-        val dur = exoPlayer.duration.coerceAtLeast(uiState.durationMs).coerceAtLeast(0L)
-        val safeTarget = if (dur > 0L) targetMs.coerceIn(0L, dur) else targetMs.coerceAtLeast(0L)
-        exoPlayer.seekTo(safeTarget)
-        viewModel.onUserSeek(
-            targetPositionMs = safeTarget,
-            durationMs = dur
-        )
-    }
-
-    val togglePlayPause: () -> Unit = {
-        if (exoPlayer.isPlaying) {
-            userPaused = true
-            exoPlayer.pause()
-        } else {
+    val retryPlayback: () -> Unit = remember(exoPlayer, lessonId, viewModel) {
+        {
             userPaused = false
-            if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                exoPlayer.seekTo(0L)
+            speedMenuOpen = false
+            viewModel.setPlayWhenReady(true)
+            if (lessonId > 0L) {
+                viewModel.retryManual()
+            } else {
+                val state = viewModel.uiState.value
+                val lastPosition = state.currentPositionMs.coerceAtLeast(state.resumePositionMs)
+                viewModel.retryManual()
+                exoPlayer.seekTo(lastPosition)
+                exoPlayer.prepare()
+                exoPlayer.playWhenReady = true
             }
-            exoPlayer.play()
         }
     }
 
-    val handleBack: () -> Unit = {
-        if (uiState.isFullscreen) {
-            viewModel.setFullscreen(false)
-        } else {
-            onNavigateBack()
+    val seekAndSync: (Long) -> Unit = remember(exoPlayer, viewModel) {
+        { targetMs ->
+            val dur = exoPlayer.duration.coerceAtLeast(viewModel.uiState.value.durationMs).coerceAtLeast(0L)
+            val safeTarget = if (dur > 0L) targetMs.coerceIn(0L, dur) else targetMs.coerceAtLeast(0L)
+            exoPlayer.seekTo(safeTarget)
+            viewModel.onUserSeek(
+                targetPositionMs = safeTarget,
+                durationMs = dur
+            )
+        }
+    }
+
+    val togglePlayPause: () -> Unit = remember(exoPlayer, viewModel) {
+        {
+            val state = exoPlayer.playbackState
+            val currentlyWantsToPlay = (exoPlayer.playWhenReady || exoPlayer.isPlaying) &&
+                state != Player.STATE_ENDED
+            if (currentlyWantsToPlay) {
+                userPaused = true
+                controlsVisible = true
+                viewModel.setPlayWhenReady(false)
+                exoPlayer.pause()
+            } else {
+                userPaused = false
+                viewModel.setPlayWhenReady(true)
+                if (state == Player.STATE_ENDED) {
+                    exoPlayer.seekTo(0L)
+                } else if (state == Player.STATE_IDLE && exoPlayer.mediaItemCount > 0) {
+                    exoPlayer.prepare()
+                }
+                exoPlayer.play()
+            }
+        }
+    }
+
+    val handleBack: () -> Unit = remember(viewModel, onNavigateBack) {
+        {
+            if (viewModel.uiState.value.isFullscreen) {
+                viewModel.setFullscreen(false)
+            } else {
+                onNavigateBack()
+            }
+        }
+    }
+
+    // Keep a single PlayerView surface instance across portrait <-> fullscreen transitions so
+    // video never flickers, stalls, or drops frames when toggling orientation/fullscreen.
+    val sharedPlayerSurface = remember(exoPlayer) {
+        movableContentOf { keepScreenOn: Boolean ->
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        player = exoPlayer
+                        useController = false
+                        this.keepScreenOn = keepScreenOn
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                update = { view ->
+                    if (view.player !== exoPlayer) {
+                        view.player = exoPlayer
+                    }
+                    if (view.keepScreenOn != keepScreenOn) {
+                        view.keepScreenOn = keepScreenOn
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 
@@ -390,7 +452,7 @@ fun VideoPlayerScreen(
                     .testTag("video_player_fullscreen_container")
             ) {
                 VideoSurfaceWithOverlay(
-                    exoPlayer = exoPlayer,
+                    playerSurface = sharedPlayerSurface,
                     lessonTitle = lessonTitle,
                     courseTitle = courseTitle,
                     uiState = uiState,
@@ -439,7 +501,7 @@ fun VideoPlayerScreen(
                             .testTag("video_player_surface")
                     ) {
                         VideoSurfaceWithOverlay(
-                            exoPlayer = exoPlayer,
+                            playerSurface = sharedPlayerSurface,
                             lessonTitle = lessonTitle,
                             courseTitle = courseTitle,
                             uiState = uiState,
@@ -653,10 +715,9 @@ internal fun VideoPlayerMetadataBadges(
     }
 }
 
-@OptIn(UnstableApi::class)
 @Composable
 private fun VideoSurfaceWithOverlay(
-    exoPlayer: ExoPlayer,
+    playerSurface: @Composable (Boolean) -> Unit,
     lessonTitle: String,
     courseTitle: String,
     uiState: VideoPlayerUiState,
@@ -677,26 +738,7 @@ private fun VideoSurfaceWithOverlay(
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    player = exoPlayer
-                    useController = false
-                    keepScreenOn = true
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                }
-            },
-            update = { view ->
-                if (view.player !== exoPlayer) {
-                    view.player = exoPlayer
-                }
-                view.keepScreenOn = uiState.isPlaying || uiState.isBuffering || uiState.isPreparing
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+        playerSurface(uiState.playWhenReady || uiState.isPlaying || uiState.isBuffering || uiState.isPreparing)
 
         PlayerOverlayHost(
             lessonTitle = lessonTitle,

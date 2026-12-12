@@ -21,6 +21,7 @@ final class VideoPlayerController: ObservableObject {
     @Published var preparingProgressPercent: Int?
     @Published var media: PlaybackMedia?
     @Published var isPlaying = false
+    @Published var hasEnded = false
     @Published var isBuffering = true
     @Published var currentTimeSeconds: Double = 0
     @Published var bufferedTimeSeconds: Double = 0
@@ -41,6 +42,7 @@ final class VideoPlayerController: ObservableObject {
     private var bufferCancellable: AnyCancellable?
     private var captureCancellable: AnyCancellable?
     private var generation = 0
+    private var wantsToPlay = true
     private var lastSyncedSecond: Int64 = -1
     private var onProgressSync: ((Int64, Int64) -> Void)?
 
@@ -68,6 +70,7 @@ final class VideoPlayerController: ObservableObject {
                 let captured = UIScreen.main.isCaptured
                 self.isScreenCaptured = captured
                 if captured {
+                    self.wantsToPlay = false
                     self.player.pause()
                     self.isPlaying = false
                 }
@@ -93,6 +96,7 @@ final class VideoPlayerController: ObservableObject {
         statusCancellable?.cancel()
         bufferCancellable?.cancel()
         captureCancellable?.cancel()
+        wantsToPlay = false
         player.pause()
         isPlaying = false
         syncProgressIfNeeded(force: true)
@@ -191,11 +195,14 @@ final class VideoPlayerController: ObservableObject {
                         self.player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
                     }
                     if !self.isScreenCaptured {
-                        self.player.rate = self.playbackSpeed
+                        self.wantsToPlay = true
+                        self.hasEnded = false
+                        self.player.playImmediately(atRate: self.playbackSpeed)
                         self.isPlaying = true
                     }
                 case .failed:
                     self.isBuffering = false
+                    self.wantsToPlay = false
                     self.isPlaying = false
                     self.playbackError = item.error?.localizedDescription ?? "Stream playback failed."
                 default:
@@ -218,7 +225,10 @@ final class VideoPlayerController: ObservableObject {
             }
             if let currentItem = self.player.currentItem {
                 let dur = currentItem.duration.seconds
-                if dur.isFinite && dur > 0 { self.durationSeconds = dur }
+                if dur.isFinite && dur > 0 {
+                    self.durationSeconds = dur
+                    self.hasEnded = seconds >= max(0, dur - 0.35)
+                }
                 // Use AVPlayer's actual buffered range for the seek bar (never backend download %)
                 if let lastRange = currentItem.loadedTimeRanges.last?.timeRangeValue {
                     let bufferedEnd = (lastRange.start + lastRange.duration).seconds
@@ -230,7 +240,16 @@ final class VideoPlayerController: ObservableObject {
                     self.isBuffering = false
                 }
             }
-            self.isPlaying = self.player.timeControlStatus == .playing
+            // Keep desired playback state during buffering (.waitingToPlayAtSpecifiedRate) so the
+            // Pause button never flips back to Play while loading/seeking.
+            if self.player.timeControlStatus == .paused && !self.wantsToPlay {
+                self.isPlaying = false
+            } else if self.player.timeControlStatus == .playing {
+                self.wantsToPlay = true
+                self.isPlaying = true
+            } else {
+                self.isPlaying = self.wantsToPlay && !self.hasEnded
+            }
             self.syncProgressIfNeeded(force: false)
         }
     }
@@ -249,13 +268,21 @@ final class VideoPlayerController: ObservableObject {
 
     func togglePlayPause() {
         guard !isScreenCaptured else { return }
-        if isPlaying {
-            player.pause()
+        let shouldPause = (wantsToPlay || player.timeControlStatus != .paused) && !hasEnded
+        if shouldPause {
+            wantsToPlay = false
             isPlaying = false
+            player.pause()
             syncProgressIfNeeded(force: true)
         } else {
-            player.rate = playbackSpeed
+            wantsToPlay = true
             isPlaying = true
+            if hasEnded || (durationSeconds > 0 && currentTimeSeconds >= durationSeconds - 0.35) {
+                hasEnded = false
+                currentTimeSeconds = 0
+                player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+            player.playImmediately(atRate: playbackSpeed)
         }
     }
 
@@ -351,6 +378,13 @@ struct VideoPlayerScreenView: View {
                     }
                 } else {
                     AVPlayerSurfaceView(player: controller.player)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                controlsVisible.toggle()
+                                if !controlsVisible { showSpeedPicker = false }
+                            }
+                        }
                 }
 
                 overlayContent
@@ -358,13 +392,6 @@ struct VideoPlayerScreenView: View {
             .frame(maxWidth: .infinity)
             .aspectRatio(controller.isFullscreen ? nil : 16.0 / 9.0, contentMode: .fit)
             .frame(maxHeight: controller.isFullscreen ? .infinity : nil)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    controlsVisible.toggle()
-                    if !controlsVisible { showSpeedPicker = false }
-                }
-            }
 
             if !controller.isFullscreen {
                 lessonDetailsPanel
@@ -495,19 +522,23 @@ struct VideoPlayerScreenView: View {
                         if controller.isBuffering || controller.isLoadingMedia {
                             ProgressView()
                                 .tint(.white)
-                                .scaleEffect(1.5)
+                                .scaleEffect(1.6)
+                                .allowsHitTesting(false)
                         }
                         Button {
                             controller.togglePlayPause()
                         } label: {
-                            Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                            Image(systemName: controller.hasEnded ? "arrow.counterclockwise" : (controller.isPlaying ? "pause.fill" : "play.fill"))
                                 .font(.title.bold())
                                 .foregroundColor(.white)
-                                .frame(width: 58, height: 58)
+                                .frame(width: 64, height: 64)
                                 .background(AmarTheme.brandOrange)
                                 .clipShape(Circle())
+                                .shadow(color: Color.black.opacity(0.35), radius: 8, y: 3)
                         }
-                        .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
+                        .buttonStyle(.plain)
+                        .contentShape(Circle())
+                        .accessibilityLabel(controller.hasEnded ? "Replay" : (controller.isPlaying ? "Pause" : "Play"))
                     }
 
                     Button {
@@ -593,6 +624,13 @@ struct VideoPlayerScreenView: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        controlsVisible = false
+                        showSpeedPicker = false
+                    }
+                }
             )
         } else if controller.isBuffering {
             ProgressView()

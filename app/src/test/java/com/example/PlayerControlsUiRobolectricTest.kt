@@ -347,4 +347,83 @@ class PlayerControlsUiRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("player_delivery_source_badge").assertDoesNotExist()
     }
+
+    @Test
+    fun playPauseButton_tracksPlayWhenReadyDuringBuffering_showsReplayAtEnd_andDoesNotTriggerBackdropTap() {
+        var toggleCount = 0
+        var backdropTapCount = 0
+        var state by mutableStateOf(
+            VideoPlayerUiState(
+                isLoadingMedia = false,
+                isPreparing = false,
+                isPlaying = false,
+                playWhenReady = true,
+                isBuffering = true,
+                hasEnded = false,
+                currentPositionMs = 15_000L,
+                durationMs = 120_000L
+            )
+        )
+
+        composeTestRule.setContent {
+            AmarCoursesTheme {
+                Box(modifier = Modifier.size(width = 412.dp, height = 240.dp)) {
+                    PlayerOverlayHost(
+                        lessonTitle = "Lesson 1",
+                        courseTitle = "Physics",
+                        uiState = state,
+                        isFullViewport = false,
+                        controlsVisible = true,
+                        speedMenuOpen = false,
+                        onNavigateBack = {},
+                        onToggleControls = { backdropTapCount++ },
+                        onUserInteraction = {},
+                        onTogglePlayPause = {
+                            toggleCount++
+                            state = if (state.showPauseIcon) {
+                                state.copy(playWhenReady = false, isPlaying = false)
+                            } else {
+                                state.copy(playWhenReady = true, hasEnded = false)
+                            }
+                        },
+                        onSeekBy = {},
+                        onSeekTo = {},
+                        onScrubbingChanged = {},
+                        onToggleSpeedMenu = {},
+                        onSelectSpeed = {},
+                        onToggleFullscreen = {},
+                        onRetry = {}
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+
+        // While buffering with playWhenReady=true, button must immediately show Pause (not stuck on Play)
+        assertTrue(state.showPauseIcon)
+        composeTestRule.onNodeWithTag("player_play_pause_button").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(1, toggleCount)
+        assertEquals(0, backdropTapCount)
+        assertFalse(state.showPauseIcon)
+
+        // Clicking again immediately flips back to Pause intent without waiting for buffering to finish
+        composeTestRule.onNodeWithTag("player_play_pause_button").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(2, toggleCount)
+        assertEquals(0, backdropTapCount)
+        assertTrue(state.showPauseIcon)
+
+        // When ended, showPauseIcon is false and clicking resumes playback cleanly
+        state = state.copy(hasEnded = true, isPlaying = false, playWhenReady = true)
+        composeTestRule.waitForIdle()
+        assertFalse(state.showPauseIcon)
+        composeTestRule.onNodeWithTag("player_play_pause_button").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(3, toggleCount)
+        assertFalse(state.hasEnded)
+        assertTrue(state.showPauseIcon)
+    }
 }
+

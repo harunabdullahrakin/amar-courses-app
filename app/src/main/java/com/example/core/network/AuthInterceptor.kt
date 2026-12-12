@@ -43,7 +43,10 @@ class AuthInterceptor internal constructor(
             return chain.proceed(stripped)
         }
 
-        if (path.endsWith("/api/auth/google") || path.endsWith("/health")) {
+        if (path.endsWith("/api/auth/google") ||
+            path.endsWith("/health") ||
+            path.endsWith("/api/offline/capabilities")
+        ) {
             return chain.proceed(original)
         }
 

@@ -421,13 +421,27 @@ private fun OfflineDownloadCard(
                 }
             }
 
-            // Size + progress indicator (determinate when total known, indeterminate when unknown)
-            val sizeLabel = if (item.totalBytes != null && item.totalBytes > 0L) {
-                "${OfflineDownloadManager.formatBytes(item.downloadedBytes)} / ${OfflineDownloadManager.formatBytes(item.totalBytes)}"
-            } else if (item.downloadedBytes > 0L) {
-                "${OfflineDownloadManager.formatBytes(item.downloadedBytes)} downloaded"
-            } else {
-                "Size pending"
+            // Size + percentage + 202 preparing phase/progress
+            val sizeLabel = when {
+                item.status == OfflineDownloadStatus.DOWNLOADING && !item.preparingPhase.isNullOrBlank() -> {
+                    val phaseText = item.preparingPhase
+                    val prepPct = item.preparingProgressPercent
+                    if (prepPct != null && !phaseText.contains("%")) {
+                        "$phaseText • $prepPct%"
+                    } else {
+                        phaseText
+                    }
+                }
+                item.totalBytes != null && item.totalBytes > 0L -> {
+                    val pct = item.progressPercent ?: 0
+                    "${OfflineDownloadManager.formatBytes(item.downloadedBytes)} / ${OfflineDownloadManager.formatBytes(item.totalBytes)} ($pct%)"
+                }
+                item.downloadedBytes > 0L -> {
+                    "${OfflineDownloadManager.formatBytes(item.downloadedBytes)} downloaded"
+                }
+                else -> {
+                    "Size pending"
+                }
             }
 
             Text(
@@ -438,7 +452,8 @@ private fun OfflineDownloadCard(
             )
 
             if (showProgressBar) {
-                val fraction = item.progressFraction
+                val prepFraction = item.preparingProgressPercent?.let { (it / 100f).coerceIn(0f, 1f) }
+                val fraction = if (!item.preparingPhase.isNullOrBlank()) prepFraction else item.progressFraction
                 if (fraction != null && item.status != OfflineDownloadStatus.VERIFYING) {
                     LinearProgressIndicator(
                         progress = { fraction },
@@ -589,28 +604,36 @@ private fun OfflineDownloadCard(
 
                     OfflineDownloadStatus.EXPIRED,
                     OfflineDownloadStatus.FAILED -> {
-                        Button(
-                            onClick = onRetry,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("download_retry_${item.lessonId}")
-                        ) {
-                            Icon(
-                                imageVector = if (item.status == OfflineDownloadStatus.EXPIRED) {
-                                    Icons.Rounded.Schedule
-                                } else {
-                                    Icons.Rounded.Refresh
-                                },
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (item.status == OfflineDownloadStatus.EXPIRED) "Renew" else "Retry")
+                        if (!item.accessRevoked) {
+                            val actionLabel = when {
+                                item.needsRedownload -> "Re-download"
+                                item.status == OfflineDownloadStatus.EXPIRED -> "Renew"
+                                else -> "Retry"
+                            }
+                            Button(
+                                onClick = onRetry,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("download_retry_${item.lessonId}")
+                            ) {
+                                Icon(
+                                    imageVector = if (item.status == OfflineDownloadStatus.EXPIRED && !item.needsRedownload) {
+                                        Icons.Rounded.Schedule
+                                    } else {
+                                        Icons.Rounded.Refresh
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(actionLabel)
+                            }
                         }
                         OutlinedButton(
                             onClick = onDelete,
                             modifier = Modifier
+                                .let { if (item.accessRevoked) it.weight(1f) else it }
                                 .height(48.dp)
                                 .testTag("download_delete_${item.lessonId}")
                         ) {

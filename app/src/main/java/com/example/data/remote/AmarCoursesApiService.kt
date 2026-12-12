@@ -19,6 +19,12 @@ import com.example.data.model.McqCatalogResponseDto
 import com.example.data.model.McqQuestionsResponseDto
 import com.example.data.model.MeResponseDto
 import com.example.data.model.MyCoursesResponseDto
+import com.example.data.model.OfflineCapabilitiesResponseDto
+import com.example.data.model.OfflineEligibilityResponseDto
+import com.example.data.model.OfflineGrantRequestDto
+import com.example.data.model.OfflineGrantResponseDto
+import com.example.data.model.OfflineRecheckRequestDto
+import com.example.data.model.OfflineRecheckResponseDto
 import com.example.data.model.ProvidersResponseDto
 import com.example.data.model.SubjectsResponseDto
 import com.example.data.model.WatchProgressMutationResponseDto
@@ -134,6 +140,26 @@ interface AmarCoursesApiService {
         @Path("id") questionId: String,
         @Body request: McqAnswerRequestDto
     ): McqAnswerResponseDto
+
+    @GET("api/offline/capabilities")
+    suspend fun getOfflineCapabilities(): Response<OfflineCapabilitiesResponseDto>
+
+    @GET("api/lessons/{lessonId}/offline/eligibility")
+    suspend fun getLessonOfflineEligibility(
+        @Path("lessonId") lessonId: Long
+    ): Response<OfflineEligibilityResponseDto>
+
+    @POST("api/lessons/{lessonId}/offline/grant")
+    suspend fun requestLessonOfflineGrant(
+        @Path("lessonId") lessonId: Long,
+        @Body request: OfflineGrantRequestDto
+    ): Response<OfflineGrantResponseDto>
+
+    @POST("api/lessons/{lessonId}/offline/recheck")
+    suspend fun recheckLessonOfflineGrant(
+        @Path("lessonId") lessonId: Long,
+        @Body request: OfflineRecheckRequestDto
+    ): Response<OfflineRecheckResponseDto>
 
     @GET("health")
     suspend fun checkHealth(): Response<ResponseBody>

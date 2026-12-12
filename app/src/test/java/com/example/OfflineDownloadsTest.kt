@@ -13,20 +13,28 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import com.example.core.common.AppResult
 import com.example.core.designsystem.theme.AmarCoursesTheme
+import com.example.core.network.AuthInterceptor
 import com.example.core.offline.ChunkAuthBinding
 import com.example.core.offline.ChunkedMediaCipher
 import com.example.core.offline.ContentKeyWrapper
 import com.example.core.offline.DeviceIdProvider
 import com.example.core.offline.EncryptedChunkDataSource
 import com.example.core.offline.FreeSpaceProvider
+import com.example.core.offline.LicenseVerificationResult
+import com.example.core.offline.OfflineCapabilitiesStore
 import com.example.core.offline.OfflineDownloadManager
 import com.example.core.offline.OfflineForegroundNotifier
 import com.example.core.offline.OfflineGrantProvider
 import com.example.core.offline.OfflineGrantRecheckResult
+import com.example.core.offline.OfflineGrantRequestResult
+import com.example.core.offline.OfflineLicenseVerifier
+import com.example.core.offline.OfflineMediaOriginInterceptor
 import com.example.core.offline.OfflineNetworkStatusProvider
 import com.example.core.offline.OfflineQueueStore
+import com.example.core.offline.OfflineVerificationKey
 import com.example.core.offline.WorkerOfflineGrantProvider
 import com.example.core.offline.WrappedContentKey
+import com.example.data.remote.AmarCoursesApiService
 import com.example.domain.model.OfflineCourseGroup
 import com.example.domain.model.OfflineDownloadItem
 import com.example.domain.model.OfflineDownloadStatus
@@ -43,6 +51,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -61,9 +72,16 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.math.BigInteger
 import java.net.InetSocketAddress
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.SecureRandom
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -99,17 +117,383 @@ class OfflineDownloadsTest {
     }
 
     @Test
-    fun workerOfflineGrantProvider_keepsRealDownloadsDisabledByDefault() = runTest {
-        val provider = WorkerOfflineGrantProvider()
-        assertFalse(provider.isRealOfflineGrantSupported)
-        val eligibility = provider.checkEligibility(90003L)
-        assertFalse(eligibility.isAllowed)
-        val grantResult = provider.requestOfflineGrant(90003L, "acct-1", "dev-1")
-        assertTrue(grantResult is AppResult.Error)
-        assertEquals(
-            OfflineGrantRecheckResult.BackendNotSupported,
-            provider.recheckOfflineGrant(90003L, "acct-1", "dev-1", "v1")
+    fun liveStagingCapabilitiesJwk_parsesValidP256PublicKey_andEnforcesEs256LicenseClaims() {
+        // Exact JWK coordinates returned by live staging GET /api/offline/capabilities
+        val stagingJwk = OfflineVerificationKey(
+            kty = "EC",
+            crv = "P-256",
+            x = "_EB7WJb_XgDJjThniFqhInM_Q2aFb8xhT6tIQnfqsy4",
+            y = "Zlh9i_uU_hhMYMgqEri8a1gZKxzs8SsAJUhUqtn40mo",
+            kid = "offline-v1",
+            use = "sig",
+            alg = "ES256"
         )
+        val stagingPub = OfflineLicenseVerifier.buildEcPublicKey(stagingJwk)
+        assertEquals("EC", stagingPub.algorithm)
+
+        val kp = generateTestEcKeyPair()
+        val jwk = ecPublicKeyToJwk(kp.public as ECPublicKey, kid = "offline-v1")
+        val verifier = OfflineLicenseVerifier(moshi)
+        val nowMs = 1_750_000_000_000L
+        val expSec = (nowMs / 1000L) + 3600L
+
+        val validToken = signEs256Jwt(
+            keyPair = kp,
+            headerJson = """{"alg":"ES256","kid":"offline-v1","typ":"amar-offline+jwt"}""",
+            payloadJson = """{"iss":"amar-courses-worker","aud":"amar-offline-player","sub":"acct-1","account_id":"acct-1","lesson_id":90003,"device_id":"dev-1","content_version":"v1","grant_id":"g-1","iat":${nowMs / 1000L},"exp":$expSec}"""
+        )
+
+        val ok = verifier.verify(
+            licenseToken = validToken,
+            keys = listOf(jwk),
+            expectedAccountId = "acct-1",
+            expectedLessonId = 90003L,
+            expectedDeviceId = "dev-1",
+            expectedContentVersion = "v1",
+            expectedGrantId = "g-1",
+            nowMs = nowMs
+        )
+        assertTrue("Expected Valid ES256 license, got $ok", ok is LicenseVerificationResult.Valid)
+
+        // Wrong audience must fail
+        val badAud = signEs256Jwt(
+            keyPair = kp,
+            headerJson = """{"alg":"ES256","kid":"offline-v1","typ":"amar-offline+jwt"}""",
+            payloadJson = """{"iss":"amar-courses-worker","aud":"wrong-player","account_id":"acct-1","lesson_id":90003,"device_id":"dev-1","content_version":"v1","exp":$expSec}"""
+        )
+        assertTrue(
+            verifier.verify(badAud, listOf(jwk), "acct-1", 90003L, "dev-1", "v1", nowMs = nowMs) is LicenseVerificationResult.Invalid
+        )
+
+        // Wrong typ must fail
+        val badTyp = signEs256Jwt(
+            keyPair = kp,
+            headerJson = """{"alg":"ES256","kid":"offline-v1","typ":"JWT"}""",
+            payloadJson = """{"iss":"amar-courses-worker","aud":"amar-offline-player","account_id":"acct-1","lesson_id":90003,"device_id":"dev-1","content_version":"v1","exp":$expSec}"""
+        )
+        assertTrue(
+            verifier.verify(badTyp, listOf(jwk), "acct-1", 90003L, "dev-1", "v1", nowMs = nowMs) is LicenseVerificationResult.Invalid
+        )
+
+        // > 48 hours lifetime must fail
+        val tooLongExp = (nowMs / 1000L) + 200_000L
+        val tooLongToken = signEs256Jwt(
+            keyPair = kp,
+            headerJson = """{"alg":"ES256","kid":"offline-v1","typ":"amar-offline+jwt"}""",
+            payloadJson = """{"iss":"amar-courses-worker","aud":"amar-offline-player","account_id":"acct-1","lesson_id":90003,"device_id":"dev-1","content_version":"v1","iat":${nowMs / 1000L},"exp":$tooLongExp}"""
+        )
+        assertTrue(
+            verifier.verify(tooLongToken, listOf(jwk), "acct-1", 90003L, "dev-1", "v1", nowMs = nowMs) is LicenseVerificationResult.Invalid
+        )
+
+        // Expired token must report Expired
+        val expiredResult = verifier.verify(
+            licenseToken = validToken,
+            keys = listOf(jwk),
+            expectedAccountId = "acct-1",
+            expectedLessonId = 90003L,
+            expectedDeviceId = "dev-1",
+            expectedContentVersion = "v1",
+            nowMs = (expSec + 5L) * 1000L
+        )
+        assertTrue(expiredResult is LicenseVerificationResult.Expired)
+    }
+
+    @Test
+    fun workerOfflineGrantProvider_fullFlow_capabilitiesEligibility202GrantBearerRenewalRecheck409And403() = runTest {
+        val kp = generateTestEcKeyPair()
+        val jwk = ecPublicKeyToJwk(kp.public as ECPublicKey, kid = "offline-v1")
+        val payload = ByteArray(10_240) { idx -> ((idx * 19 + 7) and 0xFF).toByte() }
+        var nowMs = 1_750_000_000_000L
+
+        val capabilitiesAuthHeaders = CopyOnWriteArrayList<String>()
+        val mediaAuthHeadersSeen = CopyOnWriteArrayList<String>()
+        val mediaRangeHeadersSeen = CopyOnWriteArrayList<String>()
+        val grantCalls = AtomicInteger(0)
+        val mediaCalls = AtomicInteger(0)
+        val recheckMode = AtomicInteger(0) // 0=200 renew, 1=409 content changed, 2=403 revoked
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+
+        server.createContext("/api/offline/capabilities") { ex ->
+            ex.requestHeaders.getFirst("Authorization")?.let { capabilitiesAuthHeaders += it }
+            val json = """{"success":true,"supported":true,"grant_max_seconds":172800,"keys":[{"kty":"EC","crv":"P-256","x":"${jwk.x}","y":"${jwk.y}","kid":"offline-v1","use":"sig","alg":"ES256"}]}"""
+            val bytes = json.toByteArray(StandardCharsets.UTF_8)
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+
+        server.createContext("/api/lessons/90003/offline/eligibility") { ex ->
+            val json = """{"success":true,"lesson_id":90003,"is_allowed":true,"reason":null}"""
+            val bytes = json.toByteArray(StandardCharsets.UTF_8)
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+
+        server.createContext("/api/lessons/90004/offline/eligibility") { ex ->
+            val json = """{"success":false,"lesson_id":90004,"is_allowed":false,"code":"PACKAGE_OFFLINE_DISABLED","reason":"Your current package does not include offline downloads."}"""
+            val bytes = json.toByteArray(StandardCharsets.UTF_8)
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+
+        server.createContext("/api/lessons/90003/offline/grant") { ex ->
+            val call = grantCalls.incrementAndGet()
+            if (call == 1) {
+                // First call returns 202 preparing with Retry-After + phase + progress_percent
+                val json = """{"success":true,"status":"preparing","phase":"downloading","progress_percent":45,"retry_after_seconds":2}"""
+                val bytes = json.toByteArray(StandardCharsets.UTF_8)
+                ex.responseHeaders.add("Retry-After", "2")
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(202, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            } else {
+                val expMs = nowMs + 86_400_000L
+                val expSec = expMs / 1000L
+                val grantId = "grant-$call"
+                val token = signEs256Jwt(
+                    keyPair = kp,
+                    headerJson = """{"alg":"ES256","kid":"offline-v1","typ":"amar-offline+jwt"}""",
+                    payloadJson = """{"iss":"amar-courses-worker","aud":"amar-offline-player","account_id":"acct-live","lesson_id":90003,"device_id":"dev-live","content_version":"v1","grant_id":"$grantId","iat":${nowMs / 1000L},"exp":$expSec}"""
+                )
+                val mediaToken = if (call == 2) "short-lived-media-bearer-1" else "renewed-media-bearer-2"
+                val json = """{"success":true,"grant_id":"$grantId","lesson_id":90003,"account_id":"acct-live","device_id":"dev-live","content_version":"v1","expires_at_epoch_ms":$expMs,"is_offline_allowed":true,"license_token":"$token","download_url":"http://127.0.0.1:$port/media/90003.mp4","headers":{"Authorization":"Bearer $mediaToken"},"download_expires_at":"2026-12-12T12:00:00Z","mime_type":"video/mp4","total_bytes":${payload.size}}"""
+                val bytes = json.toByteArray(StandardCharsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+        }
+
+        server.createContext("/media/90003.mp4") { ex ->
+            val call = mediaCalls.incrementAndGet()
+            val auth = ex.requestHeaders.getFirst("Authorization")
+            if (auth != null) mediaAuthHeadersSeen += auth
+            val range = ex.requestHeaders.getFirst("Range")
+            if (range != null) mediaRangeHeadersSeen += range
+
+            if (call == 1) {
+                // Simulate expired short-lived media bearer (HTTP 401) -> triggers automatic grant renewal!
+                ex.sendResponseHeaders(401, -1)
+                ex.close()
+            } else {
+                ex.responseHeaders.add("Content-Type", "video/mp4")
+                ex.sendResponseHeaders(200, payload.size.toLong())
+                ex.responseBody.use { it.write(payload) }
+            }
+        }
+
+        server.createContext("/api/lessons/90003/offline/recheck") { ex ->
+            when (recheckMode.get()) {
+                0 -> {
+                    val renewedExpMs = nowMs + 120_000_000L
+                    val renewedToken = signEs256Jwt(
+                        keyPair = kp,
+                        headerJson = """{"alg":"ES256","kid":"offline-v1","typ":"amar-offline+jwt"}""",
+                        payloadJson = """{"iss":"amar-courses-worker","aud":"amar-offline-player","account_id":"acct-live","lesson_id":90003,"device_id":"dev-live","content_version":"v1","grant_id":"grant-renewed","iat":${nowMs / 1000L},"exp":${renewedExpMs / 1000L}}"""
+                    )
+                    val json = """{"success":true,"grant_id":"grant-renewed","lesson_id":90003,"account_id":"acct-live","device_id":"dev-live","content_version":"v1","expires_at_epoch_ms":$renewedExpMs,"is_offline_allowed":true,"license_token":"$renewedToken"}"""
+                    val bytes = json.toByteArray(StandardCharsets.UTF_8)
+                    ex.responseHeaders.add("Content-Type", "application/json")
+                    ex.sendResponseHeaders(200, bytes.size.toLong())
+                    ex.responseBody.use { it.write(bytes) }
+                }
+                1 -> {
+                    val json = """{"success":false,"code":"OFFLINE_CONTENT_CHANGED","message":"Lesson updated."}"""
+                    val bytes = json.toByteArray(StandardCharsets.UTF_8)
+                    ex.responseHeaders.add("Content-Type", "application/json")
+                    ex.sendResponseHeaders(409, bytes.size.toLong())
+                    ex.responseBody.use { it.write(bytes) }
+                }
+                else -> {
+                    val json = """{"success":false,"code":"OFFLINE_ACCESS_REVOKED","reason":"Offline access was revoked for your package."}"""
+                    val bytes = json.toByteArray(StandardCharsets.UTF_8)
+                    ex.responseHeaders.add("Content-Type", "application/json")
+                    ex.sendResponseHeaders(403, bytes.size.toLong())
+                    ex.responseBody.use { it.write(bytes) }
+                }
+            }
+        }
+
+        server.start()
+        httpServer = server
+
+        val workerOkHttp = OkHttpClient.Builder()
+            .addInterceptor(
+                AuthInterceptor(
+                    tokenProvider = { "worker-session-token-secret" },
+                    allowedWorkerHost = "127.0.0.1",
+                    requireHttps = false
+                )
+            )
+            .build()
+
+        val apiService = Retrofit.Builder()
+            .baseUrl("http://127.0.0.1:$port/")
+            .client(workerOkHttp)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(AmarCoursesApiService::class.java)
+
+        val capsStore = OfflineCapabilitiesStore(tempDir, moshi)
+        val grantProvider = WorkerOfflineGrantProvider(
+            apiService = apiService,
+            capabilitiesStore = capsStore,
+            licenseVerifier = OfflineLicenseVerifier(moshi),
+            moshi = moshi,
+            clockMs = { nowMs },
+            allowLoopbackMediaForTests = true
+        )
+
+        val recordedDelays = mutableListOf<Long>()
+        val network = FakeNetworkProvider(connected = true, wifi = true)
+        val manager = OfflineDownloadManager(
+            storageDir = tempDir,
+            queueStore = OfflineQueueStore(tempDir, moshi),
+            keyWrapper = LocalTestKeyWrapper("live-flow-keystore-secret-32b!!"),
+            deviceIdProvider = object : DeviceIdProvider {
+                override fun getDeviceId(): String = "dev-live"
+            },
+            grantProvider = grantProvider,
+            mediaHttpClient = OkHttpClient(),
+            networkStatusProvider = network,
+            freeSpaceProvider = FreeSpaceProvider { 1_000_000_000L },
+            foregroundNotifier = object : OfflineForegroundNotifier {
+                override fun onProgressUpdated(activeCount: Int, progressPercent: Int?, currentTitle: String?) {}
+                override fun onAllFinished() {}
+            },
+            clockMs = { nowMs },
+            delayProvider = { ms -> recordedDelays += ms },
+            ioDispatcher = UnconfinedTestDispatcher(),
+            chunkSize = 4096,
+            minFreeHeadroomBytes = 1024L,
+            allowLoopbackForTests = true,
+            autoStartDownloads = false
+        )
+        manager.setActiveAccount("acct-live")
+
+        // 1. Eligibility check (allowed + denied package) and public capabilities without bearer
+        val allowedElig = manager.checkLessonOfflineEligibility(90003L)
+        assertTrue(allowedElig.isAllowed)
+        assertTrue("Capabilities endpoint must remain public (no Authorization header)", capabilitiesAuthHeaders.isEmpty())
+
+        val deniedElig = manager.checkLessonOfflineEligibility(90004L)
+        assertFalse(deniedElig.isAllowed)
+        assertTrue(deniedElig.reason.orEmpty().contains("package", ignoreCase = true))
+
+        // 2. Grant (202 -> 200), media 401 -> renew grant -> download completes
+        assertTrue(manager.enqueueDownload(90003L, 90001L, "ACS Physics", "Lesson 90003") is AppResult.Success)
+        manager.executeDownloadForLesson(90003L)
+
+        assertEquals(listOf(2_000L), recordedDelays) // Respected Retry-After: 2
+        assertEquals(3, grantCalls.get()) // 202 + initial 200 + 401 renewal 200
+        assertEquals(
+            listOf("Bearer short-lived-media-bearer-1", "Bearer renewed-media-bearer-2"),
+            mediaAuthHeadersSeen
+        )
+        assertFalse(mediaAuthHeadersSeen.any { it.contains("worker-session-token-secret") })
+
+        val ready = manager.getDownloadForLesson(90003L)!!
+        assertEquals(OfflineDownloadStatus.READY, ready.status)
+        assertTrue(ready.licenseToken.isNotBlank())
+        assertTrue(manager.hasValidOfflineCopy(90003L))
+
+        // 3. Offline playback after app restart in airplane mode verifies persisted ES256 license!
+        network.connected = false
+        val restarted = OfflineDownloadManager(
+            storageDir = tempDir,
+            queueStore = OfflineQueueStore(tempDir, moshi),
+            keyWrapper = LocalTestKeyWrapper("live-flow-keystore-secret-32b!!"),
+            deviceIdProvider = object : DeviceIdProvider {
+                override fun getDeviceId(): String = "dev-live"
+            },
+            grantProvider = WorkerOfflineGrantProvider(
+                apiService = apiService,
+                capabilitiesStore = OfflineCapabilitiesStore(tempDir, moshi),
+                licenseVerifier = OfflineLicenseVerifier(moshi),
+                moshi = moshi,
+                clockMs = { nowMs },
+                allowLoopbackMediaForTests = true
+            ),
+            mediaHttpClient = OkHttpClient(),
+            networkStatusProvider = network,
+            freeSpaceProvider = FreeSpaceProvider { 1_000_000_000L },
+            foregroundNotifier = object : OfflineForegroundNotifier {
+                override fun onProgressUpdated(activeCount: Int, progressPercent: Int?, currentTitle: String?) {}
+                override fun onAllFinished() {}
+            },
+            clockMs = { nowMs },
+            ioDispatcher = UnconfinedTestDispatcher(),
+            chunkSize = 4096,
+            minFreeHeadroomBytes = 1024L,
+            allowLoopbackForTests = true,
+            autoStartDownloads = false
+        )
+        restarted.setActiveAccount("acct-live")
+        assertTrue(restarted.hasValidOfflineCopy(90003L))
+        val ds = EncryptedChunkDataSource(restarted)
+        ds.open(DataSpec(Uri.parse(EncryptedChunkDataSource.buildLessonUri(90003L))))
+        assertArrayEquals(payload, readAll(ds))
+        ds.close()
+
+        // 4. Recheck 200 renews license cleanly
+        network.connected = true
+        recheckMode.set(0)
+        restarted.recheckOnlineGrants()
+        assertEquals("grant-renewed", restarted.getDownloadForLesson(90003L)?.grantId)
+        assertEquals(OfflineDownloadStatus.READY, restarted.getDownloadForLesson(90003L)?.status)
+
+        // 5. Recheck 409 OFFLINE_CONTENT_CHANGED wipes old ciphertext and flags needsRedownload
+        recheckMode.set(1)
+        restarted.recheckOnlineGrants()
+        val after409 = restarted.getDownloadForLesson(90003L)!!
+        assertEquals(OfflineDownloadStatus.EXPIRED, after409.status)
+        assertTrue(after409.needsRedownload)
+        assertEquals(WorkerOfflineGrantProvider.CONTENT_CHANGED_REASON, after409.errorMessage)
+        assertFalse(File(after409.ciphertextPath).exists())
+        assertFalse(restarted.hasValidOfflineCopy(90003L))
+
+        // 6. Re-download then test Recheck 403 revoked -> wipes ciphertext and marks accessRevoked
+        restarted.retryDownload(90003L)
+        restarted.executeDownloadForLesson(90003L)
+        assertEquals(OfflineDownloadStatus.READY, restarted.getDownloadForLesson(90003L)?.status)
+        recheckMode.set(2)
+        restarted.recheckOnlineGrants()
+        val after403 = restarted.getDownloadForLesson(90003L)!!
+        assertEquals(OfflineDownloadStatus.FAILED, after403.status)
+        assertTrue(after403.accessRevoked)
+        assertFalse(File(after403.ciphertextPath).exists())
+        assertFalse(restarted.hasValidOfflineCopy(90003L))
+    }
+
+    @Test
+    fun offlineMediaOriginInterceptor_stripsAuthorizationOffTrustedHost() {
+        val observedHeaders = CopyOnWriteArrayList<String?>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/check") { ex ->
+            observedHeaders += ex.requestHeaders.getFirst("Authorization")
+            ex.sendResponseHeaders(200, 0)
+            ex.close()
+        }
+        server.start()
+        httpServer = server
+
+        val client = OkHttpClient.Builder()
+            .addNetworkInterceptor(OfflineMediaOriginInterceptor(trustedHost = "scholar.zone.id", requireHttps = true))
+            .build()
+
+        val req = Request.Builder()
+            .url("http://127.0.0.1:${server.address.port}/check")
+            .header("Authorization", "Bearer should-be-stripped")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            assertEquals(200, resp.code)
+        }
+        assertEquals(listOf<String?>(null), observedHeaders)
     }
 
     @Test
@@ -679,7 +1063,7 @@ private class MockOfflineGrantProvider(
         lessonId: Long,
         accountId: String,
         deviceId: String
-    ): AppResult<OfflineGrant> = AppResult.Success(
+    ): OfflineGrantRequestResult = OfflineGrantRequestResult.Granted(
         OfflineGrant(
             grantId = "mock-grant-$lessonId",
             lessonId = lessonId,
@@ -704,6 +1088,45 @@ private class MockOfflineGrantProvider(
         updatedExpiresAtEpochMs = expiresAtEpochMs,
         contentVersion = this.contentVersion
     )
+}
+
+private fun generateTestEcKeyPair(): KeyPair {
+    val gen = KeyPairGenerator.getInstance("EC")
+    gen.initialize(ECGenParameterSpec("secp256r1"))
+    return gen.generateKeyPair()
+}
+
+private fun ecPublicKeyToJwk(publicKey: ECPublicKey, kid: String): OfflineVerificationKey {
+    fun toUnsigned32(bi: BigInteger): ByteArray {
+        val raw = bi.toByteArray()
+        val out = ByteArray(32)
+        var srcPos = 0
+        while (srcPos < raw.size - 1 && raw[srcPos] == 0.toByte()) srcPos++
+        val len = raw.size - srcPos
+        System.arraycopy(raw, srcPos, out, 32 - len, len)
+        return out
+    }
+    return OfflineVerificationKey(
+        kty = "EC",
+        crv = "P-256",
+        x = OfflineLicenseVerifier.encodeBase64Url(toUnsigned32(publicKey.w.affineX)),
+        y = OfflineLicenseVerifier.encodeBase64Url(toUnsigned32(publicKey.w.affineY)),
+        kid = kid,
+        use = "sig",
+        alg = "ES256"
+    )
+}
+
+private fun signEs256Jwt(keyPair: KeyPair, headerJson: String, payloadJson: String): String {
+    val headerPart = OfflineLicenseVerifier.encodeBase64Url(headerJson.toByteArray(StandardCharsets.UTF_8))
+    val payloadPart = OfflineLicenseVerifier.encodeBase64Url(payloadJson.toByteArray(StandardCharsets.UTF_8))
+    val signingInput = "$headerPart.$payloadPart"
+    val signer = Signature.getInstance("SHA256withECDSA")
+    signer.initSign(keyPair.private)
+    signer.update(signingInput.toByteArray(StandardCharsets.US_ASCII))
+    val rawSig = OfflineLicenseVerifier.derToIeeeP1363(signer.sign())
+    val sigPart = OfflineLicenseVerifier.encodeBase64Url(rawSig)
+    return "$signingInput.$sigPart"
 }
 
 /**

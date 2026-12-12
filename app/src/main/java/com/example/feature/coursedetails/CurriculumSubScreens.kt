@@ -557,32 +557,32 @@ private fun VideoLessonRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Surface(
+            androidx.compose.material3.FilledTonalIconButton(
+                onClick = if (lesson.isPlayableVideo) onPlayClick else onClick,
                 modifier = Modifier
-                    .size(44.dp)
-                    .clickable(onClick = if (lesson.isPlayableVideo) onPlayClick else onClick),
-                shape = CircleShape,
-                color = if (lesson.isPlayableVideo) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.secondaryContainer
-                }
+                    .size(48.dp)
+                    .testTag("lesson_row_play_button_${lesson.id}"),
+                colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = if (lesson.isPlayableVideo) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    contentColor = if (lesson.isPlayableVideo) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.secondary
+                    }
+                )
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (lesson.isPlayableVideo) {
-                            Icons.Rounded.PlayArrow
-                        } else {
-                            Icons.Rounded.Description
-                        },
-                        contentDescription = if (lesson.isPlayableVideo) "Play lesson" else "Open lesson details",
-                        tint = if (lesson.isPlayableVideo) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.secondary
-                        }
-                    )
-                }
+                Icon(
+                    imageVector = if (lesson.isPlayableVideo) {
+                        Icons.Rounded.PlayArrow
+                    } else {
+                        Icons.Rounded.Description
+                    },
+                    contentDescription = if (lesson.isPlayableVideo) "Play lesson" else "Open lesson details"
+                )
             }
             Column(
                 modifier = Modifier.weight(1f),
@@ -829,7 +829,27 @@ internal fun LessonOfflineDownloadSection(
 ) {
     if (!lesson.isPlayableVideo) return
     val isAllowed = eligibility?.isAllowed == true
-    if (!isAllowed && downloadItem == null) return
+    val denialReason = eligibility?.reason?.takeIf { !isAllowed && it.isNotBlank() }
+    if (!isAllowed && downloadItem == null) {
+        if (denialReason != null) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("lesson_offline_denied_${lesson.id}"),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Text(
+                    text = denialReason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
+        }
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -882,7 +902,8 @@ internal fun LessonOfflineDownloadSection(
             OfflineDownloadStatus.QUEUED,
             OfflineDownloadStatus.WAITING_FOR_WIFI,
             OfflineDownloadStatus.VERIFYING -> {
-                val fraction = downloadItem.progressFraction
+                val prepFraction = downloadItem.preparingProgressPercent?.let { (it / 100f).coerceIn(0f, 1f) }
+                val fraction = if (!downloadItem.preparingPhase.isNullOrBlank()) prepFraction else downloadItem.progressFraction
                 if (fraction != null && downloadItem.status == OfflineDownloadStatus.DOWNLOADING) {
                     LinearProgressIndicator(
                         progress = { fraction },
@@ -890,6 +911,31 @@ internal fun LessonOfflineDownloadSection(
                     )
                 } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(6.dp))
+                }
+                val progressDetail = when {
+                    !downloadItem.preparingPhase.isNullOrBlank() -> {
+                        val pct = downloadItem.preparingProgressPercent
+                        if (pct != null && !downloadItem.preparingPhase.contains("%")) {
+                            "${downloadItem.preparingPhase} ($pct%)"
+                        } else {
+                            downloadItem.preparingPhase
+                        }
+                    }
+                    downloadItem.totalBytes != null && downloadItem.totalBytes > 0L -> {
+                        val pct = downloadItem.progressPercent ?: 0
+                        "${OfflineDownloadManager.formatBytes(downloadItem.downloadedBytes)} / ${OfflineDownloadManager.formatBytes(downloadItem.totalBytes)} ($pct%)"
+                    }
+                    downloadItem.downloadedBytes > 0L -> {
+                        "${OfflineDownloadManager.formatBytes(downloadItem.downloadedBytes)} downloaded"
+                    }
+                    else -> null
+                }
+                if (progressDetail != null) {
+                    Text(
+                        text = progressDetail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 OutlinedButton(
                     onClick = onPauseClick,
@@ -924,16 +970,31 @@ internal fun LessonOfflineDownloadSection(
             }
             OfflineDownloadStatus.EXPIRED,
             OfflineDownloadStatus.FAILED -> {
-                OutlinedButton(
-                    onClick = onRetryClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("lesson_download_retry_${lesson.id}")
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (downloadItem.status == OfflineDownloadStatus.EXPIRED) "Renew Offline Copy" else "Retry Download")
+                if (!downloadItem.errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = downloadItem.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                if (!downloadItem.accessRevoked) {
+                    OutlinedButton(
+                        onClick = onRetryClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("lesson_download_retry_${lesson.id}")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            when {
+                                downloadItem.needsRedownload -> "Download Updated Video"
+                                downloadItem.status == OfflineDownloadStatus.EXPIRED -> "Renew Offline Copy"
+                                else -> "Retry Download"
+                            }
+                        )
+                    }
                 }
             }
         }

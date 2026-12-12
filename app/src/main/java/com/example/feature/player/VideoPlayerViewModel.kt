@@ -63,6 +63,8 @@ data class VideoPlayerUiState(
     val playbackSpeed: Float = 1.0f,
     val isBuffering: Boolean = true,
     val isPlaying: Boolean = false,
+    val playWhenReady: Boolean = false,
+    val hasEnded: Boolean = false,
     val currentPositionMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -71,7 +73,14 @@ data class VideoPlayerUiState(
     val isOfflinePlayback: Boolean = false,
     val playbackError: String? = null,
     val errorCategory: PlaybackErrorCategory = PlaybackErrorCategory.NONE
-)
+) {
+    /**
+     * Drives the Play/Pause button icon from desired playback state (`playWhenReady`) rather than
+     * waiting for ExoPlayer's `isPlaying` transition through buffering, eliminating lag and stuck icons.
+     */
+    val showPauseIcon: Boolean
+        get() = (playWhenReady || isPlaying) && !hasEnded
+}
 
 @HiltViewModel
 class VideoPlayerViewModel internal constructor(
@@ -131,6 +140,8 @@ class VideoPlayerViewModel internal constructor(
     private var media401RenewalAttempts: Int = 0
 
     // Progress sync throttling state
+    private var lastLocalSavedSeconds: Long = -1L
+    private var lastLocalSaveWallClockMs: Long = 0L
     private var lastSyncedSeconds: Long = -1L
     private var lastSyncWallClockMs: Long = 0L
     private var lastSyncedCompleted: Boolean = false
@@ -159,6 +170,8 @@ class VideoPlayerViewModel internal constructor(
         activeLessonTitle = lessonTitle
         activeCourseTitle = courseTitle
         media401RenewalAttempts = 0
+        lastLocalSavedSeconds = -1L
+        lastLocalSaveWallClockMs = 0L
         lastSyncedSeconds = -1L
         lastSyncWallClockMs = 0L
         lastSyncedCompleted = false
@@ -809,12 +822,24 @@ class VideoPlayerViewModel internal constructor(
         )
     }
 
+    fun setPlayWhenReady(desiredPlaying: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                playWhenReady = desiredPlaying,
+                isPlaying = if (!desiredPlaying) false else state.isPlaying,
+                hasEnded = if (desiredPlaying) false else state.hasEnded
+            )
+        }
+    }
+
     fun updatePlaybackSnapshot(
         isPlaying: Boolean,
         isBuffering: Boolean,
         positionMs: Long,
         durationMs: Long,
-        bufferedPositionMs: Long = _uiState.value.bufferedPositionMs
+        bufferedPositionMs: Long = _uiState.value.bufferedPositionMs,
+        playWhenReady: Boolean = _uiState.value.playWhenReady,
+        hasEnded: Boolean = _uiState.value.hasEnded
     ) {
         val safePos = positionMs.coerceAtLeast(0L)
         val safeDur = durationMs.coerceAtLeast(0L)
@@ -824,14 +849,30 @@ class VideoPlayerViewModel internal constructor(
             val preservePendingResume = safePos == 0L && state.resumePositionMs > 0L && !isPlaying && isBuffering
             val resolvedPos = if (preservePendingResume) state.currentPositionMs else safePos
             val resolvedDur = if (safeDur > 0L) safeDur else state.durationMs
-            state.copy(
-                isPlaying = isPlaying,
-                isBuffering = isBuffering,
-                currentPositionMs = resolvedPos,
-                resumePositionMs = if (resolvedPos > 0L) resolvedPos else state.resumePositionMs,
-                durationMs = resolvedDur,
-                bufferedPositionMs = safeBuffered
-            )
+            val resolvedResume = if (resolvedPos > 0L) resolvedPos else state.resumePositionMs
+            val resolvedPlayWhenReady = if (isPlaying) true else playWhenReady
+            if (state.isPlaying == isPlaying &&
+                state.playWhenReady == resolvedPlayWhenReady &&
+                state.hasEnded == hasEnded &&
+                state.isBuffering == isBuffering &&
+                state.currentPositionMs == resolvedPos &&
+                state.resumePositionMs == resolvedResume &&
+                state.durationMs == resolvedDur &&
+                state.bufferedPositionMs == safeBuffered
+            ) {
+                state
+            } else {
+                state.copy(
+                    isPlaying = isPlaying,
+                    playWhenReady = resolvedPlayWhenReady,
+                    hasEnded = hasEnded,
+                    isBuffering = isBuffering,
+                    currentPositionMs = resolvedPos,
+                    resumePositionMs = resolvedResume,
+                    durationMs = resolvedDur,
+                    bufferedPositionMs = safeBuffered
+                )
+            }
         }
     }
 
@@ -867,41 +908,60 @@ class VideoPlayerViewModel internal constructor(
         val positionSeconds = safePosMs / 1000L
         val completed = completedOverride || (safeDurMs > 0L && safePosMs >= (safeDurMs * 92L) / 100L)
 
-        viewModelScope.launch {
-            playbackRepository.saveLocalWatchProgress(
-                WatchProgress(
-                    lessonId = lessonId,
-                    previewKey = previewKey,
-                    courseId = activeCourseId,
-                    lessonTitle = activeLessonTitle,
-                    courseTitle = activeCourseTitle,
-                    positionMs = safePosMs,
-                    durationMs = safeDurMs,
-                    completed = completed,
-                    updatedAtMs = clockMs(),
-                    isSyncedFromServer = false
-                )
+        val now = clockMs()
+        val localElapsed = now - lastLocalSaveWallClockMs
+        val localMovedEnough = lastLocalSavedSeconds < 0L ||
+            abs(positionSeconds - lastLocalSavedSeconds) >= MIN_PROGRESS_DELTA_SECONDS
+        val shouldSaveLocal = forceSync ||
+            (completed && !lastSyncedCompleted) ||
+            (localElapsed >= LOCAL_PROGRESS_SAVE_INTERVAL_MS && localMovedEnough)
+
+        val remoteElapsed = now - lastSyncWallClockMs
+        val remoteMovedEnough = lastSyncedSeconds < 0L ||
+            abs(positionSeconds - lastSyncedSeconds) >= MIN_PROGRESS_DELTA_SECONDS
+        val shouldSyncRemote = lessonId != null && (
+            forceSync ||
+                (completed && !lastSyncedCompleted) ||
+                (remoteElapsed >= PERIODIC_PROGRESS_SYNC_MS && remoteMovedEnough)
             )
 
-            // Only sync real numeric lesson IDs to POST /api/progress
-            if (lessonId != null) {
-                val now = clockMs()
-                val elapsed = now - lastSyncWallClockMs
-                val movedEnough = lastSyncedSeconds < 0L || abs(positionSeconds - lastSyncedSeconds) >= MIN_PROGRESS_DELTA_SECONDS
-                val shouldSync = forceSync ||
-                    (completed && !lastSyncedCompleted) ||
-                    (elapsed >= PERIODIC_PROGRESS_SYNC_MS && movedEnough)
+        if (!shouldSaveLocal && !shouldSyncRemote) return
 
-                if (shouldSync) {
-                    lastSyncedSeconds = positionSeconds
-                    lastSyncWallClockMs = now
-                    lastSyncedCompleted = completed
-                    playbackRepository.syncWatchProgress(
+        if (shouldSaveLocal) {
+            lastLocalSavedSeconds = positionSeconds
+            lastLocalSaveWallClockMs = now
+        }
+        if (shouldSyncRemote) {
+            lastSyncedSeconds = positionSeconds
+            lastSyncWallClockMs = now
+            lastSyncedCompleted = completed
+        }
+
+        viewModelScope.launch {
+            if (shouldSaveLocal) {
+                playbackRepository.saveLocalWatchProgress(
+                    WatchProgress(
                         lessonId = lessonId,
-                        positionSeconds = positionSeconds,
-                        completed = completed
+                        previewKey = previewKey,
+                        courseId = activeCourseId,
+                        lessonTitle = activeLessonTitle,
+                        courseTitle = activeCourseTitle,
+                        positionMs = safePosMs,
+                        durationMs = safeDurMs,
+                        completed = completed,
+                        updatedAtMs = now,
+                        isSyncedFromServer = false
                     )
-                }
+                )
+            }
+
+            // Only sync real numeric lesson IDs to POST /api/progress
+            if (shouldSyncRemote && lessonId != null) {
+                playbackRepository.syncWatchProgress(
+                    lessonId = lessonId,
+                    positionSeconds = positionSeconds,
+                    completed = completed
+                )
             }
         }
     }
@@ -914,6 +974,7 @@ class VideoPlayerViewModel internal constructor(
     companion object {
         const val MAX_MEDIA_401_RENEWALS = 2
         const val MAX_PREPARE_POLLS = 120
+        const val LOCAL_PROGRESS_SAVE_INTERVAL_MS = 5_000L
         const val PERIODIC_PROGRESS_SYNC_MS = 15_000L
         const val MIN_PROGRESS_DELTA_SECONDS = 5L
         const val PROACTIVE_REFRESH_LEAD_MS = 60_000L
