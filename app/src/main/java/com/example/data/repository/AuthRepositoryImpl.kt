@@ -5,6 +5,7 @@ import com.example.core.common.DateFormatter
 import com.example.core.common.ErrorKind
 import com.example.core.network.MediaAuthHeaderStore
 import com.example.core.network.safeApiCall
+import com.example.core.offline.OfflineDownloadManager
 import com.example.core.security.SessionManager
 import com.example.data.model.GoogleAuthRequestDto
 import com.example.data.model.toDomain
@@ -26,7 +27,8 @@ class AuthRepositoryImpl @Inject constructor(
     private val apiService: AmarCoursesApiService,
     private val sessionManager: SessionManager,
     private val mediaAuthHeaderStore: MediaAuthHeaderStore,
-    private val lessonBookmarkRepository: LessonBookmarkRepository
+    private val lessonBookmarkRepository: LessonBookmarkRepository,
+    private val offlineDownloadManager: OfflineDownloadManager
 ) : AuthRepository {
 
     override val currentUser: Flow<User?> = sessionManager.currentUserFlow
@@ -35,9 +37,11 @@ class AuthRepositoryImpl @Inject constructor(
     override suspend fun hasStoredSession(): Boolean {
         val session = sessionManager.loadSession() ?: return false
         if (session.token.isBlank()) {
+            offlineDownloadManager.wipeAccountData(session.user.id)
             sessionManager.clearSession(session.token)
             return false
         }
+        offlineDownloadManager.setActiveAccount(session.user.id)
         return true
     }
 
@@ -49,6 +53,7 @@ class AuthRepositoryImpl @Inject constructor(
             )
 
         if (DateFormatter.isExpired(session.expiresAt)) {
+            offlineDownloadManager.wipeAccountData(session.user.id)
             sessionManager.clearSession(session.token)
             return AppResult.Error(
                 message = "Session has expired. Please sign in again.",
@@ -56,13 +61,21 @@ class AuthRepositoryImpl @Inject constructor(
             )
         }
 
+        offlineDownloadManager.setActiveAccount(session.user.id)
+
         return when (val result = safeApiCall { apiService.getMe() }) {
             is AppResult.Success -> {
                 val user = result.data.toDomainUser()
                 if (user != null) {
+                    if (user.id != session.user.id) {
+                        offlineDownloadManager.wipeAccountData(session.user.id)
+                    }
                     sessionManager.updateUser(user, session.token)
+                    offlineDownloadManager.setActiveAccount(user.id)
+                    offlineDownloadManager.recheckOnlineGrants()
                     AppResult.Success(user)
                 } else {
+                    offlineDownloadManager.wipeAccountData(session.user.id)
                     sessionManager.clearSession(session.token)
                     AppResult.Error(
                         message = "Invalid session response from server.",
@@ -72,7 +85,10 @@ class AuthRepositoryImpl @Inject constructor(
             }
             is AppResult.Error -> {
                 if (result.kind == ErrorKind.UNAUTHORIZED) {
+                    offlineDownloadManager.wipeAccountData(session.user.id)
                     sessionManager.clearSession(session.token)
+                } else {
+                    offlineDownloadManager.enforceExpiry()
                 }
                 result
             }
@@ -83,6 +99,8 @@ class AuthRepositoryImpl @Inject constructor(
         if (idToken.isBlank()) {
             return AppResult.Error("Google ID token was empty.", ErrorKind.UNKNOWN)
         }
+
+        val previousUserId = sessionManager.loadSession()?.user?.id
 
         return when (
             val result = safeApiCall {
@@ -100,7 +118,12 @@ class AuthRepositoryImpl @Inject constructor(
                         user = user
                     )
                     safeApiCall {
+                        if (previousUserId != null && previousUserId != user.id) {
+                            offlineDownloadManager.wipeAccountData(previousUserId)
+                        }
                         sessionManager.saveSession(session)
+                        offlineDownloadManager.setActiveAccount(user.id)
+                        offlineDownloadManager.recheckOnlineGrants()
                         session
                     }
                 } else {
@@ -131,6 +154,8 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun clearLocalSession() {
+        val currentUserId = sessionManager.loadSession()?.user?.id
+        offlineDownloadManager.wipeAccountData(currentUserId)
         mediaAuthHeaderStore.clear()
         lessonBookmarkRepository.clearLocalCache()
         sessionManager.clearSession()

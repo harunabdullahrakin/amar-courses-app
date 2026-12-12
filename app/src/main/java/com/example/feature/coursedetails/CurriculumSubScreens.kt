@@ -24,10 +24,14 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleFilled
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -36,7 +40,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,15 +68,22 @@ import com.example.core.designsystem.components.ErrorStateView
 import com.example.core.designsystem.components.LessonRowSkeleton
 import com.example.core.designsystem.components.PreviewBanner
 import com.example.core.designsystem.components.SectionHeader
+import com.example.core.offline.OfflineDownloadManager
 import com.example.domain.model.Chapter
 import com.example.domain.model.DocumentType
+import com.example.domain.model.OfflineDownloadItem
+import com.example.domain.model.OfflineDownloadStatus
+import com.example.domain.model.OfflineEligibility
 import com.example.domain.model.VideoLesson
 import com.example.domain.repository.CurriculumRepository
 import com.example.domain.repository.LessonBookmarkRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -99,7 +112,8 @@ data class LessonDetailUiState(
 @HiltViewModel
 class CurriculumBrowserViewModel @Inject constructor(
     private val curriculumRepository: CurriculumRepository,
-    private val lessonBookmarkRepository: LessonBookmarkRepository
+    private val lessonBookmarkRepository: LessonBookmarkRepository,
+    private val offlineDownloadManager: OfflineDownloadManager
 ) : ViewModel() {
 
     private val _chaptersState = MutableStateFlow(ChaptersUiState())
@@ -110,6 +124,14 @@ class CurriculumBrowserViewModel @Inject constructor(
 
     private val _lessonDetailState = MutableStateFlow(LessonDetailUiState())
     val lessonDetailState: StateFlow<LessonDetailUiState> = _lessonDetailState.asStateFlow()
+
+    private val _offlineEligibility = MutableStateFlow<Map<Long, OfflineEligibility>>(emptyMap())
+    val offlineEligibility: StateFlow<Map<Long, OfflineEligibility>> = _offlineEligibility.asStateFlow()
+
+    val offlineDownloadsByLesson: StateFlow<Map<Long, OfflineDownloadItem>> =
+        offlineDownloadManager.downloads
+            .map { list -> list.associateBy { it.lessonId } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     val bookmarkedLessonIds: StateFlow<Set<Long>> = lessonBookmarkRepository.bookmarkedLessonIds
 
@@ -163,6 +185,10 @@ class CurriculumBrowserViewModel @Inject constructor(
             ) {
                 is AppResult.Success -> {
                     _lessonDetailState.value = LessonDetailUiState(isLoading = false, lesson = result.data)
+                    if (result.data.isPlayableVideo) {
+                        val eligibility = offlineDownloadManager.checkLessonOfflineEligibility(result.data.id)
+                        _offlineEligibility.update { it + (result.data.id to eligibility) }
+                    }
                 }
                 is AppResult.Error -> {
                     val message = if (result.kind == ErrorKind.NOT_FOUND) {
@@ -179,6 +205,22 @@ class CurriculumBrowserViewModel @Inject constructor(
             }
         }
     }
+
+    fun startOfflineDownload(lesson: VideoLesson, courseTitle: String) {
+        val result = offlineDownloadManager.enqueueDownload(
+            lessonId = lesson.id,
+            courseId = lesson.courseId,
+            courseTitle = courseTitle,
+            lessonTitle = lesson.title
+        )
+        if (result is AppResult.Error) {
+            _bookmarkError.value = result.message
+        }
+    }
+
+    fun pauseOfflineDownload(lessonId: Long) = offlineDownloadManager.pauseDownload(lessonId)
+    fun resumeOfflineDownload(lessonId: Long) = offlineDownloadManager.resumeDownload(lessonId)
+    fun retryOfflineDownload(lessonId: Long) = offlineDownloadManager.retryDownload(lessonId)
 
     private val _bookmarkError = MutableStateFlow<String?>(null)
     val bookmarkError: StateFlow<String?> = _bookmarkError.asStateFlow()
@@ -593,6 +635,8 @@ fun LessonDetailsScreen(
 ) {
     val state by viewModel.lessonDetailState.collectAsStateWithLifecycle()
     val bookmarkedIds by viewModel.bookmarkedLessonIds.collectAsStateWithLifecycle()
+    val eligibilityMap by viewModel.offlineEligibility.collectAsStateWithLifecycle()
+    val downloadsMap by viewModel.offlineDownloadsByLesson.collectAsStateWithLifecycle()
     val isBookmarked = lessonId in bookmarkedIds
 
     LaunchedEffect(lessonId) {
@@ -715,6 +759,18 @@ fun LessonDetailsScreen(
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(text = "Play Lesson")
                                     }
+
+                                    // Show Download ONLY when backend authorizes this lesson for offline use
+                                    // or an active/completed offline item already exists for the account.
+                                    LessonOfflineDownloadSection(
+                                        lesson = lesson,
+                                        eligibility = eligibilityMap[lesson.id],
+                                        downloadItem = downloadsMap[lesson.id],
+                                        onDownloadClick = { viewModel.startOfflineDownload(lesson, courseTitle) },
+                                        onPauseClick = { viewModel.pauseOfflineDownload(lesson.id) },
+                                        onResumeClick = { viewModel.resumeOfflineDownload(lesson.id) },
+                                        onRetryClick = { viewModel.retryOfflineDownload(lesson.id) }
+                                    )
                                 } else {
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
@@ -755,6 +811,129 @@ fun LessonDetailsScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LessonOfflineDownloadSection(
+    lesson: VideoLesson,
+    eligibility: OfflineEligibility?,
+    downloadItem: OfflineDownloadItem?,
+    onDownloadClick: () -> Unit,
+    onPauseClick: () -> Unit,
+    onResumeClick: () -> Unit,
+    onRetryClick: () -> Unit
+) {
+    if (!lesson.isPlayableVideo) return
+    val isAllowed = eligibility?.isAllowed == true
+    if (!isAllowed && downloadItem == null) return
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lesson_offline_section_${lesson.id}"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        when (downloadItem?.status) {
+            null -> {
+                OutlinedButton(
+                    onClick = onDownloadClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("lesson_download_button_${lesson.id}")
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Download for Offline")
+                }
+            }
+            OfflineDownloadStatus.READY -> {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lesson_downloaded_badge_${lesson.id}"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DownloadDone,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Saved offline (${OfflineDownloadManager.formatBytes(downloadItem.downloadedBytes)})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+            OfflineDownloadStatus.DOWNLOADING,
+            OfflineDownloadStatus.QUEUED,
+            OfflineDownloadStatus.WAITING_FOR_WIFI,
+            OfflineDownloadStatus.VERIFYING -> {
+                val fraction = downloadItem.progressFraction
+                if (fraction != null && downloadItem.status == OfflineDownloadStatus.DOWNLOADING) {
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxWidth().height(6.dp)
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(6.dp))
+                }
+                OutlinedButton(
+                    onClick = onPauseClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("lesson_download_pause_${lesson.id}")
+                ) {
+                    Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        when (downloadItem.status) {
+                            OfflineDownloadStatus.WAITING_FOR_WIFI -> "Waiting for Wi-Fi • Pause"
+                            OfflineDownloadStatus.VERIFYING -> "Verifying encrypted file..."
+                            else -> "Pause Download"
+                        }
+                    )
+                }
+            }
+            OfflineDownloadStatus.PAUSED -> {
+                OutlinedButton(
+                    onClick = onResumeClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("lesson_download_resume_${lesson.id}")
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Resume Download")
+                }
+            }
+            OfflineDownloadStatus.EXPIRED,
+            OfflineDownloadStatus.FAILED -> {
+                OutlinedButton(
+                    onClick = onRetryClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("lesson_download_retry_${lesson.id}")
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (downloadItem.status == OfflineDownloadStatus.EXPIRED) "Renew Offline Copy" else "Retry Download")
                 }
             }
         }

@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.network.MediaAuthHeaderStore
 import com.example.core.network.MediaOkHttpClient
+import com.example.core.offline.EncryptedChunkDataSource
+import com.example.core.offline.OfflineDownloadManager
 import com.example.domain.model.PlaybackAuthorizationResult
 import com.example.domain.model.PlaybackMedia
 import com.example.domain.model.WatchProgress
@@ -66,6 +68,7 @@ data class VideoPlayerUiState(
     val durationMs: Long = 0L,
     val isFullscreen: Boolean = false,
     val isAdmin: Boolean = false,
+    val isOfflinePlayback: Boolean = false,
     val playbackError: String? = null,
     val errorCategory: PlaybackErrorCategory = PlaybackErrorCategory.NONE
 )
@@ -79,7 +82,8 @@ class VideoPlayerViewModel internal constructor(
     private val clockMs: () -> Long,
     private val proactiveRefreshDelayProvider: suspend (Long) -> Unit = { millis -> delay(millis) },
     private val uploadStatusDelayProvider: suspend (Long) -> Unit = { millis -> delay(millis) },
-    private val authRepository: AuthRepository? = null
+    private val authRepository: AuthRepository? = null,
+    val offlineDownloadManager: OfflineDownloadManager? = null
 ) : ViewModel() {
 
     @Inject
@@ -87,7 +91,8 @@ class VideoPlayerViewModel internal constructor(
         playbackRepository: PlaybackRepository,
         mediaAuthHeaderStore: MediaAuthHeaderStore,
         @MediaOkHttpClient mediaOkHttpClient: OkHttpClient,
-        authRepository: AuthRepository
+        authRepository: AuthRepository,
+        offlineDownloadManager: OfflineDownloadManager
     ) : this(
         playbackRepository = playbackRepository,
         mediaAuthHeaderStore = mediaAuthHeaderStore,
@@ -96,7 +101,8 @@ class VideoPlayerViewModel internal constructor(
         clockMs = { System.currentTimeMillis() },
         proactiveRefreshDelayProvider = { millis -> delay(millis) },
         uploadStatusDelayProvider = { millis -> delay(millis) },
-        authRepository = authRepository
+        authRepository = authRepository,
+        offlineDownloadManager = offlineDownloadManager
     )
 
     private val _uiState = MutableStateFlow(VideoPlayerUiState())
@@ -194,6 +200,42 @@ class VideoPlayerViewModel internal constructor(
             return
         }
 
+        if (offlineDownloadManager?.hasValidOfflineCopy(resolvedLessonId) == true) {
+            viewModelScope.launch {
+                val savedPos = playbackRepository.getSavedPositionMs(lessonId = resolvedLessonId, previewKey = null)
+                val nextGen = ++authorizationGeneration
+                val offlineMedia = PlaybackMedia(
+                    lessonId = resolvedLessonId,
+                    title = lessonTitle,
+                    subtitle = courseTitle,
+                    streamUrl = EncryptedChunkDataSource.buildLessonUri(resolvedLessonId),
+                    headers = emptyMap(),
+                    expiresAt = null,
+                    isHls = false,
+                    isSamplePreview = false,
+                    playbackStatus = "ready",
+                    deliverySource = null,
+                    authorizationGeneration = nextGen
+                )
+                _uiState.update {
+                    it.copy(
+                        isLoadingMedia = false,
+                        isPreparing = false,
+                        preparingMessage = null,
+                        isOfflinePlayback = true,
+                        media = offlineMedia,
+                        resumePositionMs = savedPos,
+                        currentPositionMs = savedPos,
+                        bufferedPositionMs = 0L,
+                        isBuffering = false,
+                        playbackError = null,
+                        errorCategory = PlaybackErrorCategory.NONE
+                    )
+                }
+            }
+            return
+        }
+
         authorizeRealLesson(
             lessonId = resolvedLessonId,
             preservePositionMs = null,
@@ -271,6 +313,7 @@ class VideoPlayerViewModel internal constructor(
                                 cloudBackupProgressPercent = result.media.uploadProgressPercent,
                                 isCloudBackupComplete = false,
                                 isRenewingAuth = false,
+                                isOfflinePlayback = false,
                                 media = result.media,
                                 resumePositionMs = savedPosition,
                                 currentPositionMs = savedPosition,

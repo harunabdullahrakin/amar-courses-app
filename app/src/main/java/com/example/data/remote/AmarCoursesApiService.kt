@@ -13,6 +13,10 @@ import com.example.data.model.LessonDetailResponseDto
 import com.example.data.model.LessonPlayResponseDto
 import com.example.data.model.LessonsResponseDto
 import com.example.data.model.LogoutResponseDto
+import com.example.data.model.McqAnswerRequestDto
+import com.example.data.model.McqAnswerResponseDto
+import com.example.data.model.McqCatalogResponseDto
+import com.example.data.model.McqQuestionsResponseDto
 import com.example.data.model.MeResponseDto
 import com.example.data.model.MyCoursesResponseDto
 import com.example.data.model.ProvidersResponseDto
@@ -26,6 +30,7 @@ import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 interface AmarCoursesApiService {
 
@@ -104,6 +109,31 @@ interface AmarCoursesApiService {
     suspend fun requestLessonPlayback(
         @Path("lessonId") lessonId: Long
     ): Response<LessonPlayResponseDto>
+
+    @GET("api/mcq/catalog")
+    suspend fun getMcqCatalog(
+        @Query("subject") subject: String? = null,
+        @Query("chapter") chapter: String? = null
+    ): McqCatalogResponseDto
+
+    @GET("api/mcq/questions")
+    suspend fun getMcqQuestions(
+        @Query("subject") subject: String? = null,
+        @Query("chapter") chapter: String? = null,
+        @Query("topic") topic: String? = null,
+        @Query("exam_type") examType: String? = null,
+        @Query("board") board: String? = null,
+        @Query("year") year: Int? = null,
+        @Query("tag") tag: String? = null,
+        @Query("limit") limit: Int? = null,
+        @Query("after") after: String? = null
+    ): McqQuestionsResponseDto
+
+    @POST("api/mcq/questions/{id}/answer")
+    suspend fun submitMcqAnswer(
+        @Path("id") questionId: String,
+        @Body request: McqAnswerRequestDto
+    ): McqAnswerResponseDto
 
     @GET("health")
     suspend fun checkHealth(): Response<ResponseBody>

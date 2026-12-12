@@ -9,6 +9,10 @@ import com.example.domain.model.Course
 import com.example.domain.model.EnrolledCourse
 import com.example.domain.model.HealthStatus
 import com.example.domain.model.LessonBookmark
+import com.example.domain.model.McqAnswerFeedback
+import com.example.domain.model.McqCatalog
+import com.example.domain.model.McqFilterSelection
+import com.example.domain.model.McqQuestionsPage
 import com.example.domain.model.MediaUploadStatus
 import com.example.domain.model.PlaybackAuthorizationResult
 import com.example.domain.model.PlaybackMedia
@@ -113,4 +117,22 @@ interface UserPreferencesRepository {
     val language: Flow<AppLanguage>
     suspend fun setThemeMode(mode: AppThemeMode)
     suspend fun setLanguage(language: AppLanguage)
+}
+
+interface McqRepository {
+    suspend fun getCatalog(
+        subject: String? = null,
+        chapter: String? = null
+    ): AppResult<McqCatalog>
+
+    suspend fun getQuestions(
+        filters: McqFilterSelection,
+        limit: Int = 10,
+        after: String? = null
+    ): AppResult<McqQuestionsPage>
+
+    suspend fun submitAnswer(
+        questionId: String,
+        choiceIndex: Int
+    ): AppResult<McqAnswerFeedback>
 }

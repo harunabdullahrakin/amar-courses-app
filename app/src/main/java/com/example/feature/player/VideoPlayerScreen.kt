@@ -72,6 +72,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.example.core.common.LocalAppStrings
 import com.example.core.designsystem.components.PreviewBanner
+import com.example.core.offline.EncryptedChunkDataSource
+import com.example.core.offline.HybridMediaDataSource
 import com.example.domain.model.PlaybackMedia
 import kotlinx.coroutines.delay
 
@@ -152,11 +154,20 @@ fun VideoPlayerScreen(
 
     val media = uiState.media
 
-    // Build ExoPlayer with dedicated @MediaOkHttpClient whose MediaHostAuthInterceptor
-    // dynamically attaches short-lived playback Authorization headers ONLY to the approved HTTPS media host
-    // (including GET, HEAD, and Range requests) and immediately reflects renewed tokens even for the same URL.
-    val exoPlayer = remember(context, viewModel.mediaOkHttpClient) {
-        val dataSourceFactory = OkHttpDataSource.Factory(viewModel.mediaOkHttpClient)
+    // Build ExoPlayer with HybridMediaDataSource.Factory:
+    // - `amar-offline://` URIs decrypt authenticated AES-256-GCM chunks on demand via EncryptedChunkDataSource.
+    // - Online HTTPS streams continue using the dedicated @MediaOkHttpClient unchanged.
+    val exoPlayer = remember(context, viewModel.mediaOkHttpClient, viewModel.offlineDownloadManager) {
+        val onlineFactory = OkHttpDataSource.Factory(viewModel.mediaOkHttpClient)
+        val offlineManager = viewModel.offlineDownloadManager
+        val dataSourceFactory = if (offlineManager != null) {
+            HybridMediaDataSource.Factory(
+                offlineFactory = EncryptedChunkDataSource.Factory(offlineManager),
+                onlineFactory = onlineFactory
+            )
+        } else {
+            onlineFactory
+        }
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -176,6 +187,14 @@ fun VideoPlayerScreen(
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+    }
+
+    // Throttle background offline downloads while video playback is active so playback is never starved.
+    DisposableEffect(viewModel.offlineDownloadManager) {
+        viewModel.offlineDownloadManager?.setPlaybackActive(true)
+        onDispose {
+            viewModel.offlineDownloadManager?.setPlaybackActive(false)
+        }
     }
 
     // Keyed on both streamUrl AND authorizationGeneration so:
@@ -579,6 +598,7 @@ internal fun VideoPlayerMetadataBadges(
         ) {
             Text(
                 text = when {
+                    EncryptedChunkDataSource.isOfflineUri(media?.streamUrl) -> "Offline Encrypted"
                     media?.isSamplePreview == true -> "Sample Preview"
                     media?.isHls == true -> "HLS Adaptive"
                     media != null -> "Authorized Stream"

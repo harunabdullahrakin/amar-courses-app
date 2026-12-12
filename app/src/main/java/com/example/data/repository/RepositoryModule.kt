@@ -6,6 +6,7 @@ import com.example.domain.repository.CourseRepository
 import com.example.domain.repository.CurriculumRepository
 import com.example.domain.repository.HealthRepository
 import com.example.domain.repository.LessonBookmarkRepository
+import com.example.domain.repository.McqRepository
 import com.example.domain.repository.PlaybackRepository
 import com.example.domain.repository.UserPreferencesRepository
 import dagger.Binds
@@ -49,4 +50,8 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindUserPreferencesRepository(impl: UserPreferencesRepositoryImpl): UserPreferencesRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindMcqRepository(impl: McqRepositoryImpl): McqRepository
 }

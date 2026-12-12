@@ -71,7 +71,9 @@ import com.example.feature.coursedetails.DocumentViewerScreen
 import com.example.feature.coursedetails.LessonDetailsScreen
 import com.example.feature.coursedetails.SubjectDetailsScreen
 import com.example.feature.courses.CoursesCatalogScreen
+import com.example.feature.downloads.DownloadsScreen
 import com.example.feature.home.HomeScreen
+import com.example.feature.mcq.McqPracticeScreen
 import com.example.feature.mycourses.MyCoursesScreen
 import com.example.feature.player.VideoPlayerScreen
 import com.example.feature.profile.ProfileScreen
@@ -401,7 +403,9 @@ private fun AmarCoursesNavHost(
                 },
                 onProfileClick = { onNavigateToTab(ProfileRoute) },
                 onSeeAllMyCourses = { onNavigateToTab(MyCoursesRoute) },
-                onOpenAskAi = { onNavigateToTab(AskAiRoute) }
+                onOpenAskAi = { onNavigateToTab(AskAiRoute) },
+                onOpenMcqPractice = { navController.navigate(McqPracticeRoute) },
+                onOpenDownloads = { navController.navigate(DownloadsRoute) }
             )
         }
 
@@ -462,6 +466,9 @@ private fun AmarCoursesNavHost(
                 },
                 onSignInClick = {
                     navController.navigate(LoginRoute(sessionExpired = false))
+                },
+                onOpenDownloads = {
+                    navController.navigate(DownloadsRoute)
                 }
             )
         }
@@ -608,6 +615,32 @@ private fun AmarCoursesNavHost(
                 documentType = args.documentType,
                 summary = args.summary,
                 onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        composable<McqPracticeRoute> {
+            McqPracticeScreen(
+                onNavigateBack = { navController.popBackStack() },
+                onSignInClick = {
+                    navController.navigate(LoginRoute(sessionExpired = false))
+                }
+            )
+        }
+
+        composable<DownloadsRoute> {
+            DownloadsScreen(
+                onNavigateBack = { navController.popBackStack() },
+                onPlayOfflineLesson = { lessonId, courseId, lessonTitle, courseTitle ->
+                    navController.navigate(
+                        VideoPlayerRoute(
+                            lessonId = lessonId,
+                            courseId = courseId,
+                            lessonTitle = lessonTitle,
+                            courseTitle = courseTitle,
+                            previewKey = null
+                        )
+                    )
+                }
             )
         }
     }

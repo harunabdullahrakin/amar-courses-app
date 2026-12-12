@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material3.AlertDialog
@@ -68,6 +69,7 @@ import com.example.feature.settings.ThemeSelectorDialog
 fun ProfileScreen(
     onLoggedOut: () -> Unit,
     onSignInClick: () -> Unit,
+    onOpenDownloads: () -> Unit = {},
     viewModel: ProfileViewModel = hiltViewModel()
 ) {
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
@@ -261,6 +263,17 @@ fun ProfileScreen(
                         value = language.displayName,
                         onClick = { showLanguageDialog = true },
                         modifier = Modifier.testTag("profile_language_row")
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    ProfileSettingRow(
+                        icon = Icons.Rounded.DownloadForOffline,
+                        title = "Offline Downloads",
+                        value = "Manage encrypted lessons & Wi-Fi settings",
+                        onClick = onOpenDownloads,
+                        modifier = Modifier.testTag("profile_downloads_row")
                     )
                 }
             }

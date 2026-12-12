@@ -83,3 +83,10 @@ data object AskAiRoute
 data class CourseAskAiRoute(
     val courseTitle: String
 )
+
+@Serializable
+data object McqPracticeRoute
+
+@Serializable
+data object DownloadsRoute
+
