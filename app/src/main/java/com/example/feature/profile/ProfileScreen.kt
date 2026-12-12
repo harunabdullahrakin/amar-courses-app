@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -76,6 +77,7 @@ fun ProfileScreen(
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val language by viewModel.language.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
 
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -274,6 +276,24 @@ fun ProfileScreen(
                         value = "Manage encrypted lessons & Wi-Fi settings",
                         onClick = onOpenDownloads,
                         modifier = Modifier.testTag("profile_downloads_row")
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    val updateSubtitle = when (val st = updateState) {
+                        com.example.core.update.AppUpdateState.Checking -> "Checking GitHub Releases..."
+                        is com.example.core.update.AppUpdateState.UpToDate -> "Up to date (v${st.currentVersionLabel})"
+                        is com.example.core.update.AppUpdateState.UpdateRequired -> "Update available: ${st.release.tagName}"
+                        is com.example.core.update.AppUpdateState.Error -> st.message
+                        else -> "Current v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+                    }
+                    ProfileSettingRow(
+                        icon = Icons.Rounded.SystemUpdate,
+                        title = "Check for Updates",
+                        value = updateSubtitle,
+                        onClick = viewModel::checkForUpdates,
+                        modifier = Modifier.testTag("profile_check_updates_row")
                     )
                 }
             }

@@ -14,6 +14,8 @@ val useStagingWorker = providers.gradleProperty("amarStaging")
   .map { it.equals("true", ignoreCase = true) }
   .orElse(true)
 val stagingBuildNumber = providers.gradleProperty("amarStagingBuildNumber").map { it.toInt() }
+val githubReleaseRepo = providers.gradleProperty("amarGithubRepo")
+  .orElse("harunabdullahrakin/amar-courses-app")
 
 android {
   namespace = "com.example"
@@ -29,6 +31,7 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("boolean", "USE_STAGING_WORKER", "false")
+    buildConfigField("String", "GITHUB_RELEASE_REPO", "\"${githubReleaseRepo.get()}\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

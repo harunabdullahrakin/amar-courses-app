@@ -3,6 +3,8 @@ package com.example.feature.profile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.common.AppResult
+import com.example.core.update.AppUpdateManager
+import com.example.core.update.AppUpdateState
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.HealthStatus
@@ -34,7 +36,8 @@ class ProfileViewModel @Inject constructor(
     authRepository: AuthRepository,
     private val preferencesRepository: UserPreferencesRepository,
     private val checkServerHealthUseCase: CheckServerHealthUseCase,
-    private val logoutUseCase: LogoutUseCase
+    private val logoutUseCase: LogoutUseCase,
+    private val appUpdateManager: AppUpdateManager
 ) : ViewModel() {
 
     val currentUser: StateFlow<User?> = authRepository.currentUser
@@ -46,8 +49,14 @@ class ProfileViewModel @Inject constructor(
     val language: StateFlow<AppLanguage> = preferencesRepository.language
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppLanguage.ENGLISH)
 
+    val updateState: StateFlow<AppUpdateState> = appUpdateManager.state
+
     private val _uiState = MutableStateFlow(ProfileUiState())
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
+
+    fun checkForUpdates() {
+        appUpdateManager.checkForUpdates(isManualCheck = true)
+    }
 
     init {
         checkHealth()

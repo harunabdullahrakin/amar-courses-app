@@ -78,7 +78,8 @@ jobs:
             printf 'GOOGLE_WEB_CLIENT_ID=%s\n' "$GOOGLE_WEB_CLIENT_ID" > .env
           fi
           ./gradlew --no-daemon -PamarStaging=true \
-            -PamarStagingBuildNumber="$GITHUB_RUN_NUMBER" :app:assembleDebug
+            -PamarStagingBuildNumber="$GITHUB_RUN_NUMBER" \
+            -PamarGithubRepo="$GITHUB_REPOSITORY" :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk amar-courses-staging.apk
           sdk_build_tools="$ANDROID_HOME/build-tools/36.0.0"
           "$sdk_build_tools/apksigner" verify --print-certs amar-courses-staging.apk
@@ -188,15 +189,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="staging-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          printf '%s\n\n%s\n%s\n' \
+            "Staging Android and iOS builds from ${GITHUB_SHA}." \
+            '- **Android:** Install `amar-courses-staging.apk` to test against the staging API.' \
+            '- **iOS:** Install `amarstudy-staging-ios.ipa` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing.' \
+            > release-notes.md
           gh release create "$tag" \
             release-assets/amar-courses-staging.apk \
             release-assets/amar-courses-staging.apk.sha256 \
             release-assets/amarstudy-staging-ios.ipa \
             release-assets/amarstudy-staging-ios.ipa.sha256 \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
             --title "AmarStudy Staging ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
-            --notes "Staging Android and iOS builds from ${GITHUB_SHA}.
-
-- **Android:** Install \`amar-courses-staging.apk\` to test against the staging API.
-- **iOS:** Install \`amarstudy-staging-ios.ipa\` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing." \
-            --prerelease --latest=false
+            --notes-file release-notes.md \
+            --prerelease \
+            --latest=false
