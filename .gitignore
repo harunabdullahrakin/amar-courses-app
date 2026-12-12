@@ -20,3 +20,4 @@ debug.keystore
 /app/src/debug/res/values/staging_app_check.xml
 .android-preview/
 /desktop/amar-oauth.json
+/desktop/dist-store/

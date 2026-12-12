@@ -37,3 +37,17 @@ Sign in to staging (`https://course-platform-api-media-staging.harunabdullahraki
 3. **Multi-provider catalog check:**
    - Open a **Fahad Biology** course and an **Other Courses** entry to confirm all providers share the same catalog, curriculum, and playback path.
 
+
+## Microsoft Store package
+
+The **Build Windows Microsoft Store package** workflow creates an x64 AppX submission artifact. Microsoft accepts AppX in its MSIX submission flow and signs the Store copy once it passes certification.
+
+In Partner Center, finish account and identity verification, reserve the app name, and open **Product identity**. Set these GitHub Actions repository variables to match it exactly:
+
+| Variable | Partner Center value |
+| --- | --- |
+| `STORE_IDENTITY_NAME` | Package / Identity / Name |
+| `STORE_PUBLISHER` | Package / Identity / Publisher |
+| `STORE_PUBLISHER_DISPLAY_NAME` | Publisher display name |
+
+Run the workflow with a new three-part package version. The workflow uses the same desktop Google OAuth configuration as the staging installers and checks the built manifest against the supplied identity before uploading it to GitHub Actions artifacts. Submit that artifact through Partner Center. The public download page can link to the Store once the listing is live.
