@@ -197,11 +197,22 @@ jobs:
           AMAR_AI_TUTOR_ENDPOINT: ${{ secrets.AMAR_AI_TUTOR_ENDPOINT }}
           AMAR_GEMINI_API_KEY: ${{ secrets.AMAR_GEMINI_API_KEY }}
         run: |
-          npx electron-builder --linux --x64 --publish never
+          appimage_ok=true
+          deb_ok=true
+          npx electron-builder --linux AppImage --x64 --publish never || appimage_ok=false
+          npx electron-builder --linux deb --x64 --publish never || deb_ok=false
           shopt -s nullglob
           mkdir -p ../desktop-linux-release
-          cp dist-packages/*.AppImage dist-packages/*.deb ../desktop-linux-release/
+          files=(dist-packages/*.AppImage dist-packages/*.deb)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "Failed to build any Linux installer."
+            exit 1
+          fi
+          cp "${files[@]}" ../desktop-linux-release/
           (cd ../desktop-linux-release && sha256sum * > desktop-linux-x64.sha256)
+          if [ "$appimage_ok" != "true" ] || [ "$deb_ok" != "true" ]; then
+            echo "::warning::One Linux target failed (AppImage=$appimage_ok, deb=$deb_ok); uploaded available packages."
+          fi
 
       - name: Upload Linux desktop staging artifact
         uses: actions/upload-artifact@v4
@@ -257,30 +268,38 @@ jobs:
           path: desktop-windows-release/*
 
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: always() && github.ref == 'refs/heads/main' && (needs.build-android.result == 'success' || needs.build-ios.result == 'success' || needs.build-desktop-linux.result == 'success' || needs.build-desktop-windows.result == 'success')
     needs: [build-android, build-ios, build-desktop-linux, build-desktop-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Download Android artifact
+        if: needs.build-android.result == 'success'
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: android-staging-release
           path: release-assets
 
       - name: Download iOS artifact
+        if: needs.build-ios.result == 'success'
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: ios-staging-release
           path: release-assets
 
       - name: Download Linux desktop artifact
+        if: needs.build-desktop-linux.result == 'success'
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: desktop-linux-staging-release
           path: release-assets
 
       - name: Download Windows desktop artifact
+        if: needs.build-desktop-windows.result == 'success'
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: desktop-windows-staging-release
@@ -289,17 +308,28 @@ jobs:
       - name: Publish GitHub prerelease
         env:
           GH_TOKEN: ${{ github.token }}
+          ANDROID_STATUS: ${{ needs.build-android.result }}
+          IOS_STATUS: ${{ needs.build-ios.result }}
+          WINDOWS_STATUS: ${{ needs.build-desktop-windows.result }}
+          LINUX_STATUS: ${{ needs.build-desktop-linux.result }}
         run: |
+          shopt -s nullglob
+          assets=(release-assets/*)
+          if [ ${#assets[@]} -eq 0 ]; then
+            echo "No release assets were produced by any platform build."
+            exit 1
+          fi
           tag="staging-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
-          printf '%s\n\n%s\n%s\n%s\n%s\n' \
-            "Staging Android, iOS, Windows, and Linux builds from ${GITHUB_SHA}." \
-            '- **Android:** Install `amar-courses-staging.apk` to test against the staging API.' \
-            '- **iOS:** Install `amarstudy-staging-ios.ipa` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing.' \
-            '- **Windows (x64):** Run `amarstudy-desktop-windows-x64-*.exe` installer.' \
-            '- **Linux (x64):** Run `amarstudy-desktop-linux-x64-*.AppImage` (`chmod +x`) or install the `.deb` package.' \
-            > release-notes.md
+          {
+            echo "Staging builds from ${GITHUB_SHA}."
+            echo ""
+            echo "- **Android (${ANDROID_STATUS}):** Install \`amar-courses-staging.apk\` to test against the staging API."
+            echo "- **iOS (${IOS_STATUS}):** Install \`amarstudy-staging-ios.ipa\` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing."
+            echo "- **Windows x64 (${WINDOWS_STATUS}):** Run \`amarstudy-desktop-windows-x64-*.exe\` installer."
+            echo "- **Linux x64 (${LINUX_STATUS}):** Run \`amarstudy-desktop-linux-x64-*.AppImage\` (\`chmod +x\`) or install the \`.deb\` package."
+          } > release-notes.md
           gh release create "$tag" \
-            release-assets/* \
+            "${assets[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "AmarStudy Staging ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \

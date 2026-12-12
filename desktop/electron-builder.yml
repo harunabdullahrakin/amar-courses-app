@@ -33,6 +33,7 @@ linux:
         - x64
   category: Education
   icon: assets/icon.png
+  vendor: AmarStudy
   maintainer: AmarStudy <support@amarstudy.app>
   synopsis: AmarStudy Desktop Student App
   artifactName: amarstudy-desktop-linux-x64-${version}.${ext}

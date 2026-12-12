@@ -4,6 +4,7 @@
   "description": "AmarStudy Desktop Student App for Windows and Linux",
   "main": "dist-electron/main.js",
   "author": "AmarStudy",
+  "homepage": "https://github.com/harunabdullahrakin/amar-courses-app",
   "license": "MIT",
   "private": true,
   "scripts": {
