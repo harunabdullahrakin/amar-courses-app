@@ -1,4 +1,4 @@
-name: Publish staging Android & iOS releases
+name: Publish staging Android, iOS & Desktop releases
 
 on:
   push:
@@ -166,9 +166,99 @@ jobs:
             amarstudy-staging-ios.ipa
             amarstudy-staging-ios.ipa.sha256
 
+  build-desktop-linux:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install desktop dependencies & verify tests
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Package Linux x64 AppImage & deb
+        working-directory: desktop
+        env:
+          AMAR_USE_STAGING_WORKER: 'true'
+          GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          AMAR_AI_TUTOR_ENDPOINT: ${{ secrets.AMAR_AI_TUTOR_ENDPOINT }}
+          AMAR_GEMINI_API_KEY: ${{ secrets.AMAR_GEMINI_API_KEY }}
+        run: |
+          npx electron-builder --linux --x64 --publish never
+          shopt -s nullglob
+          mkdir -p ../desktop-linux-release
+          cp dist-packages/*.AppImage dist-packages/*.deb ../desktop-linux-release/
+          (cd ../desktop-linux-release && sha256sum * > desktop-linux-x64.sha256)
+
+      - name: Upload Linux desktop staging artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-staging-release
+          path: desktop-linux-release/*
+
+  build-desktop-windows:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install desktop dependencies & verify tests
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Package Windows x64 installer
+        working-directory: desktop
+        shell: pwsh
+        env:
+          AMAR_USE_STAGING_WORKER: 'true'
+          GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          AMAR_AI_TUTOR_ENDPOINT: ${{ secrets.AMAR_AI_TUTOR_ENDPOINT }}
+          AMAR_GEMINI_API_KEY: ${{ secrets.AMAR_GEMINI_API_KEY }}
+        run: |
+          npx electron-builder --win --x64 --publish never
+          New-Item -ItemType Directory -Force -Path ../desktop-windows-release | Out-Null
+          Copy-Item dist-packages/*.exe ../desktop-windows-release/
+          $hashes = Get-ChildItem ../desktop-windows-release/*.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          }
+          $hashes | Out-File -FilePath ../desktop-windows-release/desktop-windows-x64.sha256 -Encoding ascii
+
+      - name: Upload Windows desktop staging artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-staging-release
+          path: desktop-windows-release/*
+
   publish:
     if: github.ref == 'refs/heads/main'
-    needs: [build-android, build-ios]
+    needs: [build-android, build-ios, build-desktop-linux, build-desktop-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -184,21 +274,32 @@ jobs:
           name: ios-staging-release
           path: release-assets
 
+      - name: Download Linux desktop artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-linux-staging-release
+          path: release-assets
+
+      - name: Download Windows desktop artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-windows-staging-release
+          path: release-assets
+
       - name: Publish GitHub prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="staging-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
-          printf '%s\n\n%s\n%s\n' \
-            "Staging Android and iOS builds from ${GITHUB_SHA}." \
+          printf '%s\n\n%s\n%s\n%s\n%s\n' \
+            "Staging Android, iOS, Windows, and Linux builds from ${GITHUB_SHA}." \
             '- **Android:** Install `amar-courses-staging.apk` to test against the staging API.' \
             '- **iOS:** Install `amarstudy-staging-ios.ipa` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing.' \
+            '- **Windows (x64):** Run `amarstudy-desktop-windows-x64-*.exe` installer.' \
+            '- **Linux (x64):** Run `amarstudy-desktop-linux-x64-*.AppImage` (`chmod +x`) or install the `.deb` package.' \
             > release-notes.md
           gh release create "$tag" \
-            release-assets/amar-courses-staging.apk \
-            release-assets/amar-courses-staging.apk.sha256 \
-            release-assets/amarstudy-staging-ios.ipa \
-            release-assets/amarstudy-staging-ios.ipa.sha256 \
+            release-assets/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "AmarStudy Staging ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \

@@ -1,0 +1,40 @@
+appId: com.aistudio.amarcourses.xmkqvr.desktop
+productName: AmarStudy
+copyright: Copyright © 2026 AmarStudy
+directories:
+  output: dist-packages
+  buildResources: assets
+files:
+  - dist-electron/**/*
+  - dist-renderer/**/*
+  - assets/**/*
+  - package.json
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: assets/icon.png
+  artifactName: amarstudy-desktop-windows-x64-${version}.exe
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+linux:
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  category: Education
+  icon: assets/icon.png
+  maintainer: AmarStudy <support@amarstudy.app>
+  synopsis: AmarStudy Desktop Student App
+  artifactName: amarstudy-desktop-linux-x64-${version}.${ext}
+extraMetadata:
+  main: dist-electron/main.js

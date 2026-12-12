@@ -1,11 +1,12 @@
-# AmarStudy (Android & iOS)
+# AmarStudy (Android, iOS, Windows & Linux)
 
-## Staging releases (Android & iOS)
+## Staging releases (Android, iOS, Windows & Linux)
 
-Every push to `main` builds both the signed Android APK (`amar-courses-staging.apk`) and the native SwiftUI iOS IPA (`amarstudy-staging-ios.ipa`) and publishes them together under [GitHub Releases](https://github.com/harunabdullahrakin/amar-courses-app/releases).
+Every push to `main` builds Android (`amar-courses-staging.apk`), native SwiftUI iOS (`amarstudy-staging-ios.ipa`), Windows x64 (`amarstudy-desktop-windows-x64-*.exe`), and Linux x64 (`amarstudy-desktop-linux-x64-*.AppImage` and `.deb`) and publishes them together under [GitHub Releases](https://github.com/harunabdullahrakin/amar-courses-app/releases).
 
 - **Android:** Install `amar-courses-staging.apk`. It uses the separate `com.aistudio.amarcourses.xmkqvr.staging` package and can coexist with production AmarStudy.
 - **iOS:** Install `amarstudy-staging-ios.ipa` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing. To open locally in Xcode on macOS, run `cd ios && xcodegen generate && open AmarStudy.xcodeproj`.
+- **Desktop (Windows x64 & Linux x64):** Built from `desktop/` using Electron + React + TypeScript. Run locally with `npm --prefix desktop install && npm --prefix desktop test && npm --prefix desktop run build`. See [`docs/DESKTOP_FEATURE_PARITY.md`](docs/DESKTOP_FEATURE_PARITY.md) for feature parity and Google Desktop OAuth PKCE setup (`GOOGLE_DESKTOP_CLIENT_ID`).
 
 Debug builds, including the Google AI Studio preview, default to the staging Worker.
 
@@ -15,7 +16,7 @@ Debug builds, including the Google AI Studio preview, default to the staging Wor
 
 On Windows, run the checked-in wrapper with `java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain` in place of `./gradlew`.
 
-Use Android SDK Platform 36.1 and the registered Android debug signing configuration. Set `GOOGLE_WEB_CLIENT_ID` in AI Studio Secrets or the local `.env` to the app's Google web OAuth client ID. For iOS CI builds, optional GitHub secrets `GOOGLE_IOS_CLIENT_ID`, `AMAR_AI_TUTOR_ENDPOINT`, and `AMAR_GEMINI_API_KEY` enable Google Sign-In and Amar Tutor. Release builds use the production Worker. For a debug build against production, pass `-PamarStaging=false`.
+Use Android SDK Platform 36.1 and the registered Android debug signing configuration. Set `GOOGLE_WEB_CLIENT_ID` in AI Studio Secrets or the local `.env` to the app's Google web OAuth client ID. For iOS and Desktop CI builds, optional GitHub secrets `GOOGLE_IOS_CLIENT_ID`, `GOOGLE_DESKTOP_CLIENT_ID`, `AMAR_AI_TUTOR_ENDPOINT`, and `AMAR_GEMINI_API_KEY` enable Google Sign-In and Amar Tutor. Release builds use the production Worker. For a debug build against production, pass `-PamarStaging=false`.
 
 ## Staging test plan
 
