@@ -2,7 +2,6 @@ package com.example.core.navigation
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,12 +12,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,6 +52,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
@@ -237,7 +237,7 @@ fun AmarCoursesAppRoot(
                 contentWindowInsets = if (showTopLevelChrome) WindowInsets.safeDrawing else WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (showTopLevelChrome) {
-                        IconOnlyFloatingNavBar(
+                        AmarBottomBar(
                             tabs = topLevelTabs,
                             isTabSelected = { tab -> currentDestination.hasRoute(tab.route::class) },
                             onTabSelected = { tab -> navigateToTab(tab.route) }
@@ -263,86 +263,65 @@ fun AmarCoursesAppRoot(
 }
 
 @Composable
-private fun IconOnlyFloatingNavBar(
+private fun AmarBottomBar(
     tabs: List<TopLevelTab>,
     isTabSelected: (TopLevelTab) -> Boolean,
     onTabSelected: (TopLevelTab) -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        shadowElevation = 4.dp
     ) {
-        Surface(
-            modifier = Modifier
-                .widthIn(max = 420.dp)
-                .fillMaxWidth()
-                .height(62.dp),
-            shape = RoundedCornerShape(31.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 4.dp,
-            shadowElevation = 8.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        Row(
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.Top
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                tabs.forEach { tab ->
-                    val selected = isTabSelected(tab)
-                    val isAiCenter = tab.route is AskAiRoute
-                    val containerColor by animateColorAsState(
-                        targetValue = when {
-                            selected && isAiCenter -> MaterialTheme.colorScheme.primary
-                            selected -> MaterialTheme.colorScheme.primaryContainer
-                            else -> Color.Transparent
-                        },
-                        animationSpec = spring(),
-                        label = "navPillColor"
-                    )
-                    val iconTint by animateColorAsState(
-                        targetValue = when {
-                            selected && isAiCenter -> MaterialTheme.colorScheme.onPrimary
-                            selected -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        animationSpec = spring(),
-                        label = "navIconTint"
-                    )
+            tabs.forEach { tab ->
+                val selected = isTabSelected(tab)
+                val indicator by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    animationSpec = spring(),
+                    label = "navIndicator"
+                )
+                val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
 
+                Column(
+                    modifier = Modifier.weight(1f).heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .semantics {
+                            this.selected = selected
+                            contentDescription = tab.contentLabel
+                        }
+                        .testTag(tab.testTag)
+                        .clickable(role = Role.Tab, onClick = { onTabSelected(tab) })
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .clip(CircleShape)
-                            .background(containerColor)
-                            .semantics {
-                                this.selected = selected
-                                this.contentDescription = tab.contentLabel
-                            }
-                            .testTag(tab.testTag)
-                            .clickable(
-                                role = Role.Tab,
-                                onClick = { onTabSelected(tab) }
-                            ),
+                        modifier = Modifier.size(width = 40.dp, height = 28.dp)
+                            .clip(CircleShape).background(indicator),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = null,
-                                tint = iconTint,
-                                modifier = Modifier.size(if (selected) 25.dp else 23.dp)
-                            )
-                            if (tab.route is McqPracticeRoute) Text(tab.contentLabel,
-                                color = iconTint, style = MaterialTheme.typography.labelSmall)
-                        }
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(21.dp)
+                        )
                     }
+                    Text(
+                        text = tab.contentLabel,
+                        color = tint,
+                        style = MaterialTheme.typography.labelSmall,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
