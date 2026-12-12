@@ -1,7 +1,10 @@
 package com.example.feature.auth
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material3.Button
@@ -28,24 +30,25 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
 import com.example.core.common.LocalAppStrings
+import com.example.core.designsystem.components.AmarStudyLogoBadge
+import com.example.core.designsystem.theme.BrandOrange700
+import com.example.core.designsystem.theme.BrandOrange900
+import com.example.core.designsystem.theme.BrandOrange950
 import com.example.core.designsystem.theme.ObsidianBg
-import com.example.core.designsystem.theme.Teal700
-import com.example.core.designsystem.theme.Teal900
-import com.example.core.designsystem.theme.Teal950
 
 @Composable
 fun SplashScreen(
@@ -55,6 +58,11 @@ fun SplashScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
+    var showLogo by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        showLogo = true
+    }
 
     LaunchedEffect(uiState) {
         when (val state = uiState) {
@@ -69,7 +77,7 @@ fun SplashScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(ObsidianBg, Teal950, Teal900)
+                    colors = listOf(ObsidianBg, BrandOrange950, BrandOrange900, BrandOrange700)
                 )
             )
             .safeDrawingPadding()
@@ -83,18 +91,16 @@ fun SplashScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Surface(
-                modifier = Modifier.size(96.dp),
-                shape = RoundedCornerShape(26.dp),
-                shadowElevation = 12.dp,
-                color = Teal900
+            AnimatedVisibility(
+                visible = showLogo,
+                enter = fadeIn(tween(260)) + scaleIn(initialScale = 0.9f, animationSpec = tween(260))
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_app_icon_1796983742352),
-                    contentDescription = strings.appName,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(26.dp))
+                AmarStudyLogoBadge(
+                    size = 104.dp,
+                    cornerRadius = 28.dp,
+                    innerPadding = 14.dp,
+                    shadowElevation = 14.dp,
+                    contentDescription = strings.appName
                 )
             }
 
@@ -112,7 +118,7 @@ fun SplashScreen(
             Text(
                 text = strings.tagline,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.82f),
+                color = Color.White.copy(alpha = 0.86f),
                 textAlign = TextAlign.Center
             )
 
@@ -127,7 +133,7 @@ fun SplashScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = MaterialTheme.shapes.large,
-                            color = Color.White.copy(alpha = 0.12f)
+                            color = Color.White.copy(alpha = 0.14f)
                         ) {
                             Column(
                                 modifier = Modifier.padding(20.dp),
@@ -149,14 +155,14 @@ fun SplashScreen(
                                 Text(
                                     text = state.message,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.85f),
+                                    color = Color.White.copy(alpha = 0.88f),
                                     textAlign = TextAlign.Center
                                 )
                                 Button(
                                     onClick = viewModel::checkSession,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color.White,
-                                        contentColor = Teal950
+                                        contentColor = BrandOrange950
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -186,14 +192,14 @@ fun SplashScreen(
                         ) {
                             CircularProgressIndicator(
                                 color = Color.White,
-                                trackColor = Color.White.copy(alpha = 0.25f),
+                                trackColor = Color.White.copy(alpha = 0.28f),
                                 strokeWidth = 3.dp,
                                 modifier = Modifier.size(34.dp)
                             )
                             Text(
                                 text = strings.checkingSession,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.8f)
+                                color = Color.White.copy(alpha = 0.84f)
                             )
                         }
                     }

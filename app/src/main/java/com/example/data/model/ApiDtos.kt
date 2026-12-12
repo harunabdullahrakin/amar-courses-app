@@ -216,21 +216,48 @@ data class BookmarkLessonRequestDto(
 
 @JsonClass(generateAdapter = true)
 data class LessonBookmarkDto(
-    @Json(name = "lesson_id") val lessonId: Long,
+    @Json(name = "lesson_id") val lessonId: Long? = null,
+    @Json(name = "lessonId") val lessonIdCamel: Long? = null,
+    @Json(name = "id") val id: Long? = null,
+    @Json(name = "lesson") val lesson: LessonDto? = null,
+    @Json(name = "course") val course: CourseDto? = null,
     @Json(name = "course_id") val courseId: Long? = null,
+    @Json(name = "courseId") val courseIdCamel: Long? = null,
     @Json(name = "chapter_id") val chapterId: Long? = null,
+    @Json(name = "chapterId") val chapterIdCamel: Long? = null,
     @Json(name = "lesson_title") val lessonTitle: String? = null,
+    @Json(name = "lessonTitle") val lessonTitleCamel: String? = null,
     @Json(name = "title") val title: String? = null,
+    @Json(name = "name") val name: String? = null,
     @Json(name = "course_title") val courseTitle: String? = null,
-    @Json(name = "created_at") val createdAt: String? = null
-)
+    @Json(name = "courseTitle") val courseTitleCamel: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "createdAt") val createdAtCamel: String? = null,
+    @Json(name = "bookmarked_at") val bookmarkedAt: String? = null
+) {
+    /**
+     * Resolves the real lesson ID from the backend payload in priority order:
+     * explicit `lesson_id` / `lessonId`, then nested `lesson.id`, then joined row `id`.
+     * Returns null if no valid positive lesson ID is present (never invents an ID).
+     */
+    fun resolvedLessonId(): Long? = listOf(lessonId, lessonIdCamel, lesson?.id, id)
+        .firstOrNull { it != null && it > 0L }
+}
 
 @JsonClass(generateAdapter = true)
 data class BookmarksResponseDto(
     @Json(name = "success") val success: Boolean? = null,
     @Json(name = "count") val count: Int? = null,
-    @Json(name = "bookmarks") val bookmarks: List<LessonBookmarkDto>? = null
-)
+    @Json(name = "bookmarks") val bookmarks: List<LessonBookmarkDto>? = null,
+    @Json(name = "items") val items: List<LessonBookmarkDto>? = null,
+    @Json(name = "lessons") val lessons: List<LessonBookmarkDto>? = null,
+    @Json(name = "data") val data: List<LessonBookmarkDto>? = null,
+    @Json(name = "error") val error: String? = null,
+    @Json(name = "message") val message: String? = null
+) {
+    fun resolvedBookmarks(): List<LessonBookmarkDto> =
+        bookmarks ?: items ?: lessons ?: data ?: emptyList()
+}
 
 @JsonClass(generateAdapter = true)
 data class BookmarkMutationResponseDto(
@@ -475,16 +502,41 @@ fun LessonDto.toDomain(
     )
 }
 
-fun LessonBookmarkDto.toDomain(): LessonBookmark = LessonBookmark(
-    lessonId = lessonId,
-    courseId = courseId,
-    chapterId = chapterId,
-    lessonTitle = lessonTitle?.takeIf { it.isNotBlank() }
-        ?: title?.takeIf { it.isNotBlank() }
-        ?: "Lesson #$lessonId",
-    courseTitle = courseTitle.orEmpty(),
-    createdAt = createdAt
-)
+fun LessonBookmarkDto.toDomainOrNull(): LessonBookmark? {
+    val resolvedId = resolvedLessonId() ?: return null
+    val resolvedCourseId = listOf(courseId, courseIdCamel, lesson?.courseId, course?.id)
+        .firstOrNull { it != null && it > 0L }
+    val resolvedChapterId = listOf(chapterId, chapterIdCamel, lesson?.chapterId)
+        .firstOrNull { it != null && it > 0L }
+    val resolvedTitle = listOf(
+        lessonTitle,
+        lessonTitleCamel,
+        title,
+        name,
+        lesson?.title,
+        lesson?.name
+    ).firstOrNull { !it.isNullOrBlank() }?.trim() ?: "Lesson #$resolvedId"
+    val resolvedCourseTitle = listOf(
+        courseTitle,
+        courseTitleCamel,
+        course?.title
+    ).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+    val resolvedCreatedAt = listOf(createdAt, createdAtCamel, bookmarkedAt)
+        .firstOrNull { !it.isNullOrBlank() }?.trim()
+
+    return LessonBookmark(
+        lessonId = resolvedId,
+        courseId = resolvedCourseId,
+        chapterId = resolvedChapterId,
+        lessonTitle = resolvedTitle,
+        courseTitle = resolvedCourseTitle,
+        createdAt = resolvedCreatedAt
+    )
+}
+
+fun LessonBookmarkDto.toDomain(): LessonBookmark =
+    toDomainOrNull()
+        ?: throw IllegalArgumentException("Lesson bookmark entry is missing a valid positive lesson ID.")
 
 fun ContinueWatchingItemDto.toDomain(): WatchProgress {
     val updatedMs = updatedAt?.let { raw ->

@@ -111,8 +111,8 @@ class AuthRepositoryImpl @Inject constructor(
                 }
             }
             is AppResult.Error -> when (result.httpCode) {
-                401 -> result.copy(message = "Amar Courses could not verify this Google sign-in. Try again.")
-                403 -> result.copy(message = "This account is suspended. Contact Amar Courses support.")
+                401 -> result.copy(message = "AmarStudy could not verify this Google sign-in. Try again.")
+                403 -> result.copy(message = "This account is suspended. Contact AmarStudy support.")
                 else -> result
             }
         }

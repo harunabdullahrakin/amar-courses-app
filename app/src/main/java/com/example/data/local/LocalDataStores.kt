@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
+import com.example.domain.model.LessonBookmark
 import com.example.domain.model.WatchProgress
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -171,3 +172,93 @@ class PlaybackProgressDataStore @Inject constructor(
         val KEY_WATCH_HISTORY = stringPreferencesKey("watch_history_v2")
     }
 }
+
+@Serializable
+private data class SyncedLessonBookmarkRecord(
+    val lessonId: Long,
+    val courseId: Long? = null,
+    val chapterId: Long? = null,
+    val lessonTitle: String = "",
+    val courseTitle: String = "",
+    val createdAt: String? = null
+)
+
+interface LocalLessonBookmarksStore {
+    suspend fun read(): List<LessonBookmark>
+    suspend fun save(bookmarks: List<LessonBookmark>)
+    suspend fun clear()
+}
+
+class InMemoryLessonBookmarksStore(
+    initial: List<LessonBookmark> = emptyList()
+) : LocalLessonBookmarksStore {
+    private var cached: List<LessonBookmark> = initial
+    override suspend fun read(): List<LessonBookmark> = cached
+    override suspend fun save(bookmarks: List<LessonBookmark>) {
+        cached = bookmarks
+    }
+    override suspend fun clear() {
+        cached = emptyList()
+    }
+}
+
+/**
+ * Local DataStore cache for synced lesson bookmarks so bookmarks persist immediately
+ * across app restarts before the live GET /api/bookmarks refresh completes.
+ * Cleared on logout or unauthenticated session cleanup.
+ */
+@Singleton
+class SyncedLessonBookmarksDataStore @Inject constructor(
+    @ApplicationContext private val context: Context
+) : LocalLessonBookmarksStore {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override suspend fun read(): List<LessonBookmark> {
+        val raw = context.appPreferencesDataStore.data.first()[KEY_SYNCED_LESSON_BOOKMARKS]
+            ?: return emptyList()
+        return runCatching {
+            json.decodeFromString<List<SyncedLessonBookmarkRecord>>(raw)
+                .filter { it.lessonId > 0L }
+                .map {
+                    LessonBookmark(
+                        lessonId = it.lessonId,
+                        courseId = it.courseId,
+                        chapterId = it.chapterId,
+                        lessonTitle = it.lessonTitle.ifBlank { "Lesson #${it.lessonId}" },
+                        courseTitle = it.courseTitle,
+                        createdAt = it.createdAt
+                    )
+                }
+        }.getOrDefault(emptyList())
+    }
+
+    override suspend fun save(bookmarks: List<LessonBookmark>) {
+        context.appPreferencesDataStore.edit { prefs ->
+            val records = bookmarks
+                .filter { it.lessonId > 0L }
+                .distinctBy { it.lessonId }
+                .map {
+                    SyncedLessonBookmarkRecord(
+                        lessonId = it.lessonId,
+                        courseId = it.courseId,
+                        chapterId = it.chapterId,
+                        lessonTitle = it.lessonTitle,
+                        courseTitle = it.courseTitle,
+                        createdAt = it.createdAt
+                    )
+                }
+            prefs[KEY_SYNCED_LESSON_BOOKMARKS] = json.encodeToString(records)
+        }
+    }
+
+    override suspend fun clear() {
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs.remove(KEY_SYNCED_LESSON_BOOKMARKS)
+        }
+    }
+
+    private companion object {
+        val KEY_SYNCED_LESSON_BOOKMARKS = stringPreferencesKey("synced_lesson_bookmarks_v1")
+    }
+}
+

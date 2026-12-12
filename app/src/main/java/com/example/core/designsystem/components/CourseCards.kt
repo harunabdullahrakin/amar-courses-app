@@ -206,15 +206,17 @@ fun CompactFeaturedCourseCard(
                         .align(Alignment.TopEnd)
                         .padding(8.dp),
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
                 ) {
                     IconButton(
                         onClick = onBookmarkToggle,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(44.dp)
                     ) {
                         Icon(
                             imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = "Save course",
+                            contentDescription = if (isBookmarked) "Remove bookmark" else "Save course",
                             tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )

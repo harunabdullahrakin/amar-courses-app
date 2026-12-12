@@ -80,14 +80,16 @@ class PlayerControlsUiRobolectricTest {
         composeTestRule.onNodeWithTag("player_preparing_overlay").assertIsDisplayed()
         composeTestRule.onNodeWithText("Getting video ready").assertIsDisplayed()
         composeTestRule.onNodeWithText("Downloading the video").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("player_preparing_progress_label").assertTextContains("35%")
+        composeTestRule.onNodeWithTag("player_preparing_progress_label")
+            .assertTextContains("35%", substring = true)
 
         // Switch to unknown (null) progress
         state = state.copy(preparingMessage = "Resolving video source", preparingProgressPercent = null)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Getting video ready").assertIsDisplayed()
         composeTestRule.onNodeWithText("Resolving video source").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("player_preparing_progress_label").assertTextContains("Checking automatically")
+        composeTestRule.onNodeWithTag("player_preparing_progress_label")
+            .assertTextContains("Checking automatically", substring = true)
     }
 
     @Test

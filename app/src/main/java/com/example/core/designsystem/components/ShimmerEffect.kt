@@ -156,3 +156,60 @@ fun HorizontalCourseSkeletonRow(modifier: Modifier = Modifier) {
         }
     }
 }
+
+@Composable
+fun LessonRowSkeleton(modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ShimmerBox(
+                modifier = Modifier
+                    .width(44.dp)
+                    .height(44.dp),
+                cornerRadius = 22.dp
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ShimmerBox(
+                    modifier = Modifier
+                        .fillMaxWidth(0.75f)
+                        .height(16.dp),
+                    cornerRadius = 6.dp
+                )
+                ShimmerBox(
+                    modifier = Modifier
+                        .fillMaxWidth(0.45f)
+                        .height(12.dp),
+                    cornerRadius = 6.dp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ProviderSkeletonRow(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        repeat(3) {
+            ShimmerBox(
+                modifier = Modifier
+                    .width(116.dp)
+                    .height(84.dp),
+                cornerRadius = 22.dp
+            )
+        }
+    }
+}
+

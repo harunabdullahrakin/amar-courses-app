@@ -95,13 +95,30 @@ class SavedViewModel @Inject constructor(
 
     fun removeLessonBookmark(lessonId: Long) {
         viewModelScope.launch {
-            lessonBookmarkRepository.removeLessonBookmark(lessonId)
+            when (val result = lessonBookmarkRepository.removeLessonBookmark(lessonId)) {
+                is AppResult.Success -> {
+                    statusFlow.update { it.copy(lessonsError = null) }
+                }
+                is AppResult.Error -> {
+                    statusFlow.update {
+                        it.copy(
+                            lessonsError = result.message,
+                            lessonsErrorKind = result.kind
+                        )
+                    }
+                }
+            }
         }
     }
 
     private fun load(isRefresh: Boolean) {
         viewModelScope.launch {
             val hasSession = authRepository.hasStoredSession()
+            if (hasSession) {
+                lessonBookmarkRepository.hydrateLocalCache()
+            } else {
+                lessonBookmarkRepository.clearLocalCache()
+            }
             statusFlow.update {
                 it.copy(
                     isLoadingCourses = !isRefresh && allCourses.value.isEmpty(),
@@ -117,7 +134,6 @@ class SavedViewModel @Inject constructor(
             val lessonsDeferred = if (hasSession) {
                 async { lessonBookmarkRepository.refreshLessonBookmarks() }
             } else {
-                lessonBookmarkRepository.clearLocalCache()
                 null
             }
 

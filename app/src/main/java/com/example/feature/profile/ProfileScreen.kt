@@ -60,6 +60,7 @@ import com.example.core.designsystem.components.UserAvatar
 import com.example.core.designsystem.theme.Emerald100
 import com.example.core.designsystem.theme.Emerald600
 import com.example.domain.model.AppThemeMode
+import com.example.feature.settings.AboutAmarStudyDialog
 import com.example.feature.settings.LanguageSelectorDialog
 import com.example.feature.settings.ThemeSelectorDialog
 
@@ -78,6 +79,7 @@ fun ProfileScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.loggedOut) {
         if (uiState.loggedOut) {
@@ -99,6 +101,12 @@ fun ProfileScreen(
             selectedLanguage = language,
             onSelect = viewModel::setLanguage,
             onDismiss = { showLanguageDialog = false }
+        )
+    }
+
+    if (showAboutDialog) {
+        AboutAmarStudyDialog(
+            onDismiss = { showAboutDialog = false }
         )
     }
 
@@ -366,6 +374,52 @@ fun ProfileScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+            }
+        }
+
+        // About AmarStudy card
+        item(key = "about_amarstudy_card") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_about_row")
+                    .clickable { showAboutDialog = true },
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    com.example.core.designsystem.components.AmarStudyLogoBadge(
+                        size = 42.dp,
+                        cornerRadius = 11.dp,
+                        innerPadding = 5.dp,
+                        shadowElevation = 2.dp,
+                        contentDescription = strings.appName
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.aboutTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = strings.aboutSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

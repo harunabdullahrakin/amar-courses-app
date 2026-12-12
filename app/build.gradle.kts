@@ -64,7 +64,7 @@ android {
         require(useStagingWorker.get()) { "GitHub staging APKs must use the staging Worker" }
         applicationIdSuffix = ".staging"
         versionNameSuffix = "-staging.${stagingBuildNumber.get()}"
-        manifestPlaceholders["appLabel"] = "Amar Courses Staging"
+        manifestPlaceholders["appLabel"] = "AmarStudy Staging"
       }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

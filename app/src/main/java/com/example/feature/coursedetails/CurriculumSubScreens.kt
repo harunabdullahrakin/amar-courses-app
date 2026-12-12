@@ -59,6 +59,7 @@ import com.example.core.common.ErrorKind
 import com.example.core.common.LocalAppStrings
 import com.example.core.designsystem.components.EmptyStateView
 import com.example.core.designsystem.components.ErrorStateView
+import com.example.core.designsystem.components.LessonRowSkeleton
 import com.example.core.designsystem.components.PreviewBanner
 import com.example.core.designsystem.components.SectionHeader
 import com.example.domain.model.Chapter
@@ -179,14 +180,28 @@ class CurriculumBrowserViewModel @Inject constructor(
         }
     }
 
+    private val _bookmarkError = MutableStateFlow<String?>(null)
+    val bookmarkError: StateFlow<String?> = _bookmarkError.asStateFlow()
+
+    fun dismissBookmarkError() {
+        _bookmarkError.value = null
+    }
+
     fun toggleLessonBookmark(lesson: VideoLesson, courseTitle: String) {
         viewModelScope.launch {
-            lessonBookmarkRepository.toggleLessonBookmark(
-                lessonId = lesson.id,
-                lessonTitle = lesson.title,
-                courseId = lesson.courseId,
-                courseTitle = courseTitle
-            )
+            _bookmarkError.value = null
+            when (
+                val result = lessonBookmarkRepository.toggleLessonBookmark(
+                    lessonId = lesson.id,
+                    lessonTitle = lesson.title,
+                    courseId = lesson.courseId,
+                    courseTitle = courseTitle,
+                    chapterId = lesson.chapterId
+                )
+            ) {
+                is AppResult.Success -> Unit
+                is AppResult.Error -> _bookmarkError.value = result.message
+            }
         }
     }
 }
@@ -369,6 +384,7 @@ fun ChapterDetailsScreen(
 ) {
     val state by viewModel.lessonsState.collectAsStateWithLifecycle()
     val bookmarkedLessonIds by viewModel.bookmarkedLessonIds.collectAsStateWithLifecycle()
+    val bookmarkError by viewModel.bookmarkError.collectAsStateWithLifecycle()
 
     LaunchedEffect(chapterId) {
         viewModel.loadLessons(chapterId, courseId)
@@ -395,13 +411,14 @@ fun ChapterDetailsScreen(
     ) { innerPadding ->
         when {
             state.isLoading -> {
-                Box(
+                LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding),
-                    contentAlignment = Alignment.Center
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    CircularProgressIndicator()
+                    items(5) { LessonRowSkeleton() }
                 }
             }
             state.errorMessage != null -> {
@@ -442,6 +459,24 @@ fun ChapterDetailsScreen(
                 ) {
                     item(key = "lessons_header") {
                         SectionHeader(title = "Lessons")
+                    }
+                    if (bookmarkError != null) {
+                        item(key = "bookmark_error_banner") {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.dismissBookmarkError() },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.errorContainer
+                            ) {
+                                Text(
+                                    text = bookmarkError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
                     }
                     items(state.lessons, key = { it.id }) { lesson ->
                         VideoLessonRow(

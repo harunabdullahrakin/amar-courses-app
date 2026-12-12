@@ -1,12 +1,15 @@
 package com.example.core.designsystem.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,17 +35,54 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.common.ErrorKind
 import com.example.core.common.LocalAppStrings
-import com.example.core.designsystem.theme.Teal600
-import com.example.core.designsystem.theme.Teal900
+import com.example.core.designsystem.theme.BrandOrange500
+import com.example.core.designsystem.theme.BrandOrange700
+
+@Composable
+fun AmarStudyLogoBadge(
+    size: Dp,
+    cornerRadius: Dp = (size * 0.27f),
+    innerPadding: Dp = (size * 0.12f),
+    shadowElevation: Dp = 4.dp,
+    contentDescription: String? = null,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .size(size)
+            .aspectRatio(1f),
+        shape = RoundedCornerShape(cornerRadius),
+        color = Color.White,
+        shadowElevation = shadowElevation,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_amarstudy_logo),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
 
 @Composable
 fun SectionHeader(
@@ -248,13 +288,13 @@ fun UserAvatar(
         .take(2)
         .mapNotNull { it.firstOrNull()?.uppercaseChar() }
         .joinToString("")
-        .ifBlank { "AC" }
+        .ifBlank { "AS" }
 
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(Teal600, Teal900)))
+            .background(Brush.linearGradient(listOf(BrandOrange500, BrandOrange700)))
             .semantics { contentDescription = "Avatar for $name" },
         contentAlignment = Alignment.Center
     ) {

@@ -59,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,14 +111,13 @@ internal fun PlayerOverlayHost(
 ) {
     val strings = LocalAppStrings.current
     val safeInsetModifier = if (isFullViewport) Modifier.safeDrawingPadding() else Modifier
+    val currentOnToggleControls by rememberUpdatedState(onToggleControls)
 
     Box(
         modifier = modifier
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onToggleControls
-            )
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { currentOnToggleControls() })
+            }
     ) {
         when {
             uiState.isPreparing -> {

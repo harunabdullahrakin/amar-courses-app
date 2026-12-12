@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,6 +31,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,6 +50,7 @@ import com.example.core.common.LocalAppStrings
 import com.example.core.designsystem.components.CourseCardSkeleton
 import com.example.core.designsystem.components.EmptyStateView
 import com.example.core.designsystem.components.ErrorStateView
+import com.example.core.designsystem.components.LessonRowSkeleton
 import com.example.core.designsystem.components.PublicCourseCard
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.LessonBookmark
@@ -92,33 +97,79 @@ fun SavedScreen(
                     Tab(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        text = { Text("Lesson Bookmarks") },
+                        text = {
+                            Text(
+                                text = strings.lessonBookmarksTab,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         modifier = Modifier.testTag("tab_synced_lesson_bookmarks")
                     )
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        text = { Text("Course Favorites") },
+                        text = {
+                            Text(
+                                text = strings.courseFavoritesTab,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         modifier = Modifier.testTag("tab_local_course_favorites")
                     )
                 }
             }
 
             if (selectedTab == 0) {
+                if (uiState.isAuthenticated && uiState.lessonBookmarksError != null && uiState.lessonBookmarks.isNotEmpty()) {
+                    item(key = "lessons_inline_error") {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("lesson_bookmarks_inline_error"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = uiState.lessonBookmarksError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = viewModel::refresh) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(text = strings.retry)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 when {
                     !uiState.isAuthenticated -> {
                         item(key = "lessons_signin") {
                             EmptyStateView(
                                 icon = Icons.Rounded.Lock,
                                 title = strings.signInRequired,
-                                subtitle = "Sign in to sync your bookmarked lessons across devices.",
+                                subtitle = strings.signInToSyncBookmarks,
                                 actionLabel = strings.goToLogin,
                                 onActionClick = onSignInClick
                             )
                         }
                     }
                     uiState.isLoadingLessonBookmarks -> {
-                        items(2) { CourseCardSkeleton() }
+                        items(4) { LessonRowSkeleton() }
                     }
                     uiState.lessonBookmarksError != null && uiState.lessonBookmarks.isEmpty() -> {
                         item(key = "lessons_error") {
@@ -133,8 +184,8 @@ fun SavedScreen(
                         item(key = "lessons_empty") {
                             EmptyStateView(
                                 icon = Icons.Rounded.BookmarkBorder,
-                                title = "No bookmarked lessons yet",
-                                subtitle = "Bookmark lessons inside any enrolled course chapter to sync them here."
+                                title = strings.noBookmarkedLessons,
+                                subtitle = strings.noBookmarkedLessonsHint
                             )
                         }
                     }
@@ -210,7 +261,8 @@ private fun SyncedLessonBookmarkCard(
             .clickable(onClick = onClick),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
@@ -253,7 +305,9 @@ private fun SyncedLessonBookmarkCard(
             }
             IconButton(
                 onClick = onRemove,
-                modifier = Modifier.testTag("remove_lesson_bookmark_${bookmark.lessonId}")
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("remove_lesson_bookmark_${bookmark.lessonId}")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Bookmark,

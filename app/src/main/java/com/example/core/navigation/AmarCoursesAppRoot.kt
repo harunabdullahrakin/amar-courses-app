@@ -175,7 +175,17 @@ fun AmarCoursesAppRoot(
         if (useNavigationRail && showTopLevelChrome) {
             Row(modifier = Modifier.fillMaxSize()) {
                 NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    header = {
+                        com.example.core.designsystem.components.AmarStudyLogoBadge(
+                            size = 40.dp,
+                            cornerRadius = 11.dp,
+                            innerPadding = 5.dp,
+                            shadowElevation = 2.dp,
+                            contentDescription = strings.appName,
+                            modifier = Modifier.padding(top = 12.dp, bottom = 8.dp)
+                        )
+                    }
                 ) {
                     topLevelTabs.forEach { tab ->
                         val isSelected = currentDestination.hasRoute(tab.route::class)

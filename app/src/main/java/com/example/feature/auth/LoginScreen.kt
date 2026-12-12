@@ -9,12 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -41,7 +42,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -54,9 +54,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.common.LocalAppStrings
-import com.example.core.designsystem.theme.ObsidianBg
-import com.example.core.designsystem.theme.Teal900
-import com.example.core.designsystem.theme.Teal950
+import com.example.core.designsystem.components.AmarStudyLogoBadge
+import com.example.core.designsystem.theme.BrandOrange950
 
 @Composable
 fun LoginScreen(
@@ -83,85 +82,65 @@ fun LoginScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
+                .padding(bottom = 32.dp)
         ) {
-            // Full-bleed hero header with Amar Courses illustration
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(290.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_hero_learning_1796983770755),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    ObsidianBg.copy(alpha = 0.65f),
-                                    Teal950.copy(alpha = 0.78f),
-                                    MaterialTheme.colorScheme.background
-                                )
-                            )
-                        )
-                )
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .safeDrawingPadding()
-                        .padding(horizontal = 24.dp, vertical = 20.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(52.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            shadowElevation = 6.dp,
-                            color = Teal900
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_app_icon_1796983742352),
-                                contentDescription = strings.appName,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(14.dp))
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = strings.appName,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Text(
-                                text = "BANGLADESH • EDTECH",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.78f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Main sign-in card container
+            // Centered responsive column for phone and tablet
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
                     .align(Alignment.CenterHorizontally)
-                    .padding(horizontal = 24.dp)
-                    .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
+                // Brand Identity Row
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    AmarStudyLogoBadge(
+                        size = 54.dp,
+                        cornerRadius = 15.dp,
+                        innerPadding = 7.dp,
+                        shadowElevation = 6.dp,
+                        contentDescription = strings.appName
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = strings.appName,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "BANGLADESH • LEARNING PLATFORM",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                // Official AmarStudy Banner (exact 16:9 ratio preserved without cropping or distortion)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f),
+                    shape = RoundedCornerShape(22.dp),
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_amarstudy_banner),
+                        contentDescription = strings.appName,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(22.dp))
+                    )
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = strings.loginHeadline,
@@ -241,15 +220,14 @@ fun LoginScreen(
                                 modifier = Modifier.padding(top = 1.dp)
                             )
                             Text(
-                                text = uiState.errorMessage ?: "Google sign-in is unavailable in this build. You can still browse public courses.",
+                                text = uiState.errorMessage
+                                    ?: "Google sign-in is unavailable in this build. You can still browse public courses.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(4.dp))
 
                 // Primary Google Sign-In button
                 Button(
@@ -287,7 +265,7 @@ fun LoginScreen(
                                     text = "G",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = Teal950
+                                    color = BrandOrange950
                                 )
                             }
                         }
@@ -302,6 +280,7 @@ fun LoginScreen(
                 OutlinedButton(
                     onClick = onBrowsePublicCourses,
                     shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -316,7 +295,7 @@ fun LoginScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(top = 2.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -347,7 +326,7 @@ private fun HighlightPill(
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(

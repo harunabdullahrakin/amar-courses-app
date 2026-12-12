@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -67,17 +68,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.common.LocalAppStrings
+import com.example.core.designsystem.components.AmarStudyLogoBadge
 import com.example.core.designsystem.components.CompactFeaturedCourseCard
 import com.example.core.designsystem.components.EmptyStateView
 import com.example.core.designsystem.components.EnrolledCourseCard
 import com.example.core.designsystem.components.ErrorStateView
 import com.example.core.designsystem.components.HorizontalCourseSkeletonRow
+import com.example.core.designsystem.components.ProviderSkeletonRow
 import com.example.core.designsystem.components.SectionHeader
 import com.example.core.designsystem.components.UserAvatar
 import com.example.core.designsystem.theme.Amber400
-import com.example.core.designsystem.theme.Teal600
-import com.example.core.designsystem.theme.Teal900
-import com.example.core.designsystem.theme.Teal950
+import com.example.core.designsystem.theme.BrandOrange700
+import com.example.core.designsystem.theme.BrandOrange900
+import com.example.core.designsystem.theme.BrandOrange950
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.ProviderCategory
 import com.example.domain.model.WatchProgress
@@ -125,10 +128,10 @@ fun HomeScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .testTag("home_list"),
-            contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Personalized Greeting + Profile Avatar
+            // AmarStudy Brand Header + Personalized Greeting + Profile Avatar
             item(key = "header") {
                 Row(
                     modifier = Modifier
@@ -137,24 +140,40 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "$greetingPrefix,",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AmarStudyLogoBadge(
+                            size = 44.dp,
+                            cornerRadius = 13.dp,
+                            innerPadding = 6.dp,
+                            shadowElevation = 3.dp,
+                            contentDescription = strings.appName,
+                            modifier = Modifier.testTag("home_brand_logo")
                         )
-                        Text(
-                            text = displayName,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.appName,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "$greetingPrefix, $displayName",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     UserAvatar(
                         name = user?.name ?: strings.appName,
-                        size = 46.dp,
+                        size = 44.dp,
                         modifier = Modifier
                             .clip(CircleShape)
                             .testTag("home_profile_avatar")
@@ -163,7 +182,30 @@ fun HomeScreen(
                 }
             }
 
-            // Compact Search input
+            // Official AmarStudy Dashboard Hero Banner (preserves exact 16:9 ratio)
+            item(key = "home_hero_banner") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .testTag("home_brand_banner"),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_amarstudy_banner),
+                        contentDescription = strings.appName,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                    )
+                }
+            }
+
+            // Search input
             item(key = "search") {
                 OutlinedTextField(
                     value = uiState.searchQuery,
@@ -201,7 +243,7 @@ fun HomeScreen(
                 )
             }
 
-            // Compact Interactive Gemini Tutor Quick-Launch Banner
+            // Compact Interactive Tutor Quick-Launch Banner
             item(key = "gemini_quick_banner") {
                 Box(
                     modifier = Modifier
@@ -209,7 +251,7 @@ fun HomeScreen(
                         .padding(horizontal = 20.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(
-                            Brush.linearGradient(listOf(Teal950, Teal900, Teal600))
+                            Brush.linearGradient(listOf(BrandOrange950, BrandOrange900, BrandOrange700))
                         )
                         .clickable(onClick = onOpenAskAi)
                         .testTag("home_ask_ai_banner")
@@ -223,7 +265,7 @@ fun HomeScreen(
                         Surface(
                             modifier = Modifier.size(44.dp),
                             shape = RoundedCornerShape(13.dp),
-                            color = Color.White.copy(alpha = 0.14f)
+                            color = Color.White.copy(alpha = 0.16f)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -236,23 +278,23 @@ fun HomeScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Ask Gemini Interactive Tutor",
+                                text = strings.askAiTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                             Text(
-                                text = "Plot live graphs, checkable steps & quick quizzes",
+                                text = strings.askAiSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.82f),
+                                color = Color.White.copy(alpha = 0.85f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = "Open Gemini Tutor",
-                            tint = Color.White.copy(alpha = 0.9f)
+                            contentDescription = strings.askAiTitle,
+                            tint = Color.White.copy(alpha = 0.92f)
                         )
                     }
                 }
@@ -298,20 +340,9 @@ fun HomeScreen(
                     )
                     when {
                         uiState.isLoadingProviders -> {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                items(4) {
-                                    Surface(
-                                        modifier = Modifier
-                                            .width(116.dp)
-                                            .height(84.dp),
-                                        shape = MaterialTheme.shapes.large,
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                    ) {}
-                                }
-                            }
+                            ProviderSkeletonRow(
+                                modifier = Modifier.padding(horizontal = 20.dp)
+                            )
                         }
                         uiState.providersError != null && uiState.providers.isEmpty() -> {
                             Surface(

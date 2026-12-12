@@ -7,14 +7,18 @@ import com.example.core.network.MediaAuthHeaderStore
 import com.example.core.network.MediaOkHttpClient
 import com.example.core.network.safeApiCall
 import com.example.data.local.BookmarksDataStore
+import com.example.data.local.InMemoryLessonBookmarksStore
+import com.example.data.local.LocalLessonBookmarksStore
 import com.example.data.local.LocalWatchProgressStore
 import com.example.data.local.PlaybackProgressDataStore
+import com.example.data.local.SyncedLessonBookmarksDataStore
 import com.example.data.local.UserPreferencesDataStore
 import com.example.data.model.BookmarkLessonRequestDto
 import com.example.data.model.LessonPlayResponseDto
 import com.example.data.model.MediaUploadStatusDto
 import com.example.data.model.WatchProgressRequestDto
 import com.example.data.model.toDomain
+import com.example.data.model.toDomainOrNull
 import com.example.data.remote.AmarCoursesApiService
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
@@ -141,9 +145,19 @@ class LiveCurriculumRepositoryImpl @Inject constructor(
  * Strictly uses real Long lesson IDs and never accepts or uploads local course favorites.
  */
 @Singleton
-class SyncedLessonBookmarkRepositoryImpl @Inject constructor(
-    private val apiService: AmarCoursesApiService
+class SyncedLessonBookmarkRepositoryImpl internal constructor(
+    private val apiService: AmarCoursesApiService,
+    private val localStore: LocalLessonBookmarksStore = InMemoryLessonBookmarksStore()
 ) : LessonBookmarkRepository {
+
+    @Inject
+    constructor(
+        apiService: AmarCoursesApiService,
+        localStore: SyncedLessonBookmarksDataStore
+    ) : this(
+        apiService = apiService,
+        localStore = localStore as LocalLessonBookmarksStore
+    )
 
     private val _lessonBookmarks = MutableStateFlow<List<LessonBookmark>>(emptyList())
     override val lessonBookmarks: StateFlow<List<LessonBookmark>> = _lessonBookmarks.asStateFlow()
@@ -151,13 +165,50 @@ class SyncedLessonBookmarkRepositoryImpl @Inject constructor(
     private val _bookmarkedLessonIds = MutableStateFlow<Set<Long>>(emptySet())
     override val bookmarkedLessonIds: StateFlow<Set<Long>> = _bookmarkedLessonIds.asStateFlow()
 
+    private var hydratedFromDisk = false
+
+    override suspend fun hydrateLocalCache() {
+        if (hydratedFromDisk) return
+        val cached = localStore.read().filter { it.lessonId > 0L }.distinctBy { it.lessonId }
+        hydratedFromDisk = true
+        if (_lessonBookmarks.value.isEmpty() && cached.isNotEmpty()) {
+            _lessonBookmarks.value = cached
+            _bookmarkedLessonIds.value = cached.map { it.lessonId }.toSet()
+        }
+    }
+
     override suspend fun refreshLessonBookmarks(): AppResult<List<LessonBookmark>> {
+        hydrateLocalCache()
         return when (val result = safeApiCall { apiService.getLessonBookmarks() }) {
             is AppResult.Success -> {
-                val items = result.data.bookmarks.orEmpty().map { it.toDomain() }
-                _lessonBookmarks.value = items
-                _bookmarkedLessonIds.value = items.map { it.lessonId }.toSet()
-                AppResult.Success(items)
+                val payload = result.data
+                if (payload.success == false) {
+                    return AppResult.Error(
+                        message = payload.error?.takeIf { it.isNotBlank() }
+                            ?: payload.message?.takeIf { it.isNotBlank() }
+                            ?: "Unable to load lesson bookmarks.",
+                        kind = ErrorKind.UNKNOWN
+                    )
+                }
+
+                val rawItems = payload.resolvedBookmarks()
+                val mapped = ArrayList<LessonBookmark>(rawItems.size)
+                for ((index, dto) in rawItems.withIndex()) {
+                    val domainItem = dto.toDomainOrNull()
+                    if (domainItem == null) {
+                        return AppResult.Error(
+                            message = "Unable to load lesson bookmarks: bookmark item #${index + 1} is missing a valid lesson ID.",
+                            kind = ErrorKind.UNKNOWN
+                        )
+                    }
+                    mapped += domainItem
+                }
+
+                val deduped = mapped.distinctBy { it.lessonId }
+                _lessonBookmarks.value = deduped
+                _bookmarkedLessonIds.value = deduped.map { it.lessonId }.toSet()
+                localStore.save(deduped)
+                AppResult.Success(deduped)
             }
             is AppResult.Error -> result
         }
@@ -167,11 +218,13 @@ class SyncedLessonBookmarkRepositoryImpl @Inject constructor(
         lessonId: Long,
         lessonTitle: String,
         courseId: Long?,
-        courseTitle: String
+        courseTitle: String,
+        chapterId: Long?
     ): AppResult<Boolean> {
         if (lessonId <= 0L) {
             return AppResult.Error("Preview items cannot be synced to lesson bookmarks.", ErrorKind.UNKNOWN)
         }
+        hydrateLocalCache()
         val alreadyBookmarked = lessonId in _bookmarkedLessonIds.value
         return if (alreadyBookmarked) {
             when (val res = removeLessonBookmark(lessonId)) {
@@ -185,21 +238,29 @@ class SyncedLessonBookmarkRepositoryImpl @Inject constructor(
                 }
             ) {
                 is AppResult.Success -> {
-                    _bookmarkedLessonIds.update { it + lessonId }
-                    _lessonBookmarks.update { current ->
-                        if (current.any { it.lessonId == lessonId }) {
-                            current
-                        } else {
-                            listOf(
-                                LessonBookmark(
-                                    lessonId = lessonId,
-                                    courseId = courseId,
-                                    lessonTitle = lessonTitle.ifBlank { "Lesson #$lessonId" },
-                                    courseTitle = courseTitle
-                                )
-                            ) + current
-                        }
+                    if (res.data.success == false) {
+                        return AppResult.Error(
+                            message = res.data.error?.takeIf { it.isNotBlank() }
+                                ?: res.data.message?.takeIf { it.isNotBlank() }
+                                ?: "Unable to bookmark this lesson.",
+                            kind = ErrorKind.UNKNOWN
+                        )
                     }
+                    val updatedList = buildList {
+                        val existing = _lessonBookmarks.value
+                        val newEntry = LessonBookmark(
+                            lessonId = lessonId,
+                            courseId = courseId?.takeIf { it > 0L },
+                            chapterId = chapterId?.takeIf { it > 0L },
+                            lessonTitle = lessonTitle.ifBlank { "Lesson #$lessonId" },
+                            courseTitle = courseTitle
+                        )
+                        add(newEntry)
+                        addAll(existing.filterNot { it.lessonId == lessonId })
+                    }
+                    _lessonBookmarks.value = updatedList
+                    _bookmarkedLessonIds.value = updatedList.map { it.lessonId }.toSet()
+                    localStore.save(updatedList)
                     AppResult.Success(true)
                 }
                 is AppResult.Error -> res
@@ -209,19 +270,32 @@ class SyncedLessonBookmarkRepositoryImpl @Inject constructor(
 
     override suspend fun removeLessonBookmark(lessonId: Long): AppResult<Unit> {
         if (lessonId <= 0L) return AppResult.Success(Unit)
+        hydrateLocalCache()
         return when (val res = safeApiCall { apiService.removeLessonBookmark(lessonId) }) {
             is AppResult.Success -> {
-                _bookmarkedLessonIds.update { it - lessonId }
-                _lessonBookmarks.update { list -> list.filterNot { it.lessonId == lessonId } }
+                if (res.data.success == false) {
+                    return AppResult.Error(
+                        message = res.data.error?.takeIf { it.isNotBlank() }
+                            ?: res.data.message?.takeIf { it.isNotBlank() }
+                            ?: "Unable to remove lesson bookmark.",
+                        kind = ErrorKind.UNKNOWN
+                    )
+                }
+                val updatedList = _lessonBookmarks.value.filterNot { it.lessonId == lessonId }
+                _lessonBookmarks.value = updatedList
+                _bookmarkedLessonIds.value = updatedList.map { it.lessonId }.toSet()
+                localStore.save(updatedList)
                 AppResult.Success(Unit)
             }
             is AppResult.Error -> res
         }
     }
 
-    override fun clearLocalCache() {
+    override suspend fun clearLocalCache() {
+        hydratedFromDisk = false
         _lessonBookmarks.value = emptyList()
         _bookmarkedLessonIds.value = emptySet()
+        localStore.clear()
     }
 }
 

@@ -95,15 +95,17 @@ interface BookmarkRepository {
 interface LessonBookmarkRepository {
     val lessonBookmarks: StateFlow<List<LessonBookmark>>
     val bookmarkedLessonIds: StateFlow<Set<Long>>
+    suspend fun hydrateLocalCache()
     suspend fun refreshLessonBookmarks(): AppResult<List<LessonBookmark>>
     suspend fun toggleLessonBookmark(
         lessonId: Long,
         lessonTitle: String = "",
         courseId: Long? = null,
-        courseTitle: String = ""
+        courseTitle: String = "",
+        chapterId: Long? = null
     ): AppResult<Boolean>
     suspend fun removeLessonBookmark(lessonId: Long): AppResult<Unit>
-    fun clearLocalCache()
+    suspend fun clearLocalCache()
 }
 
 interface UserPreferencesRepository {

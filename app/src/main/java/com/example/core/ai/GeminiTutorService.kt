@@ -137,7 +137,7 @@ class GeminiTutorService @Inject constructor(@ApplicationContext private val con
     private val tutorSystemInstruction: Content by lazy {
         content {
             text(
-                "You are the Amar Courses Interactive Study Tutor for Bangladeshi students " +
+                "You are the AmarStudy Interactive Study Tutor for Bangladeshi students " +
                     "(SSC, HSC, Engineering, Medical, Varsity admission, and university courses). " +
                     "Always reply strictly following the JSON schema. " +
                     "Language rule: if the student writes in Bangla, write all text fields naturally in Bangla; " +
