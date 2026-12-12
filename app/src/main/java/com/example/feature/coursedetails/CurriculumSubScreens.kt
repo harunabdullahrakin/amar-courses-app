@@ -69,23 +69,36 @@ import com.example.core.designsystem.components.LessonRowSkeleton
 import com.example.core.designsystem.components.PreviewBanner
 import com.example.core.designsystem.components.SectionHeader
 import com.example.core.offline.OfflineDownloadManager
+import com.example.data.model.isValidHttpsYouTubeUrl
 import com.example.domain.model.Chapter
 import com.example.domain.model.DocumentType
+import com.example.domain.model.LessonMaterialDocument
+import com.example.domain.model.LessonMaterialsResult
 import com.example.domain.model.OfflineDownloadItem
 import com.example.domain.model.OfflineDownloadStatus
 import com.example.domain.model.OfflineEligibility
+import com.example.domain.model.SheetDownloadPhase
+import com.example.domain.model.SheetDownloadState
+import com.example.domain.model.User
 import com.example.domain.model.VideoLesson
+import com.example.domain.model.lessonSheetStateKey
+import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.CurriculumRepository
+import com.example.domain.repository.LectureSheetOpener
 import com.example.domain.repository.LessonBookmarkRepository
+import com.example.domain.repository.LessonMaterialsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import javax.inject.Inject
 
 data class ChaptersUiState(
@@ -113,7 +126,10 @@ data class LessonDetailUiState(
 class CurriculumBrowserViewModel @Inject constructor(
     private val curriculumRepository: CurriculumRepository,
     private val lessonBookmarkRepository: LessonBookmarkRepository,
-    private val offlineDownloadManager: OfflineDownloadManager
+    private val offlineDownloadManager: OfflineDownloadManager,
+    private val lessonMaterialsRepository: LessonMaterialsRepository,
+    private val lectureSheetOpener: LectureSheetOpener,
+    private val authRepository: AuthRepository
 ) : ViewModel() {
 
     private val _chaptersState = MutableStateFlow(ChaptersUiState())
@@ -125,6 +141,9 @@ class CurriculumBrowserViewModel @Inject constructor(
     private val _lessonDetailState = MutableStateFlow(LessonDetailUiState())
     val lessonDetailState: StateFlow<LessonDetailUiState> = _lessonDetailState.asStateFlow()
 
+    private val _lessonMaterialsState = MutableStateFlow(LessonMaterialsUiState())
+    val lessonMaterialsState: StateFlow<LessonMaterialsUiState> = _lessonMaterialsState.asStateFlow()
+
     private val _offlineEligibility = MutableStateFlow<Map<Long, OfflineEligibility>>(emptyMap())
     val offlineEligibility: StateFlow<Map<Long, OfflineEligibility>> = _offlineEligibility.asStateFlow()
 
@@ -133,7 +152,48 @@ class CurriculumBrowserViewModel @Inject constructor(
             .map { list -> list.associateBy { it.lessonId } }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
+    val sheetDownloads: StateFlow<Map<String, SheetDownloadState>> =
+        lessonMaterialsRepository.sheetDownloads
+
     val bookmarkedLessonIds: StateFlow<Set<Long>> = lessonBookmarkRepository.bookmarkedLessonIds
+
+    private val latestUser = MutableStateFlow<User?>(null)
+    private var initializedAccountTracking = false
+    private var trackedAccountId: String? = null
+    private var materialsFetchJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            authRepository.currentUser.collect { user ->
+                latestUser.value = user
+                val nextAccountId = user?.id?.trim()?.takeIf { it.isNotEmpty() }
+                val isAdminNow = user?.isAdmin == true
+                if (!initializedAccountTracking) {
+                    initializedAccountTracking = true
+                    trackedAccountId = nextAccountId
+                    lessonMaterialsRepository.setActiveAccount(nextAccountId)
+                    _lessonMaterialsState.update {
+                        it.copy(
+                            isAdmin = isAdminNow,
+                            youtubeLinks = if (isAdminNow) it.youtubeLinks else emptyList()
+                        )
+                    }
+                } else if (trackedAccountId != nextAccountId) {
+                    trackedAccountId = nextAccountId
+                    materialsFetchJob?.cancel()
+                    lessonMaterialsRepository.setActiveAccount(nextAccountId)
+                    _lessonMaterialsState.value = LessonMaterialsUiState(isAdmin = isAdminNow)
+                } else {
+                    _lessonMaterialsState.update {
+                        it.copy(
+                            isAdmin = isAdminNow,
+                            youtubeLinks = if (isAdminNow) it.youtubeLinks else emptyList()
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     fun loadChapters(subjectId: Long) {
         viewModelScope.launch {
@@ -173,6 +233,7 @@ class CurriculumBrowserViewModel @Inject constructor(
     }
 
     fun loadLessonDetail(lessonId: Long, courseId: Long, chapterId: Long) {
+        loadLessonMaterials(lessonId)
         viewModelScope.launch {
             _lessonDetailState.update { it.copy(isLoading = true, errorMessage = null) }
             lessonBookmarkRepository.refreshLessonBookmarks()
@@ -204,6 +265,138 @@ class CurriculumBrowserViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    fun loadLessonMaterials(lessonId: Long) {
+        materialsFetchJob?.cancel()
+        materialsFetchJob = viewModelScope.launch {
+            val activeUser = latestUser.value ?: authRepository.currentUser.firstOrNull()
+            val isAdmin = activeUser?.isAdmin == true
+            val requestAccountId = activeUser?.id?.trim()?.takeIf { it.isNotEmpty() }
+            lessonMaterialsRepository.setActiveAccount(requestAccountId)
+            _lessonMaterialsState.value = LessonMaterialsUiState(
+                lessonId = lessonId,
+                isLoading = true,
+                isAdmin = isAdmin
+            )
+            val result = lessonMaterialsRepository.getLessonMaterials(
+                lessonId = lessonId,
+                isAdminUser = isAdmin
+            )
+            // Guard against stale response after sign-out or account change.
+            val currentUserAfter = latestUser.value ?: authRepository.currentUser.firstOrNull()
+            val currentAccountIdAfter = currentUserAfter?.id?.trim()?.takeIf { it.isNotEmpty() }
+            if (currentAccountIdAfter != requestAccountId) {
+                _lessonMaterialsState.value = LessonMaterialsUiState(
+                    isAdmin = currentUserAfter?.isAdmin == true
+                )
+                return@launch
+            }
+            val adminNow = currentUserAfter?.isAdmin == true
+            _lessonMaterialsState.value = when (result) {
+                is LessonMaterialsResult.Success -> LessonMaterialsUiState(
+                    lessonId = lessonId,
+                    isLoading = false,
+                    documents = result.materials.documents,
+                    youtubeLinks = if (adminNow) result.materials.youtubeLinks else emptyList(),
+                    isAdmin = adminNow
+                )
+                is LessonMaterialsResult.MaterialsUnavailable -> LessonMaterialsUiState(
+                    lessonId = lessonId,
+                    isLoading = false,
+                    isAdmin = adminNow,
+                    errorMessage = result.message,
+                    errorCode = result.code
+                )
+                is LessonMaterialsResult.SessionExpired -> LessonMaterialsUiState(
+                    lessonId = lessonId,
+                    isLoading = false,
+                    isAdmin = false
+                )
+                is LessonMaterialsResult.Hidden -> LessonMaterialsUiState(
+                    lessonId = lessonId,
+                    isLoading = false,
+                    isAdmin = adminNow
+                )
+            }
+        }
+    }
+
+    fun openOrDownloadLectureSheet(
+        document: LessonMaterialDocument,
+        onFallbackOpenViewer: (lessonId: Long, title: String, type: String, summary: String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _lessonMaterialsState.update { it.copy(openErrorMessage = null) }
+            val stateKey = lessonSheetStateKey(document.lessonId, document.id)
+            val existing = sheetDownloads.value[stateKey]
+            val existingPath = existing?.localFilePath
+            if (existing?.phase == SheetDownloadPhase.READY && !existingPath.isNullOrBlank()) {
+                val localFile = File(existingPath)
+                if (localFile.exists()) {
+                    val opened = lectureSheetOpener.openDownloadedSheet(
+                        file = localFile,
+                        mimeType = existing.resolvedMimeType ?: document.mimeType
+                    )
+                    if (!opened) {
+                        openFallbackViewer(document, localFile, existing.resolvedMimeType, onFallbackOpenViewer)
+                    }
+                    return@launch
+                }
+            }
+
+            lessonMaterialsRepository.downloadLectureSheet(document)
+                .onSuccess { downloaded ->
+                    val localFile = File(downloaded.filePath)
+                    val opened = lectureSheetOpener.openDownloadedSheet(
+                        file = localFile,
+                        mimeType = downloaded.mimeType
+                    )
+                    if (!opened) {
+                        openFallbackViewer(document, localFile, downloaded.mimeType, onFallbackOpenViewer)
+                    }
+                }
+        }
+    }
+
+    private fun openFallbackViewer(
+        document: LessonMaterialDocument,
+        localFile: File,
+        mimeType: String?,
+        onFallbackOpenViewer: (lessonId: Long, title: String, type: String, summary: String) -> Unit
+    ) {
+        val docType = if ((mimeType ?: document.mimeType).orEmpty().contains("pdf", ignoreCase = true) ||
+            localFile.extension.equals("pdf", ignoreCase = true)
+        ) {
+            DocumentType.PDF_DOCUMENT.name
+        } else {
+            DocumentType.LECTURE_SHEET.name
+        }
+        val readablePreview = if ((mimeType ?: "").startsWith("text/") ||
+            localFile.extension.lowercase() in setOf("txt", "md", "csv")
+        ) {
+            runCatching { localFile.readText().take(8000) }.getOrNull().orEmpty()
+        } else {
+            ""
+        }
+        val summary = readablePreview.ifBlank {
+            "Saved to device cache as ${localFile.name} (${OfflineDownloadManager.formatBytes(localFile.length())}). Install or enable a compatible viewer app to open this file externally."
+        }
+        onFallbackOpenViewer(document.lessonId, document.title, docType, summary)
+    }
+
+    fun openYouTubeLink(url: String) {
+        if (!_lessonMaterialsState.value.isAdmin || !isValidHttpsYouTubeUrl(url)) return
+        val opened = lectureSheetOpener.openYouTubeUrl(url)
+        if (!opened) {
+            _lessonMaterialsState.update {
+                it.copy(openErrorMessage = "Unable to open YouTube or a web browser on this device.")
+            }
+        }
+    }
+
+    fun dismissMaterialsOpenError() {
+        _lessonMaterialsState.update { it.copy(openErrorMessage = null) }
     }
 
     fun startOfflineDownload(lesson: VideoLesson, courseTitle: String) {
@@ -634,6 +827,8 @@ fun LessonDetailsScreen(
     viewModel: CurriculumBrowserViewModel = hiltViewModel()
 ) {
     val state by viewModel.lessonDetailState.collectAsStateWithLifecycle()
+    val materialsState by viewModel.lessonMaterialsState.collectAsStateWithLifecycle()
+    val sheetDownloads by viewModel.sheetDownloads.collectAsStateWithLifecycle()
     val bookmarkedIds by viewModel.bookmarkedLessonIds.collectAsStateWithLifecycle()
     val eligibilityMap by viewModel.offlineEligibility.collectAsStateWithLifecycle()
     val downloadsMap by viewModel.offlineDownloadsByLesson.collectAsStateWithLifecycle()
@@ -703,117 +898,150 @@ fun LessonDetailsScreen(
             }
             else -> {
                 val lesson = state.lesson!!
-                LazyColumn(
+                LessonDetailsContent(
+                    lesson = lesson,
+                    courseId = courseId,
+                    courseTitle = courseTitle,
+                    eligibility = eligibilityMap[lesson.id],
+                    downloadItem = downloadsMap[lesson.id],
+                    materialsState = materialsState,
+                    sheetDownloads = sheetDownloads,
+                    onPlayLesson = onPlayLesson,
+                    onStartOfflineDownload = { viewModel.startOfflineDownload(lesson, courseTitle) },
+                    onPauseOfflineDownload = { viewModel.pauseOfflineDownload(lesson.id) },
+                    onResumeOfflineDownload = { viewModel.resumeOfflineDownload(lesson.id) },
+                    onRetryOfflineDownload = { viewModel.retryOfflineDownload(lesson.id) },
+                    onDocumentActionClick = { doc ->
+                        viewModel.openOrDownloadLectureSheet(doc, onDocumentClick)
+                    },
+                    onRetryMaterials = { viewModel.loadLessonMaterials(lesson.id) },
+                    onOpenYouTubeUrl = { url -> viewModel.openYouTubeLink(url) },
+                    onDismissOpenError = { viewModel.dismissMaterialsOpenError() },
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .padding(innerPadding)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LessonDetailsContent(
+    lesson: VideoLesson,
+    courseId: Long,
+    courseTitle: String,
+    eligibility: OfflineEligibility?,
+    downloadItem: OfflineDownloadItem?,
+    materialsState: LessonMaterialsUiState,
+    sheetDownloads: Map<String, SheetDownloadState>,
+    onPlayLesson: (lessonId: Long, courseId: Long, lessonTitle: String, courseTitle: String) -> Unit,
+    onStartOfflineDownload: () -> Unit,
+    onPauseOfflineDownload: () -> Unit,
+    onResumeOfflineDownload: () -> Unit,
+    onRetryOfflineDownload: () -> Unit,
+    onDocumentActionClick: (LessonMaterialDocument) -> Unit,
+    onRetryMaterials: () -> Unit,
+    onOpenYouTubeUrl: (String) -> Unit,
+    onDismissOpenError: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.testTag("lesson_details_list"),
+        contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item(key = "lesson_header_card") {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    item(key = "lesson_header_card") {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.large,
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text(
-                                    text = lesson.title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                if (lesson.durationLabel.isNotBlank()) {
-                                    Text(
-                                        text = "Duration: ${lesson.durationLabel}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                if (lesson.description.isNotBlank()) {
-                                    Text(
-                                        text = lesson.description,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (lesson.isPlayableVideo) {
-                                    Button(
-                                        onClick = {
-                                            onPlayLesson(
-                                                lesson.id,
-                                                lesson.courseId.takeIf { it > 0L } ?: courseId,
-                                                lesson.title,
-                                                courseTitle
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(50.dp)
-                                            .testTag("lesson_detail_play_button")
-                                    ) {
-                                        Icon(Icons.Rounded.PlayCircleFilled, contentDescription = null)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(text = "Play Lesson")
-                                    }
-
-                                    // Show Download ONLY when backend authorizes this lesson for offline use
-                                    // or an active/completed offline item already exists for the account.
-                                    LessonOfflineDownloadSection(
-                                        lesson = lesson,
-                                        eligibility = eligibilityMap[lesson.id],
-                                        downloadItem = downloadsMap[lesson.id],
-                                        onDownloadClick = { viewModel.startOfflineDownload(lesson, courseTitle) },
-                                        onPauseClick = { viewModel.pauseOfflineDownload(lesson.id) },
-                                        onResumeClick = { viewModel.resumeOfflineDownload(lesson.id) },
-                                        onRetryClick = { viewModel.retryOfflineDownload(lesson.id) }
-                                    )
-                                } else {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.secondaryContainer
-                                    ) {
-                                        Text(
-                                            text = "Lesson type: ${lesson.lessonType?.uppercase() ?: "MATERIAL"}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                    Text(
+                        text = lesson.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (lesson.durationLabel.isNotBlank()) {
+                        Text(
+                            text = "Duration: ${lesson.durationLabel}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
+                    if (lesson.description.isNotBlank()) {
+                        Text(
+                            text = lesson.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (lesson.isPlayableVideo) {
+                        Button(
+                            onClick = {
+                                onPlayLesson(
+                                    lesson.id,
+                                    lesson.courseId.takeIf { it > 0L } ?: courseId,
+                                    lesson.title,
+                                    courseTitle
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("lesson_detail_play_button")
+                        ) {
+                            Icon(Icons.Rounded.PlayCircleFilled, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = "Play Lesson")
+                        }
 
-                    if (lesson.documents.isNotEmpty()) {
-                        item(key = "docs_header") {
-                            SectionHeader(title = "Documents & Sheets")
-                        }
-                        item(key = "docs_delivery_notice") {
-                            PreviewBanner(
-                                text = "Document metadata is synced from the syllabus. Authorized file download/viewing is pending on the backend."
-                            )
-                        }
-                        items(lesson.documents, key = { it.id }) { doc ->
-                            StudyDocumentRow(
-                                document = doc,
-                                onClick = {
-                                    onDocumentClick(
-                                        lesson.id,
-                                        doc.title,
-                                        doc.type.name,
-                                        doc.summary
-                                    )
-                                }
+                        // Show Download ONLY when backend authorizes this lesson for offline use
+                        // or an active/completed offline item already exists for the account.
+                        LessonOfflineDownloadSection(
+                            lesson = lesson,
+                            eligibility = eligibility,
+                            downloadItem = downloadItem,
+                            onDownloadClick = onStartOfflineDownload,
+                            onPauseClick = onPauseOfflineDownload,
+                            onResumeClick = onResumeOfflineDownload,
+                            onRetryClick = onRetryOfflineDownload
+                        )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = "Lesson type: ${lesson.lessonType?.uppercase() ?: "MATERIAL"}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }
                 }
             }
         }
+
+        lessonAdminYouTubeItems(
+            materialsState = materialsState,
+            onOpenYouTubeUrl = onOpenYouTubeUrl
+        )
+
+        lessonLectureSheetsItems(
+            lessonId = lesson.id,
+            materialsState = materialsState,
+            sheetDownloads = sheetDownloads,
+            onDocumentActionClick = onDocumentActionClick,
+            onRetryMaterials = onRetryMaterials,
+            onDismissOpenError = onDismissOpenError
+        )
     }
 }
 
@@ -1040,11 +1268,6 @@ fun DocumentViewerScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                PreviewBanner(
-                    text = "Showing document metadata for Lesson #$lessonId. Authorized file delivery is not yet enabled on the Worker."
-                )
-            }
-            item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.large,
@@ -1085,7 +1308,7 @@ fun DocumentViewerScreen(
                         )
                         Text(
                             text = summary.ifBlank {
-                                "File metadata is available; download and inline preview will activate once authorized file delivery ships."
+                                "Saved locally for Lesson #$lessonId."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant

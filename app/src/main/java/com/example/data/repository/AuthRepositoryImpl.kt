@@ -16,6 +16,7 @@ import com.example.domain.model.AuthSession
 import com.example.domain.model.User
 import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.LessonBookmarkRepository
+import com.example.domain.repository.LessonMaterialsRepository
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -30,7 +31,8 @@ class AuthRepositoryImpl @Inject constructor(
     private val mediaAuthHeaderStore: MediaAuthHeaderStore,
     private val lessonBookmarkRepository: LessonBookmarkRepository,
     private val offlineDownloadManager: OfflineDownloadManager,
-    private val offlineNetworkStatus: OfflineNetworkStatusProvider
+    private val offlineNetworkStatus: OfflineNetworkStatusProvider,
+    private val lessonMaterialsRepository: LessonMaterialsRepository
 ) : AuthRepository {
 
     override val currentUser: Flow<User?> = sessionManager.currentUserFlow
@@ -39,15 +41,18 @@ class AuthRepositoryImpl @Inject constructor(
     override suspend fun hasStoredSession(): Boolean {
         val session = sessionManager.loadSession() ?: run {
             offlineDownloadManager.setActiveAccount(null)
+            lessonMaterialsRepository.setActiveAccount(null)
             return false
         }
         if (session.token.isBlank() || DateFormatter.isExpired(session.expiresAt)) {
             offlineDownloadManager.wipeAccountData(session.user.id)
+            lessonMaterialsRepository.clearAccountData(session.user.id)
             sessionManager.clearSession(session.token)
             offlineDownloadManager.setActiveAccount(null)
             return false
         }
         offlineDownloadManager.setActiveAccount(session.user.id)
+        lessonMaterialsRepository.setActiveAccount(session.user.id)
         return true
     }
 
@@ -60,6 +65,7 @@ class AuthRepositoryImpl @Inject constructor(
 
         if (DateFormatter.isExpired(session.expiresAt)) {
             offlineDownloadManager.wipeAccountData(session.user.id)
+            lessonMaterialsRepository.clearAccountData(session.user.id)
             sessionManager.clearSession(session.token)
             return AppResult.Error(
                 message = "Session has expired. Please sign in again.",
@@ -68,6 +74,7 @@ class AuthRepositoryImpl @Inject constructor(
         }
 
         offlineDownloadManager.setActiveAccount(session.user.id)
+        lessonMaterialsRepository.setActiveAccount(session.user.id)
 
         if (!offlineNetworkStatus.isNetworkConnected()) {
             offlineDownloadManager.enforceExpiry()
@@ -80,13 +87,16 @@ class AuthRepositoryImpl @Inject constructor(
                 if (user != null) {
                     if (user.id != session.user.id) {
                         offlineDownloadManager.wipeAccountData(session.user.id)
+                        lessonMaterialsRepository.clearAccountData(session.user.id)
                     }
                     sessionManager.updateUser(user, session.token)
                     offlineDownloadManager.setActiveAccount(user.id)
+                    lessonMaterialsRepository.setActiveAccount(user.id)
                     offlineDownloadManager.recheckOnlineGrants()
                     AppResult.Success(user)
                 } else {
                     offlineDownloadManager.wipeAccountData(session.user.id)
+                    lessonMaterialsRepository.clearAccountData(session.user.id)
                     sessionManager.clearSession(session.token)
                     AppResult.Error(
                         message = "Invalid session response from server.",
@@ -97,6 +107,7 @@ class AuthRepositoryImpl @Inject constructor(
             is AppResult.Error -> {
                 if (result.kind == ErrorKind.UNAUTHORIZED) {
                     offlineDownloadManager.wipeAccountData(session.user.id)
+                    lessonMaterialsRepository.clearAccountData(session.user.id)
                     sessionManager.clearSession(session.token)
                 } else {
                     offlineDownloadManager.enforceExpiry()
@@ -131,9 +142,11 @@ class AuthRepositoryImpl @Inject constructor(
                     safeApiCall {
                         if (previousUserId != null && previousUserId != user.id) {
                             offlineDownloadManager.wipeAccountData(previousUserId)
+                            lessonMaterialsRepository.clearAccountData(previousUserId)
                         }
                         sessionManager.saveSession(session)
                         offlineDownloadManager.setActiveAccount(user.id)
+                        lessonMaterialsRepository.setActiveAccount(user.id)
                         offlineDownloadManager.recheckOnlineGrants()
                         session
                     }
@@ -167,6 +180,7 @@ class AuthRepositoryImpl @Inject constructor(
     override suspend fun clearLocalSession() {
         val currentUserId = sessionManager.loadSession()?.user?.id
         offlineDownloadManager.wipeAccountData(currentUserId)
+        lessonMaterialsRepository.clearAccountData(currentUserId)
         mediaAuthHeaderStore.clear()
         lessonBookmarkRepository.clearLocalCache()
         sessionManager.clearSession()

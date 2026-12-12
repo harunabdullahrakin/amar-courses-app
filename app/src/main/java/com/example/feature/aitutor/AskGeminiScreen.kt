@@ -4,10 +4,28 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,25 +36,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Close
@@ -47,22 +64,23 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -74,11 +92,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.core.designsystem.theme.Amber500
-import com.example.core.designsystem.theme.Teal600
-import com.example.core.designsystem.theme.Teal900
+import com.example.core.designsystem.components.AmarStudyLogoBadge
+import kotlinx.coroutines.delay
 
-private data class StarterPrompt(
+internal data class StarterPrompt(
     val title: String,
     val prompt: String,
     val mode: TutorPromptMode,
@@ -99,9 +116,9 @@ private val STARTER_PROMPTS = listOf(
         icon = Icons.Rounded.AutoGraph
     ),
     StarterPrompt(
-        title = "নিউটনের সূত্র গ্রাফসহ বোঝাও",
+        title = "নিউটনের সূত্র ধাপে ধাপে বোঝাও",
         prompt = "নিউটনের দ্বিতীয় সূত্র (F = ma) গ্রাফ ও ধাপে ধাপে ব্যাখ্যাসহ সহজ করে বোঝাও",
-        mode = TutorPromptMode.GRAPH,
+        mode = TutorPromptMode.STEP_BY_STEP,
         icon = Icons.Rounded.FormatListNumbered
     ),
     StarterPrompt(
@@ -121,17 +138,9 @@ fun AskGeminiScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val listState = rememberLazyListState()
 
     LaunchedEffect(courseContext) {
         viewModel.setCourseContext(courseContext)
-    }
-
-    LaunchedEffect(uiState.messages.size, uiState.isLoading) {
-        if (uiState.messages.isNotEmpty() || uiState.isLoading) {
-            val targetIndex = (uiState.messages.size + if (uiState.isLoading) 1 else 0 - 1).coerceAtLeast(0)
-            listState.animateScrollToItem(targetIndex)
-        }
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -142,6 +151,51 @@ fun AskGeminiScreen(
         }
     }
 
+    AmarAiScreenContent(
+        uiState = uiState,
+        showBackButton = showBackButton,
+        onBack = onBack,
+        onClearChat = viewModel::clearChat,
+        onPickStarter = { starter -> viewModel.sendSuggestedPrompt(starter.prompt, starter.mode) },
+        onFollowUpClick = { prompt -> viewModel.sendSuggestedPrompt(prompt, TutorPromptMode.AUTO) },
+        onRetryLastFailed = viewModel::retryLastFailed,
+        onRemoveImage = viewModel::clearAttachedImage,
+        onSelectMode = viewModel::selectMode,
+        onAttachImageClick = {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        },
+        onInputChange = viewModel::onInputChange,
+        onSendMessage = { viewModel.sendMessage() }
+    )
+}
+
+@Composable
+internal fun AmarAiScreenContent(
+    uiState: AskGeminiUiState,
+    showBackButton: Boolean = false,
+    onBack: () -> Unit = {},
+    onClearChat: () -> Unit = {},
+    onPickStarter: (StarterPrompt) -> Unit = {},
+    onFollowUpClick: (String) -> Unit = {},
+    onRetryLastFailed: () -> Unit = {},
+    onRemoveImage: () -> Unit = {},
+    onSelectMode: (TutorPromptMode) -> Unit = {},
+    onAttachImageClick: () -> Unit = {},
+    onInputChange: (String) -> Unit = {},
+    onSendMessage: () -> Unit = {}
+) {
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(uiState.messages.size, uiState.isLoading) {
+        if (uiState.messages.isNotEmpty() || uiState.isLoading) {
+            val totalItems = uiState.messages.size + (if (uiState.isLoading) 1 else 0)
+            val targetIndex = (totalItems - 1).coerceAtLeast(0)
+            listState.animateScrollToItem(targetIndex)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -149,92 +203,81 @@ fun AskGeminiScreen(
             .imePadding()
             .testTag("ask_gemini_screen")
     ) {
-        // Sleek compact top bar
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        // Minimal Chorcha-inspired header using AmarStudy theme tokens
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (showBackButton) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("ask_gemini_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back"
-                        )
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(Brush.linearGradient(listOf(Teal600, Teal900))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Gemini Interactive Tutor",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            if (showBackButton) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("ask_gemini_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(28.dp)
                     )
+                }
+            } else {
+                AmarStudyLogoBadge(
+                    size = 38.dp,
+                    cornerRadius = 19.dp,
+                    innerPadding = 4.dp,
+                    shadowElevation = 1.dp,
+                    contentDescription = "Amar AI",
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Amar AI",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!uiState.courseContext.isNullOrBlank()) {
                     Text(
-                        text = uiState.courseContext?.let { "Context: $it" }
-                            ?: "Interactive graphs · Steps · Quick quizzes",
+                        text = uiState.courseContext,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
 
-                if (uiState.messages.isNotEmpty()) {
-                    IconButton(
-                        onClick = viewModel::clearChat,
-                        enabled = !uiState.isLoading,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("ask_gemini_clear_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Clear conversation",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+            if (uiState.messages.isNotEmpty()) {
+                IconButton(
+                    onClick = onClearChat,
+                    enabled = !uiState.isLoading,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("ask_gemini_clear_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "New chat",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
-        // Main chat / empty state viewport
+        // Chat viewport
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (uiState.messages.isEmpty() && !uiState.isLoading) {
-                GeminiEmptyState(
+                AmarAiEmptyState(
                     courseContext = uiState.courseContext,
-                    onPickPrompt = { starter ->
-                        viewModel.sendSuggestedPrompt(starter.prompt, starter.mode)
-                    }
+                    onPickPrompt = onPickStarter
                 )
             } else {
                 LazyColumn(
@@ -242,47 +285,58 @@ fun AskGeminiScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("ask_gemini_message_list"),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     items(uiState.messages, key = { it.id }) { message ->
                         if (message.author == ChatAuthor.USER) {
-                            UserMessageBubble(message = message)
+                            AmarAiUserPromptBubble(message = message)
                         } else {
-                            GeminiInteractiveMessageCard(
+                            AmarAiInteractiveResponseCard(
                                 message = message,
                                 followUpEnabled = !uiState.isLoading,
-                                onFollowUpClick = { prompt ->
-                                    viewModel.sendSuggestedPrompt(prompt, TutorPromptMode.AUTO)
-                                }
+                                onFollowUpClick = onFollowUpClick
                             )
                         }
                     }
 
                     if (uiState.isLoading) {
                         item(key = "gemini_loading_card") {
-                            GeminiGeneratingCard(
-                                stageText = uiState.streamingStage.ifBlank { "Thinking..." }
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ask_gemini_thinking_indicator")
+                            ) {
+                                AmarAiWorkedStepsTimeline(
+                                    isExpanded = true,
+                                    onToggleExpanded = {},
+                                    isLiveGenerating = true,
+                                    liveStageText = uiState.streamingStage.ifBlank { "Thinking..." }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Real error banner with Retry
-        AnimatedVisibility(visible = uiState.errorMessage != null) {
+        // Error banner with Retry
+        AnimatedVisibility(
+            visible = uiState.errorMessage != null,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
                     .testTag("ask_gemini_error_banner"),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.errorContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -294,7 +348,7 @@ fun AskGeminiScreen(
                     )
                     if (uiState.lastFailedPrompt != null) {
                         Button(
-                            onClick = viewModel::retryLastFailed,
+                            onClick = onRetryLastFailed,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.error,
@@ -316,111 +370,157 @@ fun AskGeminiScreen(
         }
 
         // Attached image preview
-        AnimatedVisibility(visible = uiState.attachedImage != null) {
+        AnimatedVisibility(
+            visible = uiState.attachedImage != null,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
             uiState.attachedImage?.let { bitmap ->
                 AttachedImagePreviewBar(
                     bitmap = bitmap,
-                    onRemove = viewModel::clearAttachedImage
+                    onRemove = onRemoveImage
                 )
             }
         }
 
-        // Bottom composer + quick mode selector strip
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        // Bottom floating composer card (matching screenshot layout with AmarStudy theme colors)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ModeSelectorRow(
-                    selectedMode = uiState.selectedMode,
-                    onSelectMode = viewModel::selectMode
-                )
+            ModeSelectorRow(
+                selectedMode = uiState.selectedMode,
+                onSelectMode = onSelectMode
+            )
 
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    IconButton(
-                        onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        enabled = !uiState.isLoading,
+                    // Circular '+' attach photo button
+                    Box(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .testTag("ask_gemini_attach_image_button")
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                            .clickable(enabled = !uiState.isLoading, onClick = onAttachImageClick)
+                            .testTag("ask_gemini_attach_image_button"),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            imageVector = Icons.Rounded.Add,
                             contentDescription = "Attach question photo",
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
-                    OutlinedTextField(
-                        value = uiState.inputText,
-                        onValueChange = viewModel::onInputChange,
-                        placeholder = {
+                    // Clean borderless input field
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (uiState.inputText.isEmpty()) {
                             Text(
                                 text = when (uiState.selectedMode) {
-                                    TutorPromptMode.GRAPH -> "Plot a function, wave, or chart..."
-                                    TutorPromptMode.STEP_BY_STEP -> "Ask for step-by-step breakdown..."
-                                    TutorPromptMode.QUIZ_ME -> "Topic to quiz yourself on..."
-                                    TutorPromptMode.AUTO -> "Ask anything (EN / বাংলা)..."
+                                    TutorPromptMode.GRAPH -> "Plot a graph or curve…"
+                                    TutorPromptMode.STEP_BY_STEP -> "Ask for step-by-step help…"
+                                    TutorPromptMode.QUIZ_ME -> "Topic to quiz yourself…"
+                                    TutorPromptMode.AUTO -> "Write Your Question"
                                 },
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        },
-                        enabled = !uiState.isLoading,
-                        maxLines = 4,
-                        shape = RoundedCornerShape(22.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { viewModel.sendMessage() }),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("ask_gemini_input")
-                    )
+                        }
+                        BasicTextField(
+                            value = uiState.inputText,
+                            onValueChange = onInputChange,
+                            enabled = !uiState.isLoading,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            maxLines = 4,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { onSendMessage() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ask_gemini_input")
+                        )
+                    }
 
                     val canSend = !uiState.isLoading &&
                         (uiState.inputText.isNotBlank() || uiState.attachedImage != null)
 
-                    IconButton(
-                        onClick = { viewModel.sendMessage() },
-                        enabled = canSend,
+                    val sendBg by animateColorAsState(
+                        targetValue = when {
+                            uiState.isLoading -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            canSend -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        animationSpec = tween(200),
+                        label = "sendBg"
+                    )
+                    val sendScale by animateFloatAsState(
+                        targetValue = if (canSend) 1.0f else 0.95f,
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                        label = "sendScale"
+                    )
+
+                    Box(
                         modifier = Modifier
                             .size(48.dp)
+                            .scale(sendScale)
                             .clip(CircleShape)
-                            .background(
-                                if (canSend) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceContainerHigh
+                            .background(sendBg)
+                            .then(
+                                if (!canSend && !uiState.isLoading) {
+                                    Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                } else {
+                                    Modifier
+                                }
                             )
-                            .testTag("ask_gemini_send_button")
+                            .clickable(enabled = canSend, onClick = onSendMessage)
+                            .testTag("ask_gemini_send_button"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = "Send question",
-                            tint = if (canSend) {
-                                MaterialTheme.colorScheme.onPrimary
+                        AnimatedContent(
+                            targetState = uiState.isLoading,
+                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(180)) },
+                            label = "sendButtonContent"
+                        ) { loading ->
+                            if (loading) {
+                                AnimatedArcSendSpinner(color = MaterialTheme.colorScheme.primary)
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowUpward,
+                                    contentDescription = "Send question",
+                                    tint = if (canSend) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
-                        )
+                        }
                     }
                 }
             }
@@ -447,17 +547,22 @@ private fun ModeSelectorRow(
                 TutorPromptMode.STEP_BY_STEP -> Icons.Rounded.FormatListNumbered
                 TutorPromptMode.QUIZ_ME -> Icons.Rounded.Quiz
             }
+            val bgColor by animateColorAsState(
+                targetValue = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                animationSpec = tween(180),
+                label = "modeBg_${mode.name}"
+            )
             Surface(
                 modifier = Modifier
                     .clip(RoundedCornerShape(18.dp))
                     .clickable { onSelectMode(mode) }
                     .testTag("tutor_mode_${mode.name.lowercase()}"),
                 shape = RoundedCornerShape(18.dp),
-                color = if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                },
+                color = bgColor,
                 border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Row(
@@ -492,25 +597,37 @@ private fun ModeSelectorRow(
 }
 
 @Composable
-private fun GeminiEmptyState(
+private fun AmarAiEmptyState(
     courseContext: String?,
     onPickPrompt: (StarterPrompt) -> Unit
 ) {
+    val pulse = rememberInfiniteTransition(label = "emptyHeroPulse")
+    val glowScale by pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "glowScale"
+    )
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "hero") {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -518,27 +635,33 @@ private fun GeminiEmptyState(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(15.dp))
-                                .background(Brush.linearGradient(listOf(Teal600, Teal900))),
+                                .size(52.dp)
+                                .scale(glowScale)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
+                                .border(
+                                    width = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                                    shape = CircleShape
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoGraph,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(26.dp)
+                            AmarStudyLogoBadge(
+                                size = 40.dp,
+                                cornerRadius = 20.dp,
+                                innerPadding = 4.dp,
+                                shadowElevation = 0.dp
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Learn Visually with Gemini",
+                                text = "Learn Step by Step with Amar AI",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Interactive graphs, checkable steps & instant quizzes.",
+                                text = "Clear numbered explanations, graphs, formulas & quick quizzes.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -549,8 +672,8 @@ private fun GeminiEmptyState(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        CapabilityPill(icon = Icons.Rounded.AutoGraph, label = "Graphs", modifier = Modifier.weight(1f))
                         CapabilityPill(icon = Icons.Rounded.FormatListNumbered, label = "Steps", modifier = Modifier.weight(1f))
+                        CapabilityPill(icon = Icons.Rounded.AutoGraph, label = "Graphs", modifier = Modifier.weight(1f))
                         CapabilityPill(icon = Icons.Rounded.Quiz, label = "Quizzes", modifier = Modifier.weight(1f))
                     }
 
@@ -586,58 +709,71 @@ private fun GeminiEmptyState(
 
         item(key = "try_label") {
             Text(
-                text = "Try interactive prompts",
+                text = "Try asking Amar AI",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 2.dp)
+                modifier = Modifier.padding(start = 2.dp, top = 4.dp)
             )
         }
 
         items(STARTER_PROMPTS.size, key = { "starter_$it" }) { idx ->
             val starter = STARTER_PROMPTS[idx]
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onPickPrompt(starter) }
-                    .testTag("ask_gemini_starter_$idx"),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            var appeared by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                delay(idx * 55L)
+                appeared = true
+            }
+            AnimatedVisibility(
+                visible = appeared,
+                enter = fadeIn(tween(220)) + slideInVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    initialOffsetY = { it / 4 }
+                )
             ) {
-                Row(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onPickPrompt(starter) }
+                        .testTag("ask_gemini_starter_$idx"),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(11.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = starter.icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(8.dp).size(18.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = starter.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = starter.prompt,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Icon(
+                                imageVector = starter.icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(9.dp).size(18.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = starter.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = starter.prompt,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -680,187 +816,6 @@ private fun CapabilityPill(
 }
 
 @Composable
-private fun UserMessageBubble(message: TutorChatMessage) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End
-    ) {
-        Surface(
-            modifier = Modifier.widthIn(max = 310.dp),
-            shape = RoundedCornerShape(
-                topStart = 20.dp,
-                topEnd = 20.dp,
-                bottomStart = 20.dp,
-                bottomEnd = 6.dp
-            ),
-            color = MaterialTheme.colorScheme.primary
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                message.attachedBitmap?.let { bmp ->
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = "Attached study photo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(150.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
-                }
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GeminiInteractiveMessageCard(
-    message: TutorChatMessage,
-    followUpEnabled: Boolean,
-    onFollowUpClick: (String) -> Unit
-) {
-    val structured = message.structured
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("gemini_interactive_reply"),
-        shape = RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = 20.dp,
-            bottomStart = 6.dp,
-            bottomEnd = 20.dp
-        ),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(Teal600, Teal900))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-                Text(
-                    text = "Gemini Tutor",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (structured?.graph != null) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Amber500.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = "Interactive Graph",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Amber500,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-
-            // Core summary explanation
-            Text(
-                text = structured?.summary?.ifBlank { message.text } ?: message.text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            // Interactive Canvas graph
-            structured?.graph?.let { graphData ->
-                InteractiveGraphCard(graph = graphData)
-            }
-
-            // Key formula pills
-            if (structured != null && structured.formulas.isNotEmpty()) {
-                FormulaStrip(formulas = structured.formulas)
-            }
-
-            // Interactive expandable + checkable steps
-            if (structured != null && structured.steps.isNotEmpty()) {
-                InteractiveStepsSection(steps = structured.steps)
-            }
-
-            // Interactive mini-quiz
-            if (structured != null && structured.quiz.isNotEmpty()) {
-                InteractiveMiniQuizCard(questions = structured.quiz)
-            }
-
-            // 1-tap follow-ups
-            if (structured != null && structured.followUps.isNotEmpty()) {
-                FollowUpChipsRow(
-                    followUps = structured.followUps,
-                    enabled = followUpEnabled,
-                    onSelect = onFollowUpClick
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GeminiGeneratingCard(stageText: String) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("ask_gemini_thinking_indicator"),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.4.dp,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = stageText,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Preparing interactive visuals & steps",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun AttachedImagePreviewBar(
     bitmap: Bitmap,
     onRemove: () -> Unit
@@ -868,7 +823,7 @@ private fun AttachedImagePreviewBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {

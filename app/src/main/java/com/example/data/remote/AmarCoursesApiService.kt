@@ -10,6 +10,7 @@ import com.example.data.model.CoursesListResponseDto
 import com.example.data.model.GoogleAuthRequestDto
 import com.example.data.model.GoogleAuthResponseDto
 import com.example.data.model.LessonDetailResponseDto
+import com.example.data.model.LessonMaterialsResponseDto
 import com.example.data.model.LessonPlayResponseDto
 import com.example.data.model.LessonsResponseDto
 import com.example.data.model.LogoutResponseDto
@@ -89,6 +90,11 @@ interface AmarCoursesApiService {
     suspend fun getLessonDetail(
         @Path("lessonId") lessonId: Long
     ): LessonDetailResponseDto
+
+    @GET("api/lessons/{lessonId}/materials")
+    suspend fun getLessonMaterials(
+        @Path("lessonId") lessonId: Long
+    ): Response<LessonMaterialsResponseDto>
 
     @GET("api/bookmarks")
     suspend fun getLessonBookmarks(): BookmarksResponseDto

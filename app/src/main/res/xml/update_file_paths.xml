@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- Strictly scope FileProvider ONLY to the private app_updates cache subfolder -->
+    <!-- Strictly scope FileProvider ONLY to private app_updates and lecture_sheets cache subfolders -->
     <cache-path
         name="app_updates"
         path="app_updates/" />
+    <cache-path
+        name="lecture_sheets"
+        path="lecture_sheets/" />
 </paths>

@@ -5,7 +5,9 @@ import com.example.domain.repository.BookmarkRepository
 import com.example.domain.repository.CourseRepository
 import com.example.domain.repository.CurriculumRepository
 import com.example.domain.repository.HealthRepository
+import com.example.domain.repository.LectureSheetOpener
 import com.example.domain.repository.LessonBookmarkRepository
+import com.example.domain.repository.LessonMaterialsRepository
 import com.example.domain.repository.McqRepository
 import com.example.domain.repository.PlaybackRepository
 import com.example.domain.repository.UserPreferencesRepository
@@ -54,4 +56,12 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindMcqRepository(impl: McqRepositoryImpl): McqRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindLessonMaterialsRepository(impl: WorkerLessonMaterialsRepository): LessonMaterialsRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindLectureSheetOpener(impl: AndroidLectureSheetOpener): LectureSheetOpener
 }

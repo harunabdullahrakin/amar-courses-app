@@ -6,9 +6,12 @@ import com.example.domain.model.AppThemeMode
 import com.example.domain.model.AuthSession
 import com.example.domain.model.Chapter
 import com.example.domain.model.Course
+import com.example.domain.model.DownloadedSheetFile
 import com.example.domain.model.EnrolledCourse
 import com.example.domain.model.HealthStatus
 import com.example.domain.model.LessonBookmark
+import com.example.domain.model.LessonMaterialDocument
+import com.example.domain.model.LessonMaterialsResult
 import com.example.domain.model.McqAnswerFeedback
 import com.example.domain.model.McqCatalog
 import com.example.domain.model.McqFilterSelection
@@ -17,12 +20,14 @@ import com.example.domain.model.MediaUploadStatus
 import com.example.domain.model.PlaybackAuthorizationResult
 import com.example.domain.model.PlaybackMedia
 import com.example.domain.model.ProviderCategory
+import com.example.domain.model.SheetDownloadState
 import com.example.domain.model.Subject
 import com.example.domain.model.User
 import com.example.domain.model.VideoLesson
 import com.example.domain.model.WatchProgress
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import java.io.File
 
 interface AuthRepository {
     val currentUser: Flow<User?>
@@ -135,4 +140,25 @@ interface McqRepository {
         questionId: String,
         choiceIndex: Int
     ): AppResult<McqAnswerFeedback>
+}
+
+interface LessonMaterialsRepository {
+    val sheetDownloads: StateFlow<Map<String, SheetDownloadState>>
+    suspend fun getLessonMaterials(
+        lessonId: Long,
+        isAdminUser: Boolean
+    ): LessonMaterialsResult
+
+    suspend fun downloadLectureSheet(
+        document: LessonMaterialDocument
+    ): Result<DownloadedSheetFile>
+
+    suspend fun setActiveAccount(userId: String?)
+    suspend fun clearAccountData(userId: String? = null)
+    fun cancelActiveDownloads()
+}
+
+interface LectureSheetOpener {
+    fun openDownloadedSheet(file: File, mimeType: String?): Boolean
+    fun openYouTubeUrl(url: String): Boolean
 }
