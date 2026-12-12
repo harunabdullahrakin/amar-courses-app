@@ -1,0 +1,80 @@
+name: AmarStudy
+options:
+  bundleIdPrefix: com.aistudio.amarcourses
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    INFOPLIST_FILE: AmarStudy/Info.plist
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    AMAR_USE_STAGING_WORKER: "YES"
+    AMAR_DISPLAY_NAME: "AmarStudy"
+    AMAR_GOOGLE_IOS_CLIENT_ID: ""
+    AMAR_AI_TUTOR_ENDPOINT: ""
+    AMAR_GEMINI_API_KEY: ""
+  configs:
+    Debug:
+      AMAR_USE_STAGING_WORKER: "YES"
+      PRODUCT_BUNDLE_IDENTIFIER: com.aistudio.amarcourses.xmkqvr.staging
+      AMAR_DISPLAY_NAME: "AmarStudy Staging"
+    Release:
+      AMAR_USE_STAGING_WORKER: "NO"
+      PRODUCT_BUNDLE_IDENTIFIER: com.aistudio.amarcourses.xmkqvr
+      AMAR_DISPLAY_NAME: "AmarStudy"
+
+targets:
+  AmarStudy:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: AmarStudy
+        excludes:
+          - "**/*.md"
+    settings:
+      base:
+        PRODUCT_NAME: AmarStudy
+        GENERATE_INFOPLIST_FILE: NO
+        SUPPORTS_MACCATALYST: NO
+        ENABLE_PREVIEWS: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+
+  AmarStudyTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: AmarStudyTests
+    dependencies:
+      - target: AmarStudy
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/AmarStudy.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AmarStudy"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  AmarStudy:
+    build:
+      targets:
+        AmarStudy: all
+        AmarStudyTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - AmarStudyTests
+    archive:
+      config: Release

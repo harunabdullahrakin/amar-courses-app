@@ -7,6 +7,7 @@ import com.example.core.network.MediaOkHttpClient
 import com.example.domain.model.PlaybackAuthorizationResult
 import com.example.domain.model.PlaybackMedia
 import com.example.domain.model.WatchProgress
+import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.PlaybackRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -64,6 +65,7 @@ data class VideoPlayerUiState(
     val bufferedPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val isFullscreen: Boolean = false,
+    val isAdmin: Boolean = false,
     val playbackError: String? = null,
     val errorCategory: PlaybackErrorCategory = PlaybackErrorCategory.NONE
 )
@@ -76,14 +78,16 @@ class VideoPlayerViewModel internal constructor(
     private val delayProvider: suspend (Long) -> Unit,
     private val clockMs: () -> Long,
     private val proactiveRefreshDelayProvider: suspend (Long) -> Unit = { millis -> delay(millis) },
-    private val uploadStatusDelayProvider: suspend (Long) -> Unit = { millis -> delay(millis) }
+    private val uploadStatusDelayProvider: suspend (Long) -> Unit = { millis -> delay(millis) },
+    private val authRepository: AuthRepository? = null
 ) : ViewModel() {
 
     @Inject
     constructor(
         playbackRepository: PlaybackRepository,
         mediaAuthHeaderStore: MediaAuthHeaderStore,
-        @MediaOkHttpClient mediaOkHttpClient: OkHttpClient
+        @MediaOkHttpClient mediaOkHttpClient: OkHttpClient,
+        authRepository: AuthRepository
     ) : this(
         playbackRepository = playbackRepository,
         mediaAuthHeaderStore = mediaAuthHeaderStore,
@@ -91,11 +95,22 @@ class VideoPlayerViewModel internal constructor(
         delayProvider = { millis -> delay(millis) },
         clockMs = { System.currentTimeMillis() },
         proactiveRefreshDelayProvider = { millis -> delay(millis) },
-        uploadStatusDelayProvider = { millis -> delay(millis) }
+        uploadStatusDelayProvider = { millis -> delay(millis) },
+        authRepository = authRepository
     )
 
     private val _uiState = MutableStateFlow(VideoPlayerUiState())
     val uiState: StateFlow<VideoPlayerUiState> = _uiState.asStateFlow()
+
+    init {
+        authRepository?.let { repo ->
+            viewModelScope.launch {
+                repo.currentUser.collect { user ->
+                    _uiState.update { it.copy(isAdmin = user?.isAdmin == true) }
+                }
+            }
+        }
+    }
 
     private var activeLessonId: Long? = null
     private var activePreviewKey: String? = null

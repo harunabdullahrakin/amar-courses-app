@@ -402,7 +402,7 @@ class AuthorizedPlaybackRepositoryImpl internal constructor(
                         val deliverySource = body.deliverySource
                             ?.trim()
                             ?.lowercase(Locale.US)
-                            ?.takeIf { it == "origin" || it == "telegram" }
+                            ?.takeIf { it.isNotEmpty() }
                             ?: when (playbackStatus) {
                                 "streamable" -> "origin"
                                 "ready" -> "telegram"
@@ -449,7 +449,7 @@ class AuthorizedPlaybackRepositoryImpl internal constructor(
                     "queued" -> "Video queued"
                     "resolving" -> "Resolving video source"
                     "downloading" -> "Downloading the video"
-                    "uploading" -> "Saving the video to Telegram"
+                    "uploading" -> "Finishing video preparation"
                     "verifying" -> "Verifying the saved video"
                     "downloaded", "ready" -> "Getting the video ready to play"
                     else -> body?.message?.takeIf { it.isNotBlank() } ?: "Getting video ready"

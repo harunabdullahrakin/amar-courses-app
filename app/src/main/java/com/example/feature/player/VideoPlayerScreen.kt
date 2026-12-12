@@ -72,6 +72,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.example.core.common.LocalAppStrings
 import com.example.core.designsystem.components.PreviewBanner
+import com.example.domain.model.PlaybackMedia
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
@@ -479,76 +480,13 @@ fun VideoPlayerScreen(
                             )
                         }
 
-                        // Stream format, delivery source, and screen capture security badges
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text(
-                                    text = when {
-                                        media?.isSamplePreview == true -> "Sample Preview"
-                                        media?.isHls == true -> "HLS Adaptive"
-                                        media != null -> "Authorized Stream"
-                                        uiState.isPreparing -> "Getting Video Ready"
-                                        else -> "Protected Lesson"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-
-                            val deliverySourceLabel = when (media?.deliverySource) {
-                                "origin" -> "Source: Origin"
-                                "telegram" -> "Source: Telegram"
-                                else -> null
-                            }
-                            if (deliverySourceLabel != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    modifier = Modifier.testTag("player_delivery_source_badge")
-                                ) {
-                                    Text(
-                                        text = deliverySourceLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Security,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = strings.screenCaptureProtected,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
+                        // Stream format, admin-only delivery source, and screen capture security badges
+                        VideoPlayerMetadataBadges(
+                            media = media,
+                            isPreparing = uiState.isPreparing,
+                            isAdmin = uiState.isAdmin,
+                            screenCaptureProtectedLabel = strings.screenCaptureProtected
+                        )
 
                         // Playback speed card (accessible touch targets, horizontally scrollable)
                         Surface(
@@ -604,6 +542,92 @@ fun VideoPlayerScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+internal fun deliverySourceDisplayLabel(deliverySource: String?, isAdmin: Boolean): String? {
+    if (!isAdmin) return null
+    val normalized = deliverySource?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+    return when (normalized) {
+        "origin" -> "Source: Origin"
+        "telegram" -> "Source: Telegram"
+        "direct" -> "Source: Direct"
+        else -> "Source: ${normalized.replaceFirstChar { it.uppercase() }}"
+    }
+}
+
+@Composable
+internal fun VideoPlayerMetadataBadges(
+    media: PlaybackMedia?,
+    isPreparing: Boolean,
+    isAdmin: Boolean,
+    screenCaptureProtectedLabel: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.primaryContainer
+        ) {
+            Text(
+                text = when {
+                    media?.isSamplePreview == true -> "Sample Preview"
+                    media?.isHls == true -> "HLS Adaptive"
+                    media != null -> "Authorized Stream"
+                    isPreparing -> "Getting Video Ready"
+                    else -> "Protected Lesson"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+
+        val deliverySourceLabel = deliverySourceDisplayLabel(media?.deliverySource, isAdmin)
+        if (deliverySourceLabel != null) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.testTag("player_delivery_source_badge")
+            ) {
+                Text(
+                    text = deliverySourceLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Security,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = screenCaptureProtectedLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

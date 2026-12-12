@@ -18,13 +18,18 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.theme.AmarCoursesTheme
 import com.example.domain.model.PlaybackMedia
+import com.example.domain.model.User
 import com.example.feature.player.BackgroundTransferStage
 import com.example.feature.player.PlaybackErrorCategory
 import com.example.feature.player.PlayerOverlayHost
+import com.example.feature.player.VideoPlayerMetadataBadges
 import com.example.feature.player.VideoPlayerUiState
 import com.example.feature.player.backgroundTransferStatusLabel
+import com.example.feature.player.deliverySourceDisplayLabel
 import com.example.feature.player.formatPlaybackTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -286,5 +291,60 @@ class PlayerControlsUiRobolectricTest {
                 )
             )
         )
+    }
+
+    @Test
+    fun deliverySourceBadge_isVisibleOnlyForAdmins_andHiddenForRegularUsers() {
+        assertFalse(User(id = "1", name = "Student", email = "s@example.com", role = "student").isAdmin)
+        assertFalse(User(id = "2", name = "Guest", email = "g@example.com", role = "").isAdmin)
+        assertTrue(User(id = "3", name = "Admin", email = "a@example.com", role = "admin").isAdmin)
+        assertTrue(User(id = "4", name = "SuperAdmin", email = "sa@example.com", role = "SUPER_ADMIN").isAdmin)
+
+        assertNull(deliverySourceDisplayLabel("telegram", isAdmin = false))
+        assertNull(deliverySourceDisplayLabel("direct", isAdmin = false))
+        assertNull(deliverySourceDisplayLabel("origin", isAdmin = false))
+        assertEquals("Source: Telegram", deliverySourceDisplayLabel("telegram", isAdmin = true))
+        assertEquals("Source: Direct", deliverySourceDisplayLabel("direct", isAdmin = true))
+        assertEquals("Source: Origin", deliverySourceDisplayLabel("origin", isAdmin = true))
+
+        var isAdmin by mutableStateOf(false)
+        var source by mutableStateOf("telegram")
+
+        composeTestRule.setContent {
+            AmarCoursesTheme {
+                VideoPlayerMetadataBadges(
+                    media = PlaybackMedia(
+                        lessonId = 90003L,
+                        title = "ACS Physics",
+                        subtitle = "ACS",
+                        streamUrl = "https://scholar.zone.id/api/v1/stream/test",
+                        isHls = false,
+                        deliverySource = source
+                    ),
+                    isPreparing = false,
+                    isAdmin = isAdmin,
+                    screenCaptureProtectedLabel = "Screen capture protected"
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("player_delivery_source_badge").assertDoesNotExist()
+
+        // Admin sees Telegram source
+        isAdmin = true
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("player_delivery_source_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Source: Telegram").assertIsDisplayed()
+
+        // Admin sees Direct source
+        source = "direct"
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Source: Direct").assertIsDisplayed()
+
+        // Switching back to non-admin hides it immediately
+        isAdmin = false
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("player_delivery_source_badge").assertDoesNotExist()
     }
 }

@@ -1,4 +1,4 @@
-name: Publish staging APK
+name: Publish staging Android & iOS releases
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  publish:
+  build-android:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -86,13 +86,117 @@ jobs:
             grep -F "package: name='com.aistudio.amarcourses.xmkqvr.staging' versionCode='$GITHUB_RUN_NUMBER'"
           sha256sum amar-courses-staging.apk > amar-courses-staging.apk.sha256
 
+      - name: Upload Android staging artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-staging-release
+          path: |
+            amar-courses-staging.apk
+            amar-courses-staging.apk.sha256
+
+  build-ios:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate AmarStudy Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Run iOS unit tests on Simulator
+        working-directory: ios
+        run: |
+          sim_id="$(xcrun simctl list devices available iPhone --json | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; phones=[p for r in d.values() for p in r if p.get("isAvailable")]; print(phones[-1]["udid"] if phones else "")')"
+          if [[ -n "$sim_id" ]]; then
+            xcodebuild test \
+              -project AmarStudy.xcodeproj \
+              -scheme AmarStudy \
+              -destination "id=$sim_id" \
+              CODE_SIGNING_ALLOWED=NO
+          else
+            echo "::warning::No available iPhone simulator found; skipping simulator XCTest run."
+          fi
+
+      - name: Build iOS staging IPA
+        working-directory: ios
+        env:
+          GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
+          AMAR_AI_TUTOR_ENDPOINT: ${{ secrets.AMAR_AI_TUTOR_ENDPOINT }}
+          AMAR_GEMINI_API_KEY: ${{ secrets.AMAR_GEMINI_API_KEY }}
+        run: |
+          derived="$RUNNER_TEMP/ios-derived"
+          xcodebuild build \
+            -project AmarStudy.xcodeproj \
+            -scheme AmarStudy \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$derived" \
+            AMAR_USE_STAGING_WORKER=YES \
+            PRODUCT_BUNDLE_IDENTIFIER=com.aistudio.amarcourses.xmkqvr.staging \
+            AMAR_DISPLAY_NAME="AmarStudy Staging" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            AMAR_GOOGLE_IOS_CLIENT_ID="${GOOGLE_IOS_CLIENT_ID}" \
+            AMAR_AI_TUTOR_ENDPOINT="${AMAR_AI_TUTOR_ENDPOINT}" \
+            AMAR_GEMINI_API_KEY="${AMAR_GEMINI_API_KEY}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+          app_path="$derived/Build/Products/Release-iphoneos/AmarStudy.app"
+          test -d "$app_path" || { echo "Missing built AmarStudy.app"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/ipa-stage/Payload"
+          cp -R "$app_path" "$RUNNER_TEMP/ipa-stage/Payload/"
+          (cd "$RUNNER_TEMP/ipa-stage" && zip -qry "$GITHUB_WORKSPACE/amarstudy-staging-ios.ipa" Payload)
+          shasum -a 256 "$GITHUB_WORKSPACE/amarstudy-staging-ios.ipa" | awk '{print $1 "  amarstudy-staging-ios.ipa"}' > "$GITHUB_WORKSPACE/amarstudy-staging-ios.ipa.sha256"
+
+      - name: Upload iOS staging artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-staging-release
+          path: |
+            amarstudy-staging-ios.ipa
+            amarstudy-staging-ios.ipa.sha256
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [build-android, build-ios]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-staging-release
+          path: release-assets
+
+      - name: Download iOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-staging-release
+          path: release-assets
+
       - name: Publish GitHub prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="staging-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" amar-courses-staging.apk amar-courses-staging.apk.sha256 \
+          gh release create "$tag" \
+            release-assets/amar-courses-staging.apk \
+            release-assets/amar-courses-staging.apk.sha256 \
+            release-assets/amarstudy-staging-ios.ipa \
+            release-assets/amarstudy-staging-ios.ipa.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Amar Courses Staging ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
-            --notes "Staging Android build from ${GITHUB_SHA}. Install amar-courses-staging.apk to test against the staging API." \
+            --title "AmarStudy Staging ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
+            --notes "Staging Android and iOS builds from ${GITHUB_SHA}.
+
+- **Android:** Install \`amar-courses-staging.apk\` to test against the staging API.
+- **iOS:** Install \`amarstudy-staging-ios.ipa\` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing." \
             --prerelease --latest=false

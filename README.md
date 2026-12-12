@@ -1,8 +1,11 @@
-# Amar Courses Android
+# AmarStudy (Android & iOS)
 
-## Staging playback build
+## Staging releases (Android & iOS)
 
-Every push to `main` builds a signed APK and publishes it under [GitHub Releases](https://github.com/harunabdullahrakin/amar-courses-app/releases). Install `amar-courses-staging.apk`. It uses the separate `com.aistudio.amarcourses.xmkqvr.staging` package and can coexist with Amar Courses. The GitHub signing certificate and this package must be registered as an Android OAuth client to test Google sign-in.
+Every push to `main` builds both the signed Android APK (`amar-courses-staging.apk`) and the native SwiftUI iOS IPA (`amarstudy-staging-ios.ipa`) and publishes them together under [GitHub Releases](https://github.com/harunabdullahrakin/amar-courses-app/releases).
+
+- **Android:** Install `amar-courses-staging.apk`. It uses the separate `com.aistudio.amarcourses.xmkqvr.staging` package and can coexist with production AmarStudy.
+- **iOS:** Install `amarstudy-staging-ios.ipa` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing. To open locally in Xcode on macOS, run `cd ios && xcodegen generate && open AmarStudy.xcodeproj`.
 
 Debug builds, including the Google AI Studio preview, default to the staging Worker.
 
@@ -12,7 +15,7 @@ Debug builds, including the Google AI Studio preview, default to the staging Wor
 
 On Windows, run the checked-in wrapper with `java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain` in place of `./gradlew`.
 
-Use Android SDK Platform 36.1 and the registered Android debug signing configuration. Set `GOOGLE_WEB_CLIENT_ID` in AI Studio Secrets or the local `.env` to the app's Google web OAuth client ID. Release builds use the production Worker. For a debug build against production, pass `-PamarStaging=false`.
+Use Android SDK Platform 36.1 and the registered Android debug signing configuration. Set `GOOGLE_WEB_CLIENT_ID` in AI Studio Secrets or the local `.env` to the app's Google web OAuth client ID. For iOS CI builds, optional GitHub secrets `GOOGLE_IOS_CLIENT_ID`, `AMAR_AI_TUTOR_ENDPOINT`, and `AMAR_GEMINI_API_KEY` enable Google Sign-In and Amar Tutor. Release builds use the production Worker. For a debug build against production, pass `-PamarStaging=false`.
 
 ## Staging test plan
 

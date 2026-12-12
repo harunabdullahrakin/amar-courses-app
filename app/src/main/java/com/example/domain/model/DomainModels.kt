@@ -5,7 +5,14 @@ data class User(
     val name: String,
     val email: String,
     val role: String
-)
+) {
+    val isAdmin: Boolean
+        get() = role.trim().lowercase() in ADMIN_ROLES
+
+    companion object {
+        private val ADMIN_ROLES = setOf("admin", "superadmin", "super_admin", "owner", "staff")
+    }
+}
 
 data class AuthSession(
     val token: String,
