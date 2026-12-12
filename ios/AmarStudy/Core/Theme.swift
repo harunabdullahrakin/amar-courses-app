@@ -4,19 +4,21 @@ enum AmarTheme {
     static let brandOrange = Color(red: 0.918, green: 0.345, blue: 0.047)       // #EA580C
     static let brandOrangeLight = Color(red: 0.984, green: 0.573, blue: 0.235)  // #FB923C
     static let brandOrangeSoft = Color(red: 1.0, green: 0.929, blue: 0.835)     // #FFEDD5
+    static let emeraldAccent = Color(red: 0.063, green: 0.725, blue: 0.506)     // #10B981
+    static let emeraldDeep = Color(red: 0.020, green: 0.588, blue: 0.412)       // #059669
     static let academicTeal = Color(red: 0.059, green: 0.463, blue: 0.431)      // #0F766E
     static let academicTealLight = Color(red: 0.176, green: 0.831, blue: 0.749) // #2DD4BF
-    static let warmIvory = Color(red: 0.992, green: 0.980, blue: 0.965)         // #FDF9F6
-    static let warmObsidian = Color(red: 0.075, green: 0.063, blue: 0.055)      // #13100E
-    static let obsidianCard = Color(red: 0.125, green: 0.106, blue: 0.094)      // #201B18
+    static let warmIvory = Color(red: 0.980, green: 0.976, blue: 0.969)         // #FAF9F7
+    static let warmObsidian = Color(red: 0.059, green: 0.067, blue: 0.086)      // #0F1116
+    static let obsidianCard = Color(red: 0.094, green: 0.106, blue: 0.133)      // #181B22
     static let roseError = Color(red: 0.882, green: 0.114, blue: 0.282)         // #E11D48
 
     static func primary(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? brandOrangeLight : brandOrange
+        scheme == .dark ? emeraldAccent : emeraldDeep
     }
 
     static func secondary(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? academicTealLight : academicTeal
+        scheme == .dark ? brandOrangeLight : brandOrange
     }
 
     static func background(for scheme: ColorScheme) -> Color {
@@ -28,11 +30,11 @@ enum AmarTheme {
     }
 
     static func surfaceVariant(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.17, green: 0.145, blue: 0.129) : Color(red: 0.965, green: 0.945, blue: 0.925)
+        scheme == .dark ? Color(red: 0.125, green: 0.141, blue: 0.180) : Color(red: 0.953, green: 0.957, blue: 0.965)
     }
 
     static func border(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
+        scheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08)
     }
 }
 

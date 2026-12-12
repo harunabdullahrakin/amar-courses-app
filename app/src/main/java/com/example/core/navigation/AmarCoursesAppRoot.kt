@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -54,7 +55,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -237,7 +241,7 @@ fun AmarCoursesAppRoot(
                 contentWindowInsets = if (showTopLevelChrome) WindowInsets.safeDrawing else WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (showTopLevelChrome) {
-                        IconOnlyFloatingNavBar(
+                        DockedStudyNavBar(
                             tabs = topLevelTabs,
                             isTabSelected = { tab -> currentDestination.hasRoute(tab.route::class) },
                             onTabSelected = { tab -> navigateToTab(tab.route) }
@@ -263,64 +267,52 @@ fun AmarCoursesAppRoot(
 }
 
 @Composable
-private fun IconOnlyFloatingNavBar(
+private fun DockedStudyNavBar(
     tabs: List<TopLevelTab>,
     isTabSelected: (TopLevelTab) -> Boolean,
     onTabSelected: (TopLevelTab) -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp
     ) {
-        Surface(
-            modifier = Modifier
-                .widthIn(max = 420.dp)
-                .fillMaxWidth()
-                .height(62.dp),
-            shape = RoundedCornerShape(31.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 4.dp,
-            shadowElevation = 8.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp),
+                    .fillMaxWidth()
+                    .height(68.dp)
+                    .padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 tabs.forEach { tab ->
                     val selected = isTabSelected(tab)
-                    val isAiCenter = tab.route is AskAiRoute
-                    val containerColor by animateColorAsState(
-                        targetValue = when {
-                            selected && isAiCenter -> MaterialTheme.colorScheme.primary
-                            selected -> MaterialTheme.colorScheme.primaryContainer
-                            else -> Color.Transparent
+                    val pillColor by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            Color.Transparent
                         },
                         animationSpec = spring(),
                         label = "navPillColor"
                     )
-                    val iconTint by animateColorAsState(
-                        targetValue = when {
-                            selected && isAiCenter -> MaterialTheme.colorScheme.onPrimary
-                            selected -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    val contentTint by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         animationSpec = spring(),
-                        label = "navIconTint"
+                        label = "navContentTint"
                     )
 
-                    Box(
+                    Column(
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
-                            .clip(CircleShape)
-                            .background(containerColor)
+                            .height(60.dp)
+                            .clip(RoundedCornerShape(14.dp))
                             .semantics {
                                 this.selected = selected
                                 this.contentDescription = tab.contentLabel
@@ -330,18 +322,37 @@ private fun IconOnlyFloatingNavBar(
                                 role = Role.Tab,
                                 onClick = { onTabSelected(tab) }
                             ),
-                        contentAlignment = Alignment.Center
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .widthIn(min = 48.dp)
+                                .height(30.dp)
+                                .clip(CircleShape)
+                                .background(pillColor)
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                 contentDescription = null,
-                                tint = iconTint,
-                                modifier = Modifier.size(if (selected) 25.dp else 23.dp)
+                                tint = contentTint,
+                                modifier = Modifier.size(21.dp)
                             )
-                            if (tab.route is McqPracticeRoute) Text(tab.contentLabel,
-                                color = iconTint, style = MaterialTheme.typography.labelSmall)
                         }
+                        Text(
+                            text = tab.contentLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = contentTint,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 3.dp)
+                        )
                     }
                 }
             }

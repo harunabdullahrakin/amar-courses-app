@@ -359,6 +359,96 @@ class McqPracticeTest {
         composeTestRule.onNodeWithTag("mcq_retry_missed_button").assertIsDisplayed().performClick()
         assertTrue(retryClicked)
     }
+
+    @Test
+    fun mcqStackedSheet_rendersBanglaOptionLettersCollapsibleExplanationAndInstantAnswer() = runTest(testDispatcher) {
+        val fakeRepo = FakeMcqRepository()
+        val vm = McqPracticeViewModel(
+            mcqRepository = fakeRepo,
+            authRepository = FakeAuthRepository(authenticated = true)
+        )
+        advanceUntilIdle()
+        vm.startPractice()
+        advanceUntilIdle()
+
+        // Tapping choice on Q2 immediately scores Q2 in the stacked sheet
+        vm.answerQuestion("q2", 1)
+        advanceUntilIdle()
+        val feedback = vm.uiState.value.feedbackFor(vm.uiState.value.questions[1])
+        assertNotNull(feedback)
+        assertTrue(feedback!!.correct)
+
+        val bnQuestion1 = McqQuestion(
+            id = "bn-1",
+            question = "সংলাপ ও গল্প বলার ছন্দে রচিত কোনটি?",
+            choices = listOf("প্রত্যাবর্তনের লজ্জা", "সুচেতনা", "সোনার তরী", "তাহারেই পড়ে মনে"),
+            subject = "বাংলা",
+            chapter = "পদ্য",
+            topic = null,
+            examType = null,
+            board = null,
+            examYear = null,
+            tags = emptyList()
+        )
+        val bnFeedback = McqAnswerFeedback(
+            correct = false,
+            correctIndex = 0,
+            explanation = "'প্রত্যাবর্তনের লজ্জা' কবিতাটি আল মাহমুদের 'সোনালি কাবিন' কাব্যগ্রন্থ থেকে সংকলিত হয়েছে।"
+        )
+
+        var hideToggled = false
+        composeTestRule.setContent {
+            AmarCoursesTheme {
+                McqPracticeContent(
+                    uiState = McqPracticeUiState(
+                        mode = McqScreenMode.PRACTICE,
+                        isAuthenticated = true,
+                        isLoadingCatalog = false,
+                        questions = listOf(bnQuestion1),
+                        currentIndex = 0,
+                        selectedChoiceByQuestionId = mapOf("bn-1" to 2),
+                        feedbackByQuestionId = mapOf("bn-1" to bnFeedback)
+                    ),
+                    onNavigateBack = {},
+                    onSignInClick = {},
+                    onRetryCatalog = {},
+                    onSelectSubject = {},
+                    onSelectChapter = {},
+                    onSelectTopic = {},
+                    onToggleExamType = {},
+                    onToggleBoard = {},
+                    onToggleYear = {},
+                    onToggleTag = {},
+                    onClearFilters = {},
+                    onStartPractice = {},
+                    onSelectChoice = {},
+                    onSubmitAnswer = {},
+                    onNextQuestion = {},
+                    onLoadNextPage = {},
+                    onRetryMissed = {},
+                    onReturnToCatalog = {},
+                    onAnswerQuestion = { _, _ -> },
+                    onToggleHideAnswers = { hideToggled = true }
+                )
+            }
+        }
+
+        // Bangla option letter badges ক, খ, গ, ঘ and explanation accordion render
+        composeTestRule.onNodeWithText("ক").assertIsDisplayed()
+        composeTestRule.onNodeWithText("গ").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("mcq_practice_container")
+            .performScrollToNode(hasTestTag("mcq_feedback_card"))
+        composeTestRule.onNodeWithText("ব্যাখ্যা").assertIsDisplayed()
+        composeTestRule.onNodeWithText("সঠিক উত্তর: (ক) প্রত্যাবর্তনের লজ্জা").assertIsDisplayed()
+
+        // Collapse explanation accordion by tapping ব্যাখ্যা
+        composeTestRule.onNodeWithText("ব্যাখ্যা").performClick()
+        composeTestRule.onNodeWithText("সঠিক উত্তর: (ক) প্রত্যাবর্তনের লজ্জা").assertDoesNotExist()
+
+        // Eye toggle FAB triggers hide/reveal callback
+        composeTestRule.onNodeWithTag("mcq_hide_answers_fab").assertIsDisplayed().performClick()
+        assertTrue(hideToggled)
+    }
 }
 
 private class FakeAuthRepository(authenticated: Boolean) : AuthRepository {

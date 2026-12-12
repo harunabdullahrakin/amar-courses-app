@@ -18,7 +18,7 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 20) {
                 headerRow
 
-                AmarStudyBannerCard(cornerRadius: 20)
+                quickActionGrid
 
                 if !appState.continueWatching.isEmpty {
                     continueWatchingSection
@@ -29,8 +29,6 @@ struct HomeView: View {
                 if !enrolledCourses.isEmpty {
                     enrolledSection
                 }
-
-                aiTutorBanner
 
                 featuredCoursesSection
             }
@@ -50,17 +48,35 @@ struct HomeView: View {
     }
 
     private var headerRow: some View {
-        HStack(spacing: 12) {
-            AmarStudyLogoBadge(size: 44, cornerRadius: 12, padding: 5)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(appState.strings.appName)
-                    .font(.headline.bold())
-                Text(appState.currentUser.map { "\(appState.strings.welcomeBack), \($0.name)" } ?? appState.strings.guestGreeting)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        HStack {
+            Button {
+                onOpenTab(.myCourses)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "flame.fill")
+                        .font(.subheadline)
+                        .foregroundColor(AmarTheme.brandOrangeLight)
+                    Text("\(appState.continueWatching.count + enrolledCourses.count)")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.primary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(AmarTheme.surfaceVariant(for: scheme))
+                .overlay(Capsule().stroke(AmarTheme.border(for: scheme), lineWidth: 1))
+                .clipShape(Capsule())
             }
+
             Spacer()
+
+            HStack(spacing: 8) {
+                AmarStudyLogoBadge(size: 34, cornerRadius: 10, padding: 4)
+                Text(appState.strings.appName)
+                    .font(.title3.bold())
+            }
+
+            Spacer()
+
             Button {
                 onOpenTab(.profile)
             } label: {
@@ -68,6 +84,60 @@ struct HomeView: View {
             }
             .accessibilityLabel(appState.strings.navProfile)
         }
+    }
+
+    private var quickActionGrid: some View {
+        HStack(spacing: 12) {
+            quickActionTile(
+                title: "Lessons",
+                systemImage: "play.fill",
+                colors: [Color(red: 0.23, green: 0.51, blue: 0.96), Color(red: 0.11, green: 0.31, blue: 0.85)]
+            ) {
+                onOpenTab(.myCourses)
+            }
+            quickActionTile(
+                title: "Catalog",
+                systemImage: "books.vertical.fill",
+                colors: [Color(red: 0.96, green: 0.62, blue: 0.04), Color(red: 0.85, green: 0.47, blue: 0.02)]
+            ) {
+                onOpenTab(.myCourses)
+            }
+            quickActionTile(
+                title: "Saved",
+                systemImage: "bookmark.fill",
+                colors: [Color(red: 0.98, green: 0.44, blue: 0.52), Color(red: 0.88, green: 0.11, blue: 0.28)]
+            ) {
+                onOpenTab(.saved)
+            }
+            quickActionTile(
+                title: appState.strings.navAskAi,
+                systemImage: "sparkles",
+                colors: [Color(red: 0.51, green: 0.55, blue: 0.97), Color(red: 0.31, green: 0.27, blue: 0.90)]
+            ) {
+                onOpenTab(.tutor)
+            }
+        }
+    }
+
+    private func quickActionTile(title: String, systemImage: String, colors: [Color], action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 58, height: 58)
+                    Image(systemName: systemImage)
+                        .font(.title2.bold())
+                        .foregroundColor(.white)
+                }
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
     }
 
     private var continueWatchingSection: some View {
@@ -90,39 +160,46 @@ struct HomeView: View {
                             )
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Image(systemName: "play.circle.fill")
-                                        .font(.title2)
-                                        .foregroundColor(AmarTheme.primary(for: scheme))
-                                    Spacer()
-                                    if item.durationSeconds > 0 {
-                                        Text("\(Int(item.progressFraction * 100))%")
-                                            .font(.caption2.bold())
-                                            .foregroundStyle(.secondary)
+                                ZStack(alignment: .bottom) {
+                                    Image("CoursePlaceholder")
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 232, height: 130)
+                                        .overlay(Color.black.opacity(0.32))
+                                        .overlay {
+                                            Image(systemName: "play.circle.fill")
+                                                .font(.largeTitle)
+                                                .foregroundColor(.white)
+                                        }
+                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                                    VStack(spacing: 6) {
+                                        if item.durationSeconds > 0 {
+                                            Text("\(Int(item.progressFraction * 100))% watched")
+                                                .font(.caption2.bold())
+                                                .foregroundColor(.white)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 4)
+                                                .background(Color.black.opacity(0.68))
+                                                .clipShape(Capsule())
+                                        }
+                                        ProgressView(value: item.progressFraction)
+                                            .tint(AmarTheme.emeraldAccent)
                                     }
+                                    .padding(.bottom, 6)
                                 }
                                 Text(item.lessonTitle)
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.subheadline.weight(.bold))
                                     .foregroundStyle(.primary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
+                                    .lineLimit(1)
                                 if !item.courseTitle.isEmpty {
                                     Text(item.courseTitle)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
-                                ProgressView(value: item.progressFraction)
-                                    .tint(AmarTheme.primary(for: scheme))
                             }
-                            .padding(14)
-                            .frame(width: 230, alignment: .leading)
-                            .background(AmarTheme.surface(for: scheme))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .stroke(AmarTheme.border(for: scheme), lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .frame(width: 232, alignment: .leading)
                         }
                     }
                 }

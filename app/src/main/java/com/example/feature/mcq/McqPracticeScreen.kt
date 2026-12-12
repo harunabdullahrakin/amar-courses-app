@@ -6,6 +6,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,20 +25,27 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.OutlinedFlag
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FilterListOff
-import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -45,6 +53,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -59,9 +69,14 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -76,10 +91,34 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.designsystem.components.EmptyStateView
 import com.example.core.designsystem.components.ErrorStateView
 import com.example.core.designsystem.components.LessonRowSkeleton
+import com.example.core.designsystem.theme.Emerald400
+import com.example.core.designsystem.theme.Emerald50
 import com.example.core.designsystem.theme.Emerald600
+import com.example.core.designsystem.theme.Emerald700
+import com.example.core.designsystem.theme.McqCorrectSolid
+import com.example.core.designsystem.theme.McqExplanationBgDark
+import com.example.core.designsystem.theme.McqExplanationBgLight
+import com.example.core.designsystem.theme.McqNeutralDark
+import com.example.core.designsystem.theme.McqNeutralLight
+import com.example.core.designsystem.theme.McqWrongBgDark
+import com.example.core.designsystem.theme.McqWrongBgLight
+import com.example.core.designsystem.theme.McqWrongSolid
+import com.example.core.designsystem.theme.Rose400
 import com.example.core.designsystem.theme.Rose600
 import com.example.domain.model.McqAnswerFeedback
 import com.example.domain.model.McqQuestion
+
+private val BANGLA_OPTION_LETTERS = listOf("ক", "খ", "গ", "ঘ", "ঙ", "চ")
+
+private fun containsBanglaScript(text: String): Boolean =
+    text.any { it in '\u0980'..'\u09FF' }
+
+private fun optionBadgeLabel(index: Int, useBangla: Boolean): String =
+    if (useBangla) {
+        BANGLA_OPTION_LETTERS.getOrElse(index) { ('A' + index).toString() }
+    } else {
+        ('A' + index).toString()
+    }
 
 @Composable
 fun McqPracticeScreen(
@@ -118,7 +157,11 @@ fun McqPracticeScreen(
         onNextQuestion = viewModel::nextQuestionOrSummary,
         onLoadNextPage = { viewModel.loadNextPageAndContinue() },
         onRetryMissed = viewModel::retryMissedQuestions,
-        onReturnToCatalog = viewModel::returnToCatalog
+        onReturnToCatalog = viewModel::returnToCatalog,
+        onAnswerQuestion = viewModel::answerQuestion,
+        onToggleBookmarkQuestion = viewModel::toggleBookmarkQuestion,
+        onToggleHideAnswers = viewModel::toggleHideAnswers,
+        onOpenSummary = viewModel::openSummary
     )
 }
 
@@ -143,7 +186,11 @@ internal fun McqPracticeContent(
     onNextQuestion: () -> Unit,
     onLoadNextPage: () -> Unit,
     onRetryMissed: () -> Unit,
-    onReturnToCatalog: () -> Unit
+    onReturnToCatalog: () -> Unit,
+    onAnswerQuestion: ((String, Int) -> Unit)? = null,
+    onToggleBookmarkQuestion: (String) -> Unit = {},
+    onToggleHideAnswers: () -> Unit = {},
+    onOpenSummary: () -> Unit = {}
 ) {
     val topBarTitle = when (uiState.mode) {
         McqScreenMode.CATALOG -> "MCQ Practice"
@@ -188,9 +235,33 @@ internal fun McqPracticeContent(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    containerColor = MaterialTheme.colorScheme.surface
                 )
             )
+        },
+        floatingActionButton = {
+            if (uiState.mode == McqScreenMode.PRACTICE && uiState.questions.isNotEmpty()) {
+                FloatingActionButton(
+                    onClick = onToggleHideAnswers,
+                    containerColor = Emerald700,
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.testTag("mcq_hide_answers_fab")
+                ) {
+                    Icon(
+                        imageVector = if (uiState.hideAnswersMode) {
+                            Icons.Rounded.Visibility
+                        } else {
+                            Icons.Rounded.VisibilityOff
+                        },
+                        contentDescription = if (uiState.hideAnswersMode) {
+                            "Show answers and explanations"
+                        } else {
+                            "Hide answers and explanations"
+                        }
+                    )
+                }
+            }
         }
     ) { innerPadding ->
         Box(
@@ -236,7 +307,10 @@ internal fun McqPracticeContent(
                         onSelectChoice = onSelectChoice,
                         onSubmitAnswer = onSubmitAnswer,
                         onNextQuestion = onNextQuestion,
-                        onLoadNextPage = onLoadNextPage
+                        onLoadNextPage = onLoadNextPage,
+                        onAnswerQuestion = onAnswerQuestion,
+                        onToggleBookmarkQuestion = onToggleBookmarkQuestion,
+                        onOpenSummary = onOpenSummary
                     )
                 }
 
@@ -643,120 +717,275 @@ private fun McqActiveQuestionView(
     onSelectChoice: (Int) -> Unit,
     onSubmitAnswer: () -> Unit,
     onNextQuestion: () -> Unit,
-    onLoadNextPage: () -> Unit
+    onLoadNextPage: () -> Unit,
+    onAnswerQuestion: ((String, Int) -> Unit)? = null,
+    onToggleBookmarkQuestion: (String) -> Unit = {},
+    onOpenSummary: () -> Unit = {}
 ) {
-    val question = uiState.currentQuestion ?: return
+    if (uiState.questions.isEmpty()) return
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val sheetBg = if (isDark) MaterialTheme.colorScheme.background else Color.White
     val totalInBatch = uiState.questions.size.coerceAtLeast(1)
-    val questionNumber = uiState.currentIndex + 1
-    val progress = questionNumber.toFloat() / totalInBatch.toFloat()
-    val feedback = uiState.currentFeedback
+    val answeredCount = uiState.questions.count { uiState.feedbackFor(it) != null }
+    val progress = (answeredCount.coerceAtLeast(1)).toFloat() / totalInBatch.toFloat()
 
     LazyColumn(
         modifier = Modifier
             .widthIn(max = 680.dp)
             .fillMaxSize()
+            .background(sheetBg)
             .testTag("mcq_practice_container"),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(bottom = 96.dp)
     ) {
-        // Question Progress Header
+        // Compact Top Score & Progress Strip
         item(key = "progress_bar") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Question $questionNumber of $totalInBatch",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        text = "$answeredCount / $totalInBatch answered",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("mcq_progress_label")
                     )
-                    Text(
-                        text = "✓ ${uiState.correctCount}  ·  ✗ ${uiState.incorrectCount}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.testTag("mcq_live_score")
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "✓ ${uiState.correctCount}  ·  ✗ ${uiState.incorrectCount}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("mcq_live_score")
+                        )
+                        if (uiState.attempts.isNotEmpty()) {
+                            TextButton(
+                                onClick = onOpenSummary,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("Summary")
+                            }
+                        }
+                    }
                 }
                 LinearProgressIndicator(
                     progress = { progress },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = Emerald600,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
             }
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
         }
 
-        // Metadata badges (subject, chapter, topic, exam_type, board, year, tags)
-        item(key = "question_meta") {
-            val badges = buildList {
-                question.subject?.let { add(it) }
-                question.chapter?.let { add(it) }
-                question.topic?.let { add(it) }
-                question.examType?.let { add(it) }
-                question.board?.let { add(it) }
-                question.examYear?.let { add(it.toString()) }
-                addAll(question.tags)
+        // Stacked Question Sheet (1., 2., 3. ... matching reference screenshots 2 & 3)
+        itemsIndexed(uiState.questions, key = { _, q -> q.id }) { qIdx, question ->
+            val isPrimaryActive = qIdx == uiState.currentIndex
+            val selectedIdx = uiState.selectedChoiceFor(question)
+            val rawFeedback = uiState.feedbackFor(question)
+            val displayFeedback = if (uiState.hideAnswersMode) null else rawFeedback
+            val isSubmitting = (question.id in uiState.submittingQuestionIds) ||
+                (isPrimaryActive && uiState.isSubmittingAnswer)
+            val useBanglaLetters = remember(question.id) {
+                containsBanglaScript(question.question) || question.choices.any { containsBanglaScript(it) }
             }
-            if (badges.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            val isBookmarked = question.id in uiState.bookmarkedQuestionIds
+            var explanationExpanded by remember(question.id, displayFeedback != null) {
+                mutableStateOf(true)
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Question Header Row: Number + Question Stem (kept as its own Text node for exact test matching) + Mark Pill "1"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    badges.forEach { badge ->
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Text(
-                                text = badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = "${qIdx + 1}.",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 17.sp,
+                                lineHeight = 26.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = question.question,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 17.sp,
+                                lineHeight = 26.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = if (isPrimaryActive) {
+                                Modifier.testTag("mcq_question_text")
+                            } else {
+                                Modifier
+                            }
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(7.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = "1",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                // Subtle metadata tags (Board, Year, Exam Type) if present
+                val metaText = listOfNotNull(
+                    question.examType,
+                    question.board,
+                    question.examYear?.toString()
+                ).joinToString(" · ")
+                if (metaText.isNotEmpty()) {
+                    Text(
+                        text = metaText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // Full-width Answer Option Rows (ক, খ, গ, ঘ or A, B, C, D)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    question.choices.forEachIndexed { choiceIdx, choiceText ->
+                        val choiceTag = if (isPrimaryActive) {
+                            "mcq_choice_$choiceIdx"
+                        } else {
+                            "mcq_q_${question.id}_choice_$choiceIdx"
                         }
+                        McqChoiceCard(
+                            index = choiceIdx,
+                            optionLetter = optionBadgeLabel(choiceIdx, useBanglaLetters),
+                            text = choiceText,
+                            isSelected = selectedIdx == choiceIdx,
+                            feedback = displayFeedback,
+                            enabled = rawFeedback == null && !isSubmitting,
+                            isDarkTheme = isDark,
+                            testTagName = choiceTag,
+                            onClick = {
+                                if (onAnswerQuestion != null) {
+                                    onAnswerQuestion(question.id, choiceIdx)
+                                } else {
+                                    onSelectChoice(choiceIdx)
+                                }
+                            }
+                        )
+                    }
+                }
+
+                // Manual Submit fallback button when caller doesn't auto-submit on tap
+                if (onAnswerQuestion == null && displayFeedback == null && selectedIdx != null && isPrimaryActive) {
+                    Button(
+                        onClick = onSubmitAnswer,
+                        enabled = !isSubmitting,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("mcq_submit_button")
+                    ) {
+                        Text(text = if (isSubmitting) "Checking answer…" else "Submit Answer")
+                    }
+                }
+
+                // Collapsible Soft-Green ব্যাখ্যা / Explanation Accordion (Screenshots 2 & 3)
+                if (displayFeedback != null) {
+                    val feedbackTag = if (isPrimaryActive) "mcq_feedback_card" else "mcq_q_${question.id}_feedback_card"
+                    val explanationTag = if (isPrimaryActive) "mcq_explanation_text" else "mcq_q_${question.id}_explanation_text"
+                    val correctChoiceIdx = displayFeedback.correctIndex
+                    val correctLetter = if (correctChoiceIdx in question.choices.indices) {
+                        optionBadgeLabel(correctChoiceIdx, useBanglaLetters)
+                    } else null
+                    val correctChoiceText = question.choices.getOrNull(correctChoiceIdx)
+
+                    McqFeedbackCard(
+                        feedback = displayFeedback,
+                        useBangla = useBanglaLetters,
+                        correctLetter = correctLetter,
+                        correctChoiceText = correctChoiceText,
+                        expanded = explanationExpanded,
+                        isDarkTheme = isDark,
+                        cardTag = feedbackTag,
+                        explanationTag = explanationTag,
+                        onToggleExpand = { explanationExpanded = !explanationExpanded }
+                    )
+                }
+
+                // Bottom-Right Question Utility Actions (Bookmark & Toggle Explanation)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { onToggleBookmarkQuestion(question.id) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("mcq_bookmark_${question.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = if (isBookmarked) "Remove MCQ bookmark" else "Bookmark MCQ",
+                            tint = if (isBookmarked) Emerald600 else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (displayFeedback != null) {
+                                explanationExpanded = !explanationExpanded
+                            }
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.OutlinedFlag,
+                            contentDescription = "Toggle explanation",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
-        }
 
-        // Question Stem Card (generous line-height for Bangla & English readability)
-        item(key = "question_card") {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-            ) {
-                Text(
-                    text = question.question,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        lineHeight = 28.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp)
-                        .testTag("mcq_question_text")
+            if (qIdx < uiState.questions.lastIndex) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
                 )
             }
-        }
-
-        // Accessible Answer Option Cards (zero-based index)
-        items(question.choices.indices.toList(), key = { "${question.id}_choice_$it" }) { idx ->
-            McqChoiceCard(
-                index = idx,
-                text = question.choices[idx],
-                isSelected = uiState.selectedChoiceIndex == idx,
-                feedback = feedback,
-                enabled = feedback == null && !uiState.isSubmittingAnswer,
-                onClick = { onSelectChoice(idx) }
-            )
         }
 
         // Submit error message if any
@@ -764,7 +993,8 @@ private fun McqActiveQuestionView(
             item(key = "submit_error") {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = uiState.submitError,
@@ -778,83 +1008,47 @@ private fun McqActiveQuestionView(
             }
         }
 
-        // Feedback & Explanation Card after server scoring
-        item(key = "feedback_panel") {
-            AnimatedVisibility(visible = feedback != null) {
-                if (feedback != null) {
-                    McqFeedbackCard(feedback = feedback)
-                }
-            }
-        }
-
-        // Action Buttons (Submit OR Next / Load Next Page / Summary)
+        // Bottom Sheet Actions: Load More Questions + View Session Summary
         item(key = "practice_actions") {
-            if (feedback == null) {
-                Button(
-                    onClick = onSubmitAnswer,
-                    enabled = uiState.selectedChoiceIndex != null && !uiState.isSubmittingAnswer,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("mcq_submit_button")
-                ) {
-                    if (uiState.isSubmittingAnswer) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Checking answer…")
-                    } else {
-                        Text(
-                            text = "Submit Answer",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = onNextQuestion,
-                        shape = RoundedCornerShape(16.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (uiState.nextAfter != null && !uiState.isRetryMissedRound) {
+                    OutlinedButton(
+                        onClick = onLoadNextPage,
+                        enabled = !uiState.isLoadingMoreQuestions,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("mcq_next_button")
+                            .height(50.dp)
+                            .testTag("mcq_load_more_button")
                     ) {
-                        Text(
-                            text = if (uiState.hasNextQuestionInCurrentPage) {
-                                "Next Question"
-                            } else {
-                                "View Session Summary"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
-                    }
-
-                    if (!uiState.hasNextQuestionInCurrentPage && uiState.nextAfter != null && !uiState.isRetryMissedRound) {
-                        OutlinedButton(
-                            onClick = onLoadNextPage,
-                            enabled = !uiState.isLoadingMoreQuestions,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("mcq_load_more_button")
-                        ) {
-                            if (uiState.isLoadingMoreQuestions) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(8.dp))
-                            }
-                            Text("Load Next Page of Questions")
+                        if (uiState.isLoadingMoreQuestions) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
                         }
+                        Text("Load Next Page of Questions")
                     }
+                }
+
+                Button(
+                    onClick = onNextQuestion,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("mcq_next_button")
+                ) {
+                    Text(
+                        text = "View Session Summary",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
                 }
             }
         }
@@ -864,77 +1058,91 @@ private fun McqActiveQuestionView(
 @Composable
 private fun McqChoiceCard(
     index: Int,
+    optionLetter: String,
     text: String,
     isSelected: Boolean,
     feedback: McqAnswerFeedback?,
     enabled: Boolean,
+    isDarkTheme: Boolean,
+    testTagName: String,
     onClick: () -> Unit
 ) {
-    val optionLetter = ('A' + index).toString()
     val isCorrectChoice = feedback != null && index == feedback.correctIndex
     val isWrongSelected = feedback != null && isSelected && !feedback.correct
 
+    val neutralContainer = if (isDarkTheme) McqNeutralDark else McqNeutralLight
+    val correctContainer = if (isDarkTheme) McqExplanationBgDark else Emerald50
+    val wrongContainer = if (isDarkTheme) McqWrongBgDark else McqWrongBgLight
+    val correctBorder = if (isDarkTheme) Emerald400 else McqCorrectSolid
+    val wrongBorder = if (isDarkTheme) Rose400 else McqWrongSolid
+
     val borderColor by animateColorAsState(
         targetValue = when {
-            isCorrectChoice -> Emerald600
-            isWrongSelected -> Rose600
+            isCorrectChoice -> correctBorder
+            isWrongSelected -> wrongBorder
             isSelected -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.outlineVariant
+            else -> Color.Transparent
         },
         label = "mcqChoiceBorder"
     )
 
     val containerColor by animateColorAsState(
         targetValue = when {
-            isCorrectChoice -> Emerald600.copy(alpha = 0.14f)
-            isWrongSelected -> Rose600.copy(alpha = 0.14f)
-            isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-            else -> MaterialTheme.colorScheme.surface
+            isCorrectChoice -> correctContainer
+            isWrongSelected -> wrongContainer
+            isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+            else -> neutralContainer
         },
         label = "mcqChoiceBg"
     )
 
+    val badgeFill = when {
+        isCorrectChoice -> McqCorrectSolid
+        isWrongSelected -> McqWrongSolid
+        isSelected -> MaterialTheme.colorScheme.primary
+        else -> Color.Transparent
+    }
+    val badgeBorder = if (!isCorrectChoice && !isWrongSelected && !isSelected) {
+        BorderStroke(1.2.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+    } else null
+
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = containerColor,
-        border = BorderStroke(if (isSelected || isCorrectChoice || isWrongSelected) 2.dp else 1.dp, borderColor),
+        border = if (borderColor != Color.Transparent) BorderStroke(1.4.dp, borderColor) else null,
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .semantics {
                 selected = isSelected
                 contentDescription = "Option $optionLetter: $text"
             }
             .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .testTag("mcq_choice_$index")
+            .testTag(testTagName)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
                 shape = CircleShape,
-                color = when {
-                    isCorrectChoice -> Emerald600
-                    isWrongSelected -> Rose600
-                    isSelected -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.surfaceVariant
-                },
-                modifier = Modifier.size(32.dp)
+                color = badgeFill,
+                border = badgeBorder,
+                modifier = Modifier.size(28.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = optionLetter,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
                         fontWeight = FontWeight.Bold,
                         color = if (isSelected || isCorrectChoice || isWrongSelected) {
-                            MaterialTheme.colorScheme.onPrimary
+                            Color.White
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            MaterialTheme.colorScheme.onSurface
                         }
                     )
                 }
@@ -942,85 +1150,103 @@ private fun McqChoiceCard(
 
             Text(
                 text = text,
-                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 16.sp,
+                    lineHeight = 23.sp
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f)
             )
-
-            if (isCorrectChoice) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = "Correct option",
-                    tint = Emerald600
-                )
-            } else if (isWrongSelected) {
-                Icon(
-                    imageVector = Icons.Rounded.Cancel,
-                    contentDescription = "Incorrect choice",
-                    tint = Rose600
-                )
-            }
         }
     }
 }
 
 @Composable
-private fun McqFeedbackCard(feedback: McqAnswerFeedback) {
-    val accent = if (feedback.correct) Emerald600 else Rose600
-    val correctLetter = if (feedback.correctIndex in 0..25) ('A' + feedback.correctIndex).toString() else null
+private fun McqFeedbackCard(
+    feedback: McqAnswerFeedback,
+    useBangla: Boolean,
+    correctLetter: String?,
+    correctChoiceText: String?,
+    expanded: Boolean,
+    isDarkTheme: Boolean,
+    cardTag: String,
+    explanationTag: String,
+    onToggleExpand: () -> Unit
+) {
+    val bgColor = if (isDarkTheme) McqExplanationBgDark else McqExplanationBgLight
+    val titleColor = if (isDarkTheme) Emerald400 else Color(0xFF065F46)
+    val headerLabel = if (useBangla) "ব্যাখ্যা" else "Explanation"
+    val answerSummaryLine = buildString {
+        if (useBangla) {
+            append("সঠিক উত্তর:")
+            if (correctLetter != null) append(" ($correctLetter)")
+            if (!correctChoiceText.isNullOrBlank()) append(" $correctChoiceText")
+        } else {
+            append(if (feedback.correct) "Correct:" else "Correct answer:")
+            if (correctLetter != null) append(" ($correctLetter)")
+            if (!correctChoiceText.isNullOrBlank()) append(" $correctChoiceText")
+        }
+    }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = accent.copy(alpha = 0.11f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(12.dp),
+        color = bgColor,
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("mcq_feedback_card")
+            .clip(RoundedCornerShape(12.dp))
+            .testTag(cardTag)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onToggleExpand)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = if (feedback.correct) Icons.Rounded.CheckCircle else Icons.Rounded.Cancel,
-                    contentDescription = null,
-                    tint = accent
-                )
                 Text(
-                    text = if (feedback.correct) {
-                        "Correct!"
-                    } else {
-                        "Incorrect${correctLetter?.let { " · Correct answer: $it" }.orEmpty()}"
-                    },
+                    text = headerLabel,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = accent
+                    fontWeight = FontWeight.SemiBold,
+                    color = titleColor
+                )
+                Icon(
+                    imageVector = if (expanded) {
+                        Icons.Rounded.KeyboardArrowUp
+                    } else {
+                        Icons.Rounded.KeyboardArrowDown
+                    },
+                    contentDescription = if (expanded) "Collapse explanation" else "Expand explanation",
+                    tint = titleColor
                 )
             }
 
-            if (!feedback.explanation.isNullOrBlank()) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Top
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lightbulb,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .size(18.dp)
-                    )
                     Text(
-                        text = feedback.explanation,
-                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.testTag("mcq_explanation_text")
+                        text = answerSummaryLine,
+                        style = MaterialTheme.typography.titleSmall.copy(lineHeight = 22.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (!feedback.explanation.isNullOrBlank()) {
+                        Text(
+                            text = feedback.explanation,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 15.sp,
+                                lineHeight = 24.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag(explanationTag)
+                        )
+                    }
                 }
             }
         }

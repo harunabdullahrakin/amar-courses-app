@@ -55,6 +55,11 @@ data class McqPracticeUiState(
     val currentIndex: Int = 0,
     val selectedChoiceIndex: Int? = null,
     val currentFeedback: McqAnswerFeedback? = null,
+    val selectedChoiceByQuestionId: Map<String, Int> = emptyMap(),
+    val feedbackByQuestionId: Map<String, McqAnswerFeedback> = emptyMap(),
+    val submittingQuestionIds: Set<String> = emptySet(),
+    val bookmarkedQuestionIds: Set<String> = emptySet(),
+    val hideAnswersMode: Boolean = false,
     val submitError: String? = null,
     val questionsEmptyForFilter: Boolean = false,
     val isRetryMissedRound: Boolean = false,
@@ -62,6 +67,14 @@ data class McqPracticeUiState(
 ) {
     val currentQuestion: McqQuestion?
         get() = questions.getOrNull(currentIndex)
+
+    fun selectedChoiceFor(question: McqQuestion): Int? =
+        selectedChoiceByQuestionId[question.id]
+            ?: if (currentQuestion?.id == question.id) selectedChoiceIndex else null
+
+    fun feedbackFor(question: McqQuestion): McqAnswerFeedback? =
+        feedbackByQuestionId[question.id]
+            ?: if (currentQuestion?.id == question.id) currentFeedback else null
 
     val correctCount: Int
         get() = attempts.count { it.feedback.correct }
@@ -340,6 +353,10 @@ class McqPracticeViewModel @Inject constructor(
                                 currentIndex = 0,
                                 selectedChoiceIndex = null,
                                 currentFeedback = null,
+                                selectedChoiceByQuestionId = emptyMap(),
+                                feedbackByQuestionId = emptyMap(),
+                                submittingQuestionIds = emptySet(),
+                                hideAnswersMode = false,
                                 submitError = null,
                                 questionsEmptyForFilter = false,
                                 isRetryMissedRound = false,
@@ -364,9 +381,15 @@ class McqPracticeViewModel @Inject constructor(
     fun selectChoice(index: Int) {
         val state = _uiState.value
         if (state.currentFeedback != null || state.isSubmittingAnswer) return
-        val choicesCount = state.currentQuestion?.choices?.size ?: return
-        if (index !in 0 until choicesCount) return
-        _uiState.update { it.copy(selectedChoiceIndex = index, submitError = null) }
+        val question = state.currentQuestion ?: return
+        if (index !in question.choices.indices) return
+        _uiState.update {
+            it.copy(
+                selectedChoiceIndex = index,
+                selectedChoiceByQuestionId = it.selectedChoiceByQuestionId + (question.id to index),
+                submitError = null
+            )
+        }
     }
 
     fun submitCurrentAnswer() {
@@ -376,7 +399,13 @@ class McqPracticeViewModel @Inject constructor(
         if (state.currentFeedback != null || state.isSubmittingAnswer) return
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isSubmittingAnswer = true, submitError = null) }
+            _uiState.update {
+                it.copy(
+                    isSubmittingAnswer = true,
+                    submittingQuestionIds = it.submittingQuestionIds + question.id,
+                    submitError = null
+                )
+            }
             when (val result = mcqRepository.submitAnswer(questionId = question.id, choiceIndex = choiceIndex)) {
                 is AppResult.Success -> {
                     val feedback = result.data
@@ -389,7 +418,9 @@ class McqPracticeViewModel @Inject constructor(
                         val updatedAttempts = s.attempts.filterNot { it.question.id == question.id } + record
                         s.copy(
                             isSubmittingAnswer = false,
+                            submittingQuestionIds = s.submittingQuestionIds - question.id,
                             currentFeedback = feedback,
+                            feedbackByQuestionId = s.feedbackByQuestionId + (question.id to feedback),
                             attempts = updatedAttempts,
                             submitError = null
                         )
@@ -399,12 +430,81 @@ class McqPracticeViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             isSubmittingAnswer = false,
+                            submittingQuestionIds = it.submittingQuestionIds - question.id,
                             submitError = result.message
                         )
                     }
                 }
             }
         }
+    }
+
+    fun answerQuestion(questionId: String, choiceIndex: Int) {
+        val state = _uiState.value
+        val question = state.questions.firstOrNull { it.id == questionId } ?: return
+        if (questionId in state.feedbackByQuestionId || questionId in state.submittingQuestionIds) return
+        if (choiceIndex !in question.choices.indices) return
+
+        val isCurrent = state.currentQuestion?.id == questionId
+        _uiState.update {
+            it.copy(
+                selectedChoiceByQuestionId = it.selectedChoiceByQuestionId + (questionId to choiceIndex),
+                submittingQuestionIds = it.submittingQuestionIds + questionId,
+                selectedChoiceIndex = if (isCurrent) choiceIndex else it.selectedChoiceIndex,
+                submitError = null
+            )
+        }
+
+        viewModelScope.launch {
+            when (val result = mcqRepository.submitAnswer(questionId = questionId, choiceIndex = choiceIndex)) {
+                is AppResult.Success -> {
+                    val feedback = result.data
+                    val record = McqAttemptRecord(
+                        question = question,
+                        selectedChoiceIndex = choiceIndex,
+                        feedback = feedback
+                    )
+                    _uiState.update { s ->
+                        val updatedAttempts = s.attempts.filterNot { it.question.id == questionId } + record
+                        val currentMatch = s.currentQuestion?.id == questionId
+                        s.copy(
+                            submittingQuestionIds = s.submittingQuestionIds - questionId,
+                            feedbackByQuestionId = s.feedbackByQuestionId + (questionId to feedback),
+                            currentFeedback = if (currentMatch) feedback else s.currentFeedback,
+                            attempts = updatedAttempts,
+                            submitError = null
+                        )
+                    }
+                }
+                is AppResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            submittingQuestionIds = it.submittingQuestionIds - questionId,
+                            submitError = result.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleBookmarkQuestion(questionId: String) {
+        _uiState.update { state ->
+            val updated = if (questionId in state.bookmarkedQuestionIds) {
+                state.bookmarkedQuestionIds - questionId
+            } else {
+                state.bookmarkedQuestionIds + questionId
+            }
+            state.copy(bookmarkedQuestionIds = updated)
+        }
+    }
+
+    fun toggleHideAnswers() {
+        _uiState.update { it.copy(hideAnswersMode = !it.hideAnswersMode) }
+    }
+
+    fun openSummary() {
+        _uiState.update { it.copy(mode = McqScreenMode.SUMMARY, submitError = null) }
     }
 
     fun nextQuestionOrSummary() {
@@ -498,6 +598,10 @@ class McqPracticeViewModel @Inject constructor(
                 currentIndex = 0,
                 selectedChoiceIndex = null,
                 currentFeedback = null,
+                selectedChoiceByQuestionId = emptyMap(),
+                feedbackByQuestionId = emptyMap(),
+                submittingQuestionIds = emptySet(),
+                hideAnswersMode = false,
                 submitError = null,
                 isRetryMissedRound = true,
                 attempts = emptyList()
