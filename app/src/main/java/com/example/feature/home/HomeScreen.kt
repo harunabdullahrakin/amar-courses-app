@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,13 +17,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -55,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -64,28 +67,28 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.common.DateFormatter
 import com.example.core.common.LocalAppStrings
 import com.example.core.designsystem.components.AmarStudyLogoBadge
 import com.example.core.designsystem.components.CompactFeaturedCourseCard
 import com.example.core.designsystem.components.EmptyStateView
-import com.example.core.designsystem.components.EnrolledCourseCard
 import com.example.core.designsystem.components.ErrorStateView
 import com.example.core.designsystem.components.HorizontalCourseSkeletonRow
 import com.example.core.designsystem.components.ProviderSkeletonRow
 import com.example.core.designsystem.components.SectionHeader
 import com.example.core.designsystem.components.UserAvatar
-import com.example.core.designsystem.theme.Amber400
-import com.example.core.designsystem.theme.BrandOrange700
-import com.example.core.designsystem.theme.BrandOrange900
 import com.example.core.designsystem.theme.BrandOrange950
 import com.example.domain.model.AppLanguage
+import com.example.domain.model.EnrolledCourse
 import com.example.domain.model.ProviderCategory
 import com.example.domain.model.WatchProgress
+import java.text.NumberFormat
 import java.time.LocalTime
 import java.util.Locale
 
@@ -122,6 +125,15 @@ fun HomeScreen(
         strings.guestLearner
     }
 
+    val bangla = language == AppLanguage.BANGLA
+    val thumbnails = remember(uiState.featuredCourses, uiState.enrolledCourses) {
+        uiState.featuredCourses.mapNotNull { course ->
+            course.thumbnailUrl?.takeIf(String::isNotBlank)?.let { course.id to it }
+        }.toMap() + uiState.enrolledCourses.mapNotNull { course ->
+            course.thumbnailUrl?.takeIf(String::isNotBlank)?.let { course.id to it }
+        }.toMap()
+    }
+
     PullToRefreshBox(
         isRefreshing = uiState.isRefreshing,
         onRefresh = viewModel::refresh,
@@ -129,7 +141,9 @@ fun HomeScreen(
     ) {
         LazyColumn(
             modifier = Modifier
+                .widthIn(max = 900.dp)
                 .fillMaxSize()
+                .align(Alignment.TopCenter)
                 .background(MaterialTheme.colorScheme.background)
                 .testTag("home_list"),
             contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
@@ -186,25 +200,82 @@ fun HomeScreen(
                 }
             }
 
-            // Official AmarStudy Dashboard Hero Banner (preserves exact 16:9 ratio)
-            item(key = "home_hero_banner") {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .testTag("home_brand_banner"),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            item(key = "study_shortcuts") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_amarstudy_banner),
-                        contentDescription = strings.appName,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
+                    StudyShortcut(
+                        if (bangla) "কোর্স" else "Courses", Icons.Rounded.AutoStories,
+                        Color(0xFFB74A1C), "home_courses_shortcut", onSeeAllCourses, Modifier.weight(1f)
+                    )
+                    StudyShortcut(
+                        if (bangla) "প্রশ্নব্যাংক" else "Question bank", Icons.Rounded.Quiz,
+                        Color(0xFF8B5225), "home_mcq_practice_card", onOpenMcqPractice, Modifier.weight(1f)
+                    )
+                    StudyShortcut(
+                        if (bangla) "ডাউনলোড" else "Downloads", Icons.Rounded.DownloadForOffline,
+                        Color(0xFF116957), "home_downloads_card", onOpenDownloads, Modifier.weight(1f)
+                    )
+                    StudyShortcut(
+                        "Amar AI", Icons.Rounded.AutoAwesome, Color(0xFF78488A),
+                        "home_ask_ai_banner", onOpenAskAi, Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Continue Watching section (synced GET /api/continue-watching + local fallback)
+            if (watchHistory.isNotEmpty()) {
+                item(key = "continue_watching_header") {
+                    SectionHeader(
+                        title = strings.continueWatching,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
+                item(key = "continue_watching_row") {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val cardWidth = (maxWidth * 0.70f).coerceIn(180.dp, 300.dp)
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(watchHistory.take(6), key = { it.storageKey }) { progress ->
+                                ContinueWatchingCard(
+                                    progress = progress,
+                                    thumbnailUrl = thumbnails[progress.courseId],
+                                    width = cardWidth,
+                                    language = language,
+                                    onClick = {
+                                        onResumeLesson(
+                                            progress.lessonId ?: -1L,
+                                            progress.courseId,
+                                            progress.lessonTitle,
+                                            progress.courseTitle,
+                                            progress.previewKey
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Enrolled Courses section (real /api/my-courses)
+            if (uiState.enrolledCourses.isNotEmpty()) {
+                item(key = "enrolled_header") {
+                    SectionHeader(
+                        title = strings.enrolledCourses,
+                        actionText = strings.seeAll,
+                        onActionClick = onSeeAllMyCourses,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
+                items(uiState.enrolledCourses.take(3), key = { "home_enrolled_${it.id}" }) { enrolled ->
+                    HomeCourseRow(
+                        course = enrolled,
+                        onClick = { onCourseClick(enrolled.id) },
+                        modifier = Modifier.padding(horizontal = 20.dp)
                     )
                 }
             }
@@ -227,7 +298,7 @@ fun HomeScreen(
                             IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Clear search"
+                                    contentDescription = if (bangla) "অনুসন্ধান মুছুন" else "Clear search"
                                 )
                             }
                         }
@@ -245,200 +316,6 @@ fun HomeScreen(
                         .padding(horizontal = 20.dp)
                         .testTag("home_search_input")
                 )
-            }
-
-            // Compact Interactive Tutor Quick-Launch Banner
-            item(key = "gemini_quick_banner") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            Brush.linearGradient(listOf(BrandOrange950, BrandOrange900, BrandOrange700))
-                        )
-                        .clickable(onClick = onOpenAskAi)
-                        .testTag("home_ask_ai_banner")
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(44.dp),
-                            shape = RoundedCornerShape(13.dp),
-                            color = Color.White.copy(alpha = 0.16f)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoGraph,
-                                    contentDescription = null,
-                                    tint = Amber400,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.askAiTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Text(
-                                text = strings.askAiSubtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.85f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = strings.askAiTitle,
-                            tint = Color.White.copy(alpha = 0.92f)
-                        )
-                    }
-                }
-            }
-
-            // Study Tools Row: MCQ Practice + Encrypted Offline Downloads
-            item(key = "study_tools_row") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Card(
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("home_mcq_practice_card")
-                            .clickable(role = Role.Button, onClick = onOpenMcqPractice),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(40.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Quiz,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "MCQ Practice",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Topic & board bank",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    Card(
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("home_downloads_card")
-                            .clickable(role = Role.Button, onClick = onOpenDownloads),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(40.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DownloadForOffline,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Downloads",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Offline lessons",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Continue Watching section (synced GET /api/continue-watching + local fallback)
-            if (watchHistory.isNotEmpty()) {
-                item(key = "continue_watching_header") {
-                    SectionHeader(
-                        title = strings.continueWatching,
-                        modifier = Modifier.padding(horizontal = 20.dp)
-                    )
-                }
-                item(key = "continue_watching_row") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(watchHistory.take(6), key = { it.storageKey }) { progress ->
-                            ContinueWatchingCard(
-                                progress = progress,
-                                onClick = {
-                                    onResumeLesson(
-                                        progress.lessonId ?: -1L,
-                                        progress.courseId,
-                                        progress.lessonTitle,
-                                        progress.courseTitle,
-                                        progress.previewKey
-                                    )
-                                }
-                            )
-                        }
-                    }
-                }
             }
 
             // Live Course Providers (GET /api/providers) with distinct loading, empty, and error states
@@ -564,93 +441,170 @@ fun HomeScreen(
                 }
             }
 
-            // Enrolled Courses section (real /api/my-courses)
-            if (uiState.enrolledCourses.isNotEmpty()) {
-                item(key = "enrolled_header") {
-                    SectionHeader(
-                        title = strings.enrolledCourses,
-                        actionText = strings.seeAll,
-                        onActionClick = onSeeAllMyCourses,
-                        modifier = Modifier.padding(horizontal = 20.dp)
-                    )
-                }
-                items(uiState.enrolledCourses.take(3), key = { "home_enrolled_${it.id}" }) { enrolled ->
-                    EnrolledCourseCard(
-                        course = enrolled,
-                        onClick = { onCourseClick(enrolled.id) },
-                        modifier = Modifier.padding(horizontal = 20.dp)
+            // Official AmarStudy Dashboard Hero Banner (preserves exact 16:9 ratio)
+            item(key = "home_hero_banner") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .testTag("home_brand_banner"),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_amarstudy_banner),
+                        contentDescription = strings.appName,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
                     )
                 }
             }
+
+
         }
+    }
+}
+
+@Composable
+private fun StudyShortcut(
+    label: String,
+    icon: ImageVector,
+    accent: Color,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.clip(RoundedCornerShape(16.dp)).testTag(tag)
+            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(15.dp))
+                .background(Brush.verticalGradient(listOf(accent, Color(0xFF292021)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+        }
+        Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
 private fun ContinueWatchingCard(
     progress: WatchProgress,
+    thumbnailUrl: String?,
+    width: Dp,
+    language: AppLanguage,
     onClick: () -> Unit
 ) {
-    Card(
-        modifier = Modifier
-            .width(260.dp)
+    val percent = remember(language, progress.progressFraction) {
+        NumberFormat.getPercentInstance(Locale.forLanguageTag(language.code)).format(progress.progressFraction)
+    }
+    Column(
+        modifier = Modifier.width(width).clip(RoundedCornerShape(16.dp))
             .testTag("continue_watching_${progress.storageKey}")
-            .clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            .clickable(role = Role.Button, onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp))) {
+            HomeCourseArtwork(thumbnailUrl, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(
+                Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))
+            ))
+            Box(
+                modifier = Modifier.align(Alignment.Center).size(44.dp).clip(CircleShape)
+                    .background(BrandOrange950.copy(alpha = 0.88f)),
+                contentAlignment = Alignment.Center
             ) {
-                Surface(
-                    modifier = Modifier.size(42.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = progress.lessonTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = progress.courseTitle.ifBlank {
-                            if (progress.isSyncedFromServer) "Synced progress" else "Local preview"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White)
             }
-            LinearProgressIndicator(
-                progress = { progress.progressFraction },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp)),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
+            if (progress.durationMs > 0L) {
+                Text(
+                    text = percent,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                LinearProgressIndicator(
+                    progress = { progress.progressFraction },
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp),
+                    color = Color(0xFFFFA65A),
+                    trackColor = Color.White.copy(alpha = 0.25f)
+                )
+            }
+        }
+        Text(
+            text = progress.lessonTitle,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (progress.courseTitle.isNotBlank()) {
+            Text(
+                text = progress.courseTitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
+}
+
+@Composable
+private fun HomeCourseRow(course: EnrolledCourse, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val strings = LocalAppStrings.current
+    val expired = DateFormatter.isExpired(course.expiresAt)
+    Card(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().testTag("enrolled_course_${course.id}"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            HomeCourseArtwork(
+                thumbnailUrl = course.thumbnailUrl,
+                modifier = Modifier.width(106.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(10.dp))
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(course.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = if (expired) strings.expiredLabel else strings.enrolledBadge,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (expired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                )
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun HomeCourseArtwork(thumbnailUrl: String?, modifier: Modifier) {
+    val banner = painterResource(R.drawable.img_amarstudy_banner)
+    AsyncImage(
+        model = thumbnailUrl?.takeIf(String::isNotBlank),
+        contentDescription = null,
+        placeholder = banner,
+        error = banner,
+        fallback = banner,
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+    )
 }
 
 private fun bundledProviderLogoRes(provider: ProviderCategory): Int? {

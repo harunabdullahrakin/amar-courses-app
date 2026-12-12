@@ -18,21 +18,21 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 20) {
                 headerRow
 
-                AmarStudyBannerCard(cornerRadius: 20)
+                studyShortcuts
 
                 if !appState.continueWatching.isEmpty {
                     continueWatchingSection
                 }
 
-                providersSection
-
                 if !enrolledCourses.isEmpty {
                     enrolledSection
                 }
 
-                aiTutorBanner
+                providersSection
 
                 featuredCoursesSection
+
+                AmarStudyBannerCard(cornerRadius: 20)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -89,40 +89,52 @@ struct HomeView: View {
                                 )
                             )
                         } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Image(systemName: "play.circle.fill")
-                                        .font(.title2)
-                                        .foregroundColor(AmarTheme.primary(for: scheme))
-                                    Spacer()
+                            VStack(alignment: .leading, spacing: 6) {
+                                CourseThumbnailView(
+                                    urlString: enrolledCourses.first(where: { $0.id == item.courseId })?.thumbnailUrl
+                                        ?? courses.first(where: { $0.id == item.courseId })?.thumbnailUrl,
+                                    height: 137,
+                                    placeholderName: "AmarStudyBanner"
+                                )
+                                .overlay {
+                                    Image(systemName: "play.fill")
+                                        .font(.body.bold())
+                                        .foregroundStyle(.white)
+                                        .padding(13)
+                                        .background(.black.opacity(0.75), in: Circle())
+                                        .accessibilityHidden(true)
+                                }
+                                .overlay(alignment: .bottom) {
                                     if item.durationSeconds > 0 {
-                                        Text("\(Int(item.progressFraction * 100))%")
-                                            .font(.caption2.bold())
-                                            .foregroundStyle(.secondary)
+                                        VStack(alignment: .trailing, spacing: 4) {
+                                            Text(item.progressFraction, format: .percent.precision(.fractionLength(0)))
+                                                .font(.caption.bold())
+                                                .foregroundStyle(.white)
+                                            ProgressView(value: item.progressFraction)
+                                                .tint(AmarTheme.brandOrangeLight)
+                                        }
+                                        .padding(8)
+                                        .background(
+                                            LinearGradient(colors: [.clear, .black.opacity(0.88)],
+                                                           startPoint: .top, endPoint: .bottom)
+                                        )
                                     }
                                 }
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
                                 Text(item.lessonTitle)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.primary)
                                     .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
                                 if !item.courseTitle.isEmpty {
                                     Text(item.courseTitle)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
-                                ProgressView(value: item.progressFraction)
-                                    .tint(AmarTheme.primary(for: scheme))
                             }
-                            .padding(14)
-                            .frame(width: 230, alignment: .leading)
-                            .background(AmarTheme.surface(for: scheme))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .stroke(AmarTheme.border(for: scheme), lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .frame(width: 244, alignment: .leading)
+                            .multilineTextAlignment(.leading)
+                            .contentShape(Rectangle())
                         }
                     }
                 }
@@ -204,75 +216,91 @@ struct HomeView: View {
                 .foregroundColor(AmarTheme.primary(for: scheme))
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(enrolledCourses.prefix(6)) { course in
-                        NavigationLink {
-                            CourseDetailView(courseId: course.id, initialTitle: course.title, onPlayLesson: onPlayLesson)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                CourseThumbnailView(urlString: course.thumbnailUrl, height: 104)
-                                Text(course.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                Label(appState.strings.enrolledBadge, systemImage: "checkmark.seal.fill")
-                                    .font(.caption2.bold())
-                                    .foregroundColor(AmarTheme.secondary(for: scheme))
-                            }
-                            .padding(10)
-                            .frame(width: 210, alignment: .leading)
-                            .background(AmarTheme.surface(for: scheme))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .stroke(AmarTheme.border(for: scheme), lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            ForEach(enrolledCourses.prefix(3)) { course in
+                NavigationLink {
+                    CourseDetailView(courseId: course.id, initialTitle: course.title, onPlayLesson: onPlayLesson)
+                } label: {
+                    HStack(spacing: 12) {
+                        CourseThumbnailView(urlString: course.thumbnailUrl, height: 64,
+                                            placeholderName: "AmarStudyBanner")
+                            .frame(width: 104)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(course.title)
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                            Text(appState.strings.enrolledBadge)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AmarTheme.primary(for: scheme))
                         }
+                        Spacer(minLength: 2)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .padding(10)
+                    .background(AmarTheme.surface(for: scheme), in: RoundedRectangle(cornerRadius: 15))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 15)
+                            .strokeBorder(AmarTheme.border(for: scheme))
                     }
                 }
+                .buttonStyle(.plain)
             }
         }
     }
 
-    private var aiTutorBanner: some View {
-        Button {
-            onOpenTab(.tutor)
-        } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(0.2))
-                        .frame(width: 48, height: 48)
-                    Image(systemName: "sparkles")
-                        .font(.title3.bold())
-                        .foregroundColor(.white)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(appState.strings.askTutorTitle)
-                        .font(.headline.bold())
-                        .foregroundColor(.white)
-                    Text(appState.strings.askTutorSubtitle)
-                        .font(.caption)
-                        .foregroundColor(.white.opacity(0.9))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .foregroundColor(.white.opacity(0.85))
+    private var studyShortcuts: some View {
+        HStack(alignment: .top, spacing: 8) {
+            NavigationLink {
+                CoursesCatalogView(providerSlug: nil, titleOverride: nil, onPlayLesson: onPlayLesson)
+            } label: {
+                shortcutLabel(appState.language == .bangla ? "কোর্স" : "Courses", icon: "books.vertical.fill", accent: AmarTheme.brandOrange)
             }
-            .padding(16)
-            .background(
-                LinearGradient(
-                    colors: [AmarTheme.brandOrange, AmarTheme.academicTeal],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+            Button {
+                onOpenTab(.myCourses)
+            } label: {
+                shortcutLabel(appState.strings.navMyCourses, icon: "graduationcap.fill", accent: .brown)
+            }
+
+            Button {
+                onOpenTab(.saved)
+            } label: {
+                shortcutLabel(appState.strings.navSaved, icon: "bookmark.fill", accent: AmarTheme.academicTeal)
+            }
+
+            Button {
+                onOpenTab(.tutor)
+            } label: {
+                shortcutLabel("Amar AI", icon: "sparkles", accent: .purple)
+            }
         }
+        .buttonStyle(.plain)
+    }
+
+    private func shortcutLabel(_ title: String, icon: String, accent: Color) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.title3.bold())
+                .foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background(
+                    LinearGradient(colors: [accent, accent.opacity(0.62)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 15)
+                )
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 
     private var featuredCoursesSection: some View {
@@ -338,6 +366,7 @@ struct HomeView: View {
 struct CourseThumbnailView: View {
     let urlString: String?
     var height: CGFloat = 110
+    var placeholderName = "CoursePlaceholder"
 
     var body: some View {
         Group {
@@ -347,11 +376,11 @@ struct CourseThumbnailView: View {
                     case .success(let image):
                         image.resizable().scaledToFill()
                     default:
-                        Image("CoursePlaceholder").resizable().scaledToFill()
+                        Image(placeholderName).resizable().scaledToFill()
                     }
                 }
             } else {
-                Image("CoursePlaceholder").resizable().scaledToFill()
+                Image(placeholderName).resizable().scaledToFill()
             }
         }
         .frame(maxWidth: .infinity)
