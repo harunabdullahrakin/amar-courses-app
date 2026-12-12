@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.offline.OfflineDownloadManager
 import com.example.domain.model.OfflineCourseGroup
+import com.example.domain.repository.AuthRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,7 +24,8 @@ data class DownloadsUiState(
 
 @HiltViewModel
 class DownloadsViewModel @Inject constructor(
-    private val offlineDownloadManager: OfflineDownloadManager
+    private val offlineDownloadManager: OfflineDownloadManager,
+    private val authRepository: AuthRepository
 ) : ViewModel() {
 
     private val isRefreshingGrants = MutableStateFlow(false)
@@ -92,7 +94,7 @@ class DownloadsViewModel @Inject constructor(
         viewModelScope.launch {
             isRefreshingGrants.value = true
             try {
-                offlineDownloadManager.recheckOnlineGrants()
+                if (authRepository.hasStoredSession()) offlineDownloadManager.recheckOnlineGrants()
             } finally {
                 isRefreshingGrants.value = false
             }

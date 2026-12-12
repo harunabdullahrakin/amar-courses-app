@@ -9,6 +9,11 @@ files:
   - dist-renderer/**/*
   - assets/**/*
   - package.json
+extraResources:
+  - from: .
+    to: .
+    filter:
+      - amar-oauth.json
 asar: true
 win:
   target:

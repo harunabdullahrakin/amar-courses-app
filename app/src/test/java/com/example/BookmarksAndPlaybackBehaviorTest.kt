@@ -59,6 +59,28 @@ class BookmarksAndPlaybackBehaviorTest {
         Dispatchers.resetMain()
     }
 
+    @Test
+    fun downloadedLessonWithNoValidLocalCopyNeverRequestsOnlinePlayback() = runTest(testDispatcher) {
+        val headers = MediaAuthHeaderStore()
+        val repository = FakePlaybackRepository(headers)
+        val player = VideoPlayerViewModel(
+            playbackRepository = repository,
+            mediaAuthHeaderStore = headers,
+            mediaOkHttpClient = OkHttpClient(),
+            delayProvider = {},
+            clockMs = { 100_000L }
+        )
+
+        player.loadDownloadedMedia(90003L, 90001L, "Offline lesson", "Course")
+        advanceUntilIdle()
+        assertEquals(PlaybackErrorCategory.UNAVAILABLE, player.uiState.value.errorCategory)
+        assertNull(player.uiState.value.media)
+
+        player.retryManual()
+        advanceUntilIdle()
+        assertEquals(0, repository.authRequestCount)
+    }
+
     private class FakePlaybackRepository(
         private val headerStore: MediaAuthHeaderStore,
         private val authScript: MutableList<(Long, Int) -> PlaybackAuthorizationResult> = mutableListOf(),

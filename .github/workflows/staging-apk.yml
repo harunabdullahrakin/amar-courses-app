@@ -132,6 +132,8 @@ jobs:
           AMAR_AI_TUTOR_ENDPOINT: ${{ secrets.AMAR_AI_TUTOR_ENDPOINT }}
           AMAR_GEMINI_API_KEY: ${{ secrets.AMAR_GEMINI_API_KEY }}
         run: |
+          test -n "$GOOGLE_IOS_CLIENT_ID" || { echo 'Missing GOOGLE_IOS_CLIENT_ID'; exit 1; }
+          reversed_client_id="com.googleusercontent.apps.${GOOGLE_IOS_CLIENT_ID%.apps.googleusercontent.com}"
           derived="$RUNNER_TEMP/ios-derived"
           xcodebuild build \
             -project AmarStudy.xcodeproj \
@@ -145,6 +147,7 @@ jobs:
             AMAR_DISPLAY_NAME="AmarStudy Staging" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             AMAR_GOOGLE_IOS_CLIENT_ID="${GOOGLE_IOS_CLIENT_ID}" \
+            AMAR_GOOGLE_IOS_REVERSED_CLIENT_ID="${reversed_client_id}" \
             AMAR_AI_TUTOR_ENDPOINT="${AMAR_AI_TUTOR_ENDPOINT}" \
             AMAR_GEMINI_API_KEY="${AMAR_GEMINI_API_KEY}" \
             CODE_SIGNING_ALLOWED=NO \
@@ -153,6 +156,8 @@ jobs:
 
           app_path="$derived/Build/Products/Release-iphoneos/AmarStudy.app"
           test -d "$app_path" || { echo "Missing built AmarStudy.app"; exit 1; }
+          test "$(/usr/libexec/PlistBuddy -c 'Print :AMAR_GOOGLE_IOS_CLIENT_ID' "$app_path/Info.plist")" = "$GOOGLE_IOS_CLIENT_ID"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$app_path/Info.plist")" = "$reversed_client_id"
           mkdir -p "$RUNNER_TEMP/ipa-stage/Payload"
           cp -R "$app_path" "$RUNNER_TEMP/ipa-stage/Payload/"
           (cd "$RUNNER_TEMP/ipa-stage" && zip -qry "$GITHUB_WORKSPACE/amarstudy-staging-ios.ipa" Payload)
@@ -194,9 +199,11 @@ jobs:
         env:
           AMAR_USE_STAGING_WORKER: 'true'
           GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
           AMAR_AI_TUTOR_ENDPOINT: ${{ secrets.AMAR_AI_TUTOR_ENDPOINT }}
           AMAR_GEMINI_API_KEY: ${{ secrets.AMAR_GEMINI_API_KEY }}
         run: |
+          node scripts/write-oauth-config.cjs
           appimage_ok=true
           deb_ok=true
           npx electron-builder --linux AppImage --x64 --publish never || appimage_ok=false
@@ -208,6 +215,7 @@ jobs:
             echo "Failed to build any Linux installer."
             exit 1
           fi
+          node -e "if(require('./dist-packages/linux-unpacked/resources/amar-oauth.json').clientId!==process.env.GOOGLE_DESKTOP_CLIENT_ID) process.exit(1)"
           cp "${files[@]}" ../desktop-linux-release/
           (cd ../desktop-linux-release && sha256sum * > desktop-linux-x64.sha256)
           if [ "$appimage_ok" != "true" ] || [ "$deb_ok" != "true" ]; then
@@ -249,10 +257,16 @@ jobs:
         env:
           AMAR_USE_STAGING_WORKER: 'true'
           GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
           AMAR_AI_TUTOR_ENDPOINT: ${{ secrets.AMAR_AI_TUTOR_ENDPOINT }}
           AMAR_GEMINI_API_KEY: ${{ secrets.AMAR_GEMINI_API_KEY }}
         run: |
+          node scripts/write-oauth-config.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx electron-builder --win --x64 --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node -e "if(require('./dist-packages/win-unpacked/resources/amar-oauth.json').clientId!==process.env.GOOGLE_DESKTOP_CLIENT_ID) process.exit(1)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path ../desktop-windows-release | Out-Null
           Copy-Item dist-packages/*.exe ../desktop-windows-release/
           $hashes = Get-ChildItem ../desktop-windows-release/*.exe | ForEach-Object {
@@ -336,3 +350,34 @@ jobs:
             --notes-file release-notes.md \
             --prerelease \
             --latest=false
+
+
+  refresh-download-site:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pages: write
+    concurrency:
+      group: amarstudy-pages-index
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+      - name: Refresh the download-site fallback
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" |
+            jq -c '[.[] | {tag_name,draft,prerelease,published_at,assets:[.assets[] | {name,browser_download_url,size,state}]}]' > release-index.json
+          if git diff --quiet -- release-index.json; then
+            exit 0
+          fi
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add release-index.json
+          git commit -m "Update AmarStudy download links"
+          git push origin HEAD:gh-pages
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" >/dev/null

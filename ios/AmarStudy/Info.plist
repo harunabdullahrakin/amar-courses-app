@@ -52,6 +52,15 @@
 	</dict>
 	<key>AMAR_USE_STAGING_WORKER</key>
 	<string>$(AMAR_USE_STAGING_WORKER)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>$(AMAR_GOOGLE_IOS_REVERSED_CLIENT_ID)</string>
+			</array>
+		</dict>
+	</array>
 	<key>AMAR_GOOGLE_IOS_CLIENT_ID</key>
 	<string>$(AMAR_GOOGLE_IOS_CLIENT_ID)</string>
 	<key>AMAR_AI_TUTOR_ENDPOINT</key>

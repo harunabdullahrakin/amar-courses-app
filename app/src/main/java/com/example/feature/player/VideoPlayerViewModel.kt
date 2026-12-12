@@ -129,6 +129,7 @@ class VideoPlayerViewModel internal constructor(
 
     private var activeLessonId: Long? = null
     private var activePreviewKey: String? = null
+    private var activeOfflineOnly: Boolean = false
     private var activeCourseId: Long = 0L
     private var activeLessonTitle: String = ""
     private var activeCourseTitle: String = ""
@@ -146,18 +147,26 @@ class VideoPlayerViewModel internal constructor(
     private var lastSyncWallClockMs: Long = 0L
     private var lastSyncedCompleted: Boolean = false
 
+    fun loadDownloadedMedia(lessonId: Long, courseId: Long, lessonTitle: String, courseTitle: String) {
+        viewModelScope.launch {
+            authRepository?.hasStoredSession()
+            loadMedia(lessonId, courseId, lessonTitle, courseTitle, offlineOnly = true)
+        }
+    }
+
     fun loadMedia(
         lessonId: Long,
         courseId: Long,
         lessonTitle: String,
         courseTitle: String,
-        previewKey: String? = null
+        previewKey: String? = null,
+        offlineOnly: Boolean = false
     ) {
         val resolvedLessonId = lessonId.takeIf { it > 0L }
         val resolvedPreviewKey = if (resolvedLessonId == null) previewKey else null
 
         if (activeLessonId == resolvedLessonId &&
-            activePreviewKey == resolvedPreviewKey &&
+            activePreviewKey == resolvedPreviewKey && activeOfflineOnly == offlineOnly &&
             (_uiState.value.media != null || _uiState.value.isPreparing)
         ) {
             return
@@ -166,6 +175,7 @@ class VideoPlayerViewModel internal constructor(
         stopPolling()
         activeLessonId = resolvedLessonId
         activePreviewKey = resolvedPreviewKey
+        activeOfflineOnly = offlineOnly
         activeCourseId = courseId
         activeLessonTitle = lessonTitle
         activeCourseTitle = courseTitle
@@ -249,6 +259,14 @@ class VideoPlayerViewModel internal constructor(
             return
         }
 
+        if (offlineOnly) {
+            _uiState.update {
+                it.copy(isLoadingMedia = false, isPreparing = false, media = null,
+                    playbackError = "This download is missing or its offline access has expired.",
+                    errorCategory = PlaybackErrorCategory.UNAVAILABLE)
+            }
+            return
+        }
         authorizeRealLesson(
             lessonId = resolvedLessonId,
             preservePositionMs = null,
@@ -564,6 +582,11 @@ class VideoPlayerViewModel internal constructor(
 
     fun retryManual() {
         val lessonId = activeLessonId
+        if (activeOfflineOnly && lessonId != null) {
+            _uiState.update { it.copy(media = null, isLoadingMedia = true, isPreparing = false, playbackError = null) }
+            loadDownloadedMedia(lessonId, activeCourseId, activeLessonTitle, activeCourseTitle)
+            return
+        }
         val preservedPos = resolvePreservedPositionMs()
         if (lessonId != null) {
             media401RenewalAttempts = 0

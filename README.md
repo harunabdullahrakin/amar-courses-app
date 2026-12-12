@@ -1,5 +1,7 @@
 # AmarStudy (Android, iOS, Windows & Linux)
 
+[Download AmarStudy](https://harunabdullahrakin.github.io/amar-courses-app/) for Android, iPhone and iPad, Windows, or Linux. The site follows GitHub Releases.
+
 ## Staging releases (Android, iOS, Windows & Linux)
 
 Every push to `main` builds Android (`amar-courses-staging.apk`), native SwiftUI iOS (`amarstudy-staging-ios.ipa`), Windows x64 (`amarstudy-desktop-windows-x64-*.exe`), and Linux x64 (`amarstudy-desktop-linux-x64-*.AppImage` and `.deb`) and publishes them together under [GitHub Releases](https://github.com/harunabdullahrakin/amar-courses-app/releases).

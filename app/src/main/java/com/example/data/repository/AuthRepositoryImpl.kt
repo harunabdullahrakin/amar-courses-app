@@ -6,6 +6,7 @@ import com.example.core.common.ErrorKind
 import com.example.core.network.MediaAuthHeaderStore
 import com.example.core.network.safeApiCall
 import com.example.core.offline.OfflineDownloadManager
+import com.example.core.offline.OfflineNetworkStatusProvider
 import com.example.core.security.SessionManager
 import com.example.data.model.GoogleAuthRequestDto
 import com.example.data.model.toDomain
@@ -28,17 +29,22 @@ class AuthRepositoryImpl @Inject constructor(
     private val sessionManager: SessionManager,
     private val mediaAuthHeaderStore: MediaAuthHeaderStore,
     private val lessonBookmarkRepository: LessonBookmarkRepository,
-    private val offlineDownloadManager: OfflineDownloadManager
+    private val offlineDownloadManager: OfflineDownloadManager,
+    private val offlineNetworkStatus: OfflineNetworkStatusProvider
 ) : AuthRepository {
 
     override val currentUser: Flow<User?> = sessionManager.currentUserFlow
     override val isAuthenticated: Flow<Boolean> = sessionManager.isAuthenticatedFlow
 
     override suspend fun hasStoredSession(): Boolean {
-        val session = sessionManager.loadSession() ?: return false
-        if (session.token.isBlank()) {
+        val session = sessionManager.loadSession() ?: run {
+            offlineDownloadManager.setActiveAccount(null)
+            return false
+        }
+        if (session.token.isBlank() || DateFormatter.isExpired(session.expiresAt)) {
             offlineDownloadManager.wipeAccountData(session.user.id)
             sessionManager.clearSession(session.token)
+            offlineDownloadManager.setActiveAccount(null)
             return false
         }
         offlineDownloadManager.setActiveAccount(session.user.id)
@@ -62,6 +68,11 @@ class AuthRepositoryImpl @Inject constructor(
         }
 
         offlineDownloadManager.setActiveAccount(session.user.id)
+
+        if (!offlineNetworkStatus.isNetworkConnected()) {
+            offlineDownloadManager.enforceExpiry()
+            return AppResult.Error("You’re offline. Your saved downloads are available.", ErrorKind.NETWORK)
+        }
 
         return when (val result = safeApiCall { apiService.getMe() }) {
             is AppResult.Success -> {

@@ -87,6 +87,7 @@ fun VideoPlayerScreen(
     courseTitle: String,
     previewKey: String? = null,
     onNavigateBack: () -> Unit,
+    offlineOnly: Boolean = false,
     viewModel: VideoPlayerViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -100,8 +101,12 @@ fun VideoPlayerScreen(
     var userPaused by remember { mutableStateOf(false) }
     var interactionNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(lessonId, previewKey) {
+    LaunchedEffect(lessonId, previewKey, offlineOnly) {
         userPaused = false
+        if (offlineOnly) {
+            viewModel.loadDownloadedMedia(lessonId, courseId, lessonTitle, courseTitle)
+            return@LaunchedEffect
+        }
         viewModel.loadMedia(
             lessonId = lessonId,
             courseId = courseId,

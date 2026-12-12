@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,11 +26,13 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +40,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -120,6 +124,13 @@ fun AmarCoursesAppRoot(
             testTag = "nav_ask_ai"
         ),
         TopLevelTab(
+            route = McqPracticeRoute,
+            contentLabel = strings.navPractice,
+            selectedIcon = Icons.Rounded.Quiz,
+            unselectedIcon = Icons.Outlined.Quiz,
+            testTag = "nav_mcq"
+        ),
+        TopLevelTab(
             route = SavedRoute,
             contentLabel = strings.navSaved,
             selectedIcon = Icons.Rounded.Bookmark,
@@ -140,6 +151,7 @@ fun AmarCoursesAppRoot(
             currentDestination.hasRoute(MyCoursesRoute::class) ||
             currentDestination.hasRoute(SavedRoute::class) ||
             currentDestination.hasRoute(AskAiRoute::class) ||
+            currentDestination.hasRoute(McqPracticeRoute::class) ||
             currentDestination.hasRoute(ProfileRoute::class)
         )
 
@@ -200,8 +212,8 @@ fun AmarCoursesAppRoot(
                                     contentDescription = tab.contentLabel
                                 )
                             },
-                            label = null,
-                            alwaysShowLabel = false,
+                            label = if (tab.route is McqPracticeRoute) ({ Text(tab.contentLabel) }) else null,
+                            alwaysShowLabel = tab.route is McqPracticeRoute,
                             modifier = Modifier.testTag(tab.testTag)
                         )
                     }
@@ -260,7 +272,7 @@ private fun IconOnlyFloatingNavBar(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -305,7 +317,8 @@ private fun IconOnlyFloatingNavBar(
 
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .weight(1f)
+                            .height(48.dp)
                             .clip(CircleShape)
                             .background(containerColor)
                             .semantics {
@@ -319,12 +332,16 @@ private fun IconOnlyFloatingNavBar(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = null,
-                            tint = iconTint,
-                            modifier = Modifier.size(if (selected) 25.dp else 23.dp)
-                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = null,
+                                tint = iconTint,
+                                modifier = Modifier.size(if (selected) 25.dp else 23.dp)
+                            )
+                            if (tab.route is McqPracticeRoute) Text(tab.contentLabel,
+                                color = iconTint, style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
@@ -351,6 +368,7 @@ private fun AmarCoursesNavHost(
                         popUpTo(SplashRoute) { inclusive = true }
                     }
                 },
+                onOpenDownloads = { navController.navigate(DownloadsRoute) { launchSingleTop = true } },
                 onNavigateToLogin = { expired ->
                     navController.navigate(LoginRoute(sessionExpired = expired)) {
                         popUpTo(SplashRoute) { inclusive = true }
@@ -603,6 +621,7 @@ private fun AmarCoursesNavHost(
                 lessonTitle = args.lessonTitle,
                 courseTitle = args.courseTitle,
                 previewKey = args.previewKey,
+                offlineOnly = args.offlineOnly,
                 onNavigateBack = { navController.popBackStack() }
             )
         }
@@ -637,7 +656,7 @@ private fun AmarCoursesNavHost(
                             courseId = courseId,
                             lessonTitle = lessonTitle,
                             courseTitle = courseTitle,
-                            previewKey = null
+                            offlineOnly = true
                         )
                     )
                 }

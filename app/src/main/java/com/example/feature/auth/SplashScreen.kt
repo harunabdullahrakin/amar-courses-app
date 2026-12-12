@@ -54,6 +54,7 @@ import com.example.core.designsystem.theme.ObsidianBg
 fun SplashScreen(
     onNavigateToHome: () -> Unit,
     onNavigateToLogin: (sessionExpired: Boolean) -> Unit,
+    onOpenDownloads: () -> Unit,
     viewModel: SplashViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -170,6 +171,12 @@ fun SplashScreen(
                                         .testTag("splash_retry_button")
                                 ) {
                                     Text(text = strings.retry)
+                                }
+                                Button(
+                                    onClick = onOpenDownloads,
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("splash_downloads_button")
+                                ) {
+                                    Text(text = strings.offlineDownloads)
                                 }
                                 OutlinedButton(
                                     onClick = { onNavigateToLogin(false) },

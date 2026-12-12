@@ -65,7 +65,8 @@ data class VideoPlayerRoute(
     val courseId: Long,
     val lessonTitle: String,
     val courseTitle: String,
-    val previewKey: String? = null
+    val previewKey: String? = null,
+    val offlineOnly: Boolean = false
 )
 
 @Serializable

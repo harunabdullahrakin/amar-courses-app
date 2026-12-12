@@ -285,7 +285,7 @@ fun DownloadsContent(
                                 tint = MaterialTheme.colorScheme.secondary
                             )
                             Text(
-                                text = "Offline video downloads are currently disabled while waiting for explicit offline grant authorization from the backend.",
+                                text = "New downloads are unavailable right now. Existing downloads remain available until their offline access expires.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
