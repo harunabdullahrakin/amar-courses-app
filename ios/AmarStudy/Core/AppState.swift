@@ -16,6 +16,8 @@ final class AppState: ObservableObject {
     @Published var lessonBookmarks: [LessonBookmark] = []
     @Published var savedCourses: [Course] = []
     @Published var continueWatching: [WatchProgress] = []
+    @Published var catalogStructure: CatalogStructure?
+    @Published var isOfflineMode: Bool = false
     @Published var bookmarkError: String?
 
     let api: APIClient
@@ -40,6 +42,7 @@ final class AppState: ObservableObject {
         self.lessonBookmarks = storage.loadLessonBookmarks()
         self.savedCourses = storage.loadSavedCourses()
         self.continueWatching = storage.loadWatchProgress()
+        self.catalogStructure = storage.loadCatalogStructure()
 
         self.api.sessionTokenProvider = { [weak self] in
             self?.keychain.loadSession()?.token
@@ -54,6 +57,8 @@ final class AppState: ObservableObject {
     func bootstrap() async {
         try? await Task.sleep(nanoseconds: 550_000_000)
         guard let stored = keychain.loadSession(), !stored.token.isEmpty else {
+            // Even when signed out, pre-warm public catalog or keep cached catalog ready for offline browsing.
+            _ = try? await refreshCatalogStructure()
             phase = .login(sessionExpired: false)
             return
         }
@@ -61,8 +66,12 @@ final class AppState: ObservableObject {
         do {
             let freshUser = try await api.fetchMe()
             let updated = AuthSession(token: stored.token, expiresAt: stored.expiresAt, user: freshUser)
+            if stored.user.id != freshUser.id {
+                clearAccountScopedState()
+            }
             session = updated
             keychain.saveSession(updated)
+            isOfflineMode = false
             phase = .main
             await refreshSyncedUserData()
         } catch let err as APIError {
@@ -70,18 +79,31 @@ final class AppState: ObservableObject {
                 clearLocalSession()
                 phase = .login(sessionExpired: true)
             } else {
-                // Offline fallback with stored valid session
+                // Offline fallback with stored valid session + cached catalog
+                isOfflineMode = true
+                if catalogStructure == nil {
+                    catalogStructure = storage.loadCatalogStructure()
+                }
                 phase = .main
             }
         } catch {
+            isOfflineMode = true
+            if catalogStructure == nil {
+                catalogStructure = storage.loadCatalogStructure()
+            }
             phase = .main
         }
     }
 
     func signInWithGoogleIdToken(_ idToken: String) async throws {
+        let previousUserId = session?.user.id
         let newSession = try await api.authenticateWithGoogle(idToken: idToken)
+        if previousUserId != nil && previousUserId != newSession.user.id {
+            clearAccountScopedState()
+        }
         session = newSession
         keychain.saveSession(newSession)
+        isOfflineMode = false
         phase = .main
         await refreshSyncedUserData()
     }
@@ -93,10 +115,15 @@ final class AppState: ObservableObject {
         guard !cleanToken.isEmpty else {
             throw APIError.unauthorized("Please enter a valid session token.")
         }
+        let previousUserId = session?.user.id
         let user = try await api.fetchMe(overrideToken: cleanToken)
+        if previousUserId != nil && previousUserId != user.id {
+            clearAccountScopedState()
+        }
         let newSession = AuthSession(token: cleanToken, expiresAt: nil, user: user)
         session = newSession
         keychain.saveSession(newSession)
+        isOfflineMode = false
         phase = .main
         await refreshSyncedUserData()
     }
@@ -115,19 +142,43 @@ final class AppState: ObservableObject {
         phase = .login(sessionExpired: false)
     }
 
+    func refreshCatalogStructure() async throws -> CatalogStructure {
+        do {
+            let fresh = try await api.fetchCatalogStructure()
+            catalogStructure = fresh
+            storage.saveCatalogStructure(fresh)
+            isOfflineMode = false
+            return fresh
+        } catch {
+            if let cached = catalogStructure ?? storage.loadCatalogStructure() {
+                var offlineCopy = cached
+                offlineCopy.isFromOfflineCache = true
+                catalogStructure = offlineCopy
+                isOfflineMode = true
+                return offlineCopy
+            }
+            throw error
+        }
+    }
+
     private func handleSessionExpired() {
         clearLocalSession()
         if case .login = phase { return }
         phase = .login(sessionExpired: true)
     }
 
-    private func clearLocalSession() {
-        session = nil
-        keychain.clearSession()
+    private func clearAccountScopedState() {
         lessonBookmarks = []
         storage.clearLessonBookmarks()
         continueWatching = []
         storage.clearWatchProgress()
+        bookmarkError = nil
+    }
+
+    private func clearLocalSession() {
+        session = nil
+        keychain.clearSession()
+        clearAccountScopedState()
     }
 
     // MARK: - Preferences

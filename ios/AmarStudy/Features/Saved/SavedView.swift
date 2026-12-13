@@ -30,14 +30,29 @@ struct SavedView: View {
                 .frame(maxWidth: .infinity)
             }
             .refreshable {
-                await appState.refreshLessonBookmarks()
+                await refreshAll()
             }
         }
         .background(AmarTheme.background(for: scheme).ignoresSafeArea())
         .navigationTitle(appState.strings.navSaved)
-        .task {
-            await appState.refreshLessonBookmarks()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await refreshAll() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel(appState.strings.refreshLabel)
+            }
         }
+        .task {
+            await refreshAll()
+        }
+    }
+
+    private func refreshAll() async {
+        await appState.refreshLessonBookmarks()
+        _ = try? await appState.refreshCatalogStructure()
     }
 
     @ViewBuilder
@@ -143,8 +158,9 @@ struct SavedView: View {
         if appState.savedCourses.isEmpty {
             emptyState
         } else {
-            ForEach(appState.savedCourses) { course in
-                CourseRowCard(course: course, onPlayLesson: onPlayLesson)
+            ForEach(appState.savedCourses) { saved in
+                let resolved = appState.catalogStructure?.findCourse(saved.id) ?? saved
+                CourseRowCard(course: resolved, onPlayLesson: onPlayLesson)
             }
         }
     }

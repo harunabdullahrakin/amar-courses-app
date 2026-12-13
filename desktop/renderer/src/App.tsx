@@ -12,11 +12,12 @@ import {
   Sparkles,
   Sun
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppLanguage,
   AppThemeMode,
   AuthSessionSnapshot,
+  CatalogStructure,
   Course,
   DesktopConfigSummary,
   EnrolledCourse,
@@ -32,7 +33,7 @@ import type {
 import { getBridge } from './bridge';
 import { getStrings } from './i18n/strings';
 import { AiTutorView } from './pages/AiTutorView';
-import { CatalogView } from './pages/CatalogView';
+import { CatalogView, UNASSIGNED_PROVIDER_SLUG } from './pages/CatalogView';
 import { CourseDetailView } from './pages/CourseDetailView';
 import { DownloadsView } from './pages/DownloadsView';
 import { HomeView } from './pages/HomeView';
@@ -77,9 +78,10 @@ export const App: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [providers, setProviders] = useState<ProviderCategory[]>([]);
+  const [unassignedCourses, setUnassignedCourses] = useState<Course[]>([]);
+  const [isOfflineCatalog, setIsOfflineCatalog] = useState(false);
   const [selectedProviderSlug, setSelectedProviderSlug] = useState<string | null>(null);
   const [publicCourses, setPublicCourses] = useState<Course[]>([]);
-  const [providerCourses, setProviderCourses] = useState<Course[] | null>(null);
   const [enrolledCourses, setEnrolledCourses] = useState<EnrolledCourse[]>([]);
   const [continueWatching, setContinueWatching] = useState<WatchProgress[]>([]);
   const [favoriteCourseIds, setFavoriteCourseIds] = useState<number[]>([]);
@@ -92,6 +94,7 @@ export const App: React.FC = () => {
   const [updateInfo, setUpdateInfo] = useState<GitHubUpdateInfo | null>(null);
   const [showUpdatePrompt, setShowUpdatePrompt] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const initialFeedLoadedRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -114,38 +117,67 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute('data-theme', effectiveDark ? 'dark' : 'light');
   }, [effectiveDark]);
 
-  const loadAccountAndCatalog = useCallback(async (isLoggedIn: boolean) => {
-    setLoadingFeed(true);
-    try {
-      const [provList, pubList, favList, cwList, dlState] = await Promise.all([
-        bridge.getProviders().catch(() => []),
-        bridge.getPublicCourses().catch(() => []),
-        bridge.getFavoriteCourseIds().catch(() => []),
-        bridge.getContinueWatching().catch(() => []),
-        bridge.getOfflineDownloads().catch(() => ({ items: [], totalBytes: 0 }))
-      ]);
-      setProviders(provList);
-      setPublicCourses(pubList);
-      setFavoriteCourseIds(favList);
-      setContinueWatching(cwList);
-      setDownloads(dlState.items);
-      setDownloadsTotalBytes(dlState.totalBytes);
-
-      if (isLoggedIn) {
-        const [myList, bmList] = await Promise.all([
-          bridge.getMyCourses().catch(() => []),
-          bridge.getLessonBookmarks().catch(() => [])
-        ]);
-        setEnrolledCourses(myList);
-        setBookmarks(bmList);
-      } else {
-        setEnrolledCourses([]);
-        setBookmarks([]);
+  const applyCatalogStructure = useCallback((structure: CatalogStructure) => {
+    setProviders(structure.providers);
+    setUnassignedCourses(structure.unassignedCourses);
+    setIsOfflineCatalog(structure.isFromOfflineCache);
+    const seen = new Set<number>();
+    const combined: Course[] = [];
+    for (const p of structure.providers) {
+      for (const c of p.courses ?? []) {
+        if (!seen.has(c.id)) {
+          seen.add(c.id);
+          combined.push(c);
+        }
       }
-    } finally {
-      setLoadingFeed(false);
     }
-  }, [bridge]);
+    for (const c of structure.unassignedCourses) {
+      if (!seen.has(c.id)) {
+        seen.add(c.id);
+        combined.push(c);
+      }
+    }
+    setPublicCourses(combined);
+  }, []);
+
+  const loadAccountAndCatalog = useCallback(
+    async (isLoggedIn: boolean) => {
+      setLoadingFeed(true);
+      try {
+        const [catalogRes, favList, cwList, dlState] = await Promise.all([
+          bridge.getCatalogStructure().catch((): CatalogStructure => ({
+            providers: [],
+            unassignedCourses: [],
+            isFromOfflineCache: true
+          })),
+          bridge.getFavoriteCourseIds().catch(() => []),
+          bridge.getContinueWatching().catch(() => []),
+          bridge.getOfflineDownloads().catch(() => ({ items: [], totalBytes: 0 }))
+        ]);
+        applyCatalogStructure(catalogRes);
+        setFavoriteCourseIds(favList);
+        setContinueWatching(cwList);
+        setDownloads(dlState.items);
+        setDownloadsTotalBytes(dlState.totalBytes);
+
+        if (isLoggedIn) {
+          const [myList, bmList] = await Promise.all([
+            bridge.getMyCourses().catch(() => []),
+            bridge.getLessonBookmarks().catch(() => [])
+          ]);
+          setEnrolledCourses(myList);
+          setBookmarks(bmList);
+        } else {
+          setEnrolledCourses([]);
+          setBookmarks([]);
+        }
+      } finally {
+        initialFeedLoadedRef.current = true;
+        setLoadingFeed(false);
+      }
+    },
+    [applyCatalogStructure, bridge]
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -179,6 +211,8 @@ export const App: React.FC = () => {
       } else {
         setSelectedCourseId(null);
         setPlayerRoute(null);
+        setEnrolledCourses([]);
+        setBookmarks([]);
       }
     });
 
@@ -193,6 +227,16 @@ export const App: React.FC = () => {
       offDownloads();
     };
   }, [bridge, loadAccountAndCatalog]);
+
+  // Refresh catalog and account views when switching top-level catalog tabs
+  useEffect(() => {
+    if (!initialFeedLoadedRef.current) return;
+    if (!session.user && !session.isGuest) return;
+    if (selectedCourseId !== null || playerRoute !== null) return;
+    if (activeTab === 'home' || activeTab === 'catalog' || activeTab === 'my_courses' || activeTab === 'saved') {
+      void loadAccountAndCatalog(Boolean(session.user));
+    }
+  }, [activeTab, selectedCourseId, playerRoute, session.user, session.isGuest, loadAccountAndCatalog]);
 
   const strings = getStrings(prefs.language);
   const isAuthenticated = Boolean(session.user);
@@ -209,21 +253,19 @@ export const App: React.FC = () => {
     [publicCourses, favoriteCourseIds]
   );
 
-  const handleSelectProvider = async (slug: string | null) => {
+  const providerCourses = useMemo(() => {
+    if (!selectedProviderSlug) return null;
+    if (selectedProviderSlug === UNASSIGNED_PROVIDER_SLUG) return unassignedCourses;
+    const provider = providers.find((p) => p.slug === selectedProviderSlug);
+    if (provider?.courses && provider.courses.length > 0) return provider.courses;
+    return publicCourses.filter((c) => c.providerSlug === selectedProviderSlug);
+  }, [selectedProviderSlug, providers, unassignedCourses, publicCourses]);
+
+  const handleSelectProvider = (slug: string | null) => {
     setSelectedProviderSlug(slug);
     setSelectedCourseId(null);
     setPlayerRoute(null);
     setActiveTab('catalog');
-    if (!slug) {
-      setProviderCourses(null);
-      return;
-    }
-    try {
-      const courses = await bridge.getProviderCourses(slug);
-      setProviderCourses(courses);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to load category courses.');
-    }
   };
 
   const handleToggleFavorite = async (courseId: number) => {
@@ -431,6 +473,8 @@ export const App: React.FC = () => {
           ) : selectedCourseId !== null ? (
             <CourseDetailView
               courseId={selectedCourseId}
+              fallbackCourse={publicCourses.find((c) => c.id === selectedCourseId) ?? null}
+              enrolledCourse={enrolledCourses.find((c) => c.id === selectedCourseId) ?? null}
               strings={strings}
               isFavorite={favoriteCourseIds.includes(selectedCourseId)}
               bookmarkedLessonIds={bookmarkedLessonIds}
@@ -465,12 +509,15 @@ export const App: React.FC = () => {
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               providers={providers}
+              unassignedCourses={unassignedCourses}
+              isOfflineCatalog={isOfflineCatalog}
               enrolledCourses={enrolledCourses}
               publicCourses={publicCourses}
               continueWatching={continueWatching}
               loading={loadingFeed}
+              onRefreshCatalog={() => void loadAccountAndCatalog(Boolean(session.user))}
               onOpenCourse={(id) => setSelectedCourseId(id)}
-              onOpenProvider={(slug) => void handleSelectProvider(slug)}
+              onOpenProvider={(slug) => handleSelectProvider(slug)}
               onResumeWatch={(item) => {
                 if (!item.lessonId) return;
                 setPlayerRoute({
@@ -488,8 +535,12 @@ export const App: React.FC = () => {
               mode={activeTab}
               strings={strings}
               providers={providers}
+              unassignedCourses={unassignedCourses}
+              isOfflineCatalog={isOfflineCatalog}
+              loading={loadingFeed}
               selectedProviderSlug={selectedProviderSlug}
-              onSelectProvider={(slug) => void handleSelectProvider(slug)}
+              onSelectProvider={(slug) => handleSelectProvider(slug)}
+              onRefreshCatalog={() => void loadAccountAndCatalog(Boolean(session.user))}
               publicCourses={publicCourses}
               providerCourses={providerCourses}
               enrolledCourses={enrolledCourses}

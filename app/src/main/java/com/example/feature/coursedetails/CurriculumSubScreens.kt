@@ -60,6 +60,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import com.example.core.common.AppResult
 import com.example.core.common.ErrorKind
 import com.example.core.common.LocalAppStrings
@@ -87,6 +88,7 @@ import com.example.domain.repository.CurriculumRepository
 import com.example.domain.repository.LectureSheetOpener
 import com.example.domain.repository.LessonBookmarkRepository
 import com.example.domain.repository.LessonMaterialsRepository
+import com.example.domain.usecase.GetCourseStructureUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -103,21 +105,28 @@ import javax.inject.Inject
 
 data class ChaptersUiState(
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val subjectTitleOverride: String? = null,
     val chapters: List<Chapter> = emptyList(),
+    val isAccessExpired: Boolean = false,
     val errorMessage: String? = null,
     val errorKind: ErrorKind = ErrorKind.UNKNOWN
 )
 
 data class LessonsUiState(
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
     val lessons: List<VideoLesson> = emptyList(),
+    val isAccessExpired: Boolean = false,
     val errorMessage: String? = null,
     val errorKind: ErrorKind = ErrorKind.UNKNOWN
 )
 
 data class LessonDetailUiState(
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
     val lesson: VideoLesson? = null,
+    val isAccessExpired: Boolean = false,
     val errorMessage: String? = null,
     val errorKind: ErrorKind = ErrorKind.UNKNOWN
 )
@@ -125,6 +134,7 @@ data class LessonDetailUiState(
 @HiltViewModel
 class CurriculumBrowserViewModel @Inject constructor(
     private val curriculumRepository: CurriculumRepository,
+    private val getCourseStructureUseCase: GetCourseStructureUseCase,
     private val lessonBookmarkRepository: LessonBookmarkRepository,
     private val offlineDownloadManager: OfflineDownloadManager,
     private val lessonMaterialsRepository: LessonMaterialsRepository,
@@ -195,35 +205,90 @@ class CurriculumBrowserViewModel @Inject constructor(
         }
     }
 
-    fun loadChapters(subjectId: Long) {
+    fun loadChapters(courseId: Long, subjectId: Long, isRefresh: Boolean = false) {
         viewModelScope.launch {
-            _chaptersState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val result = curriculumRepository.getSubjectChapters(subjectId)) {
-                is AppResult.Success -> {
-                    _chaptersState.value = ChaptersUiState(isLoading = false, chapters = result.data)
+            val hasChapters = _chaptersState.value.chapters.isNotEmpty()
+            _chaptersState.update {
+                it.copy(
+                    isLoading = !isRefresh && !hasChapters,
+                    isRefreshing = isRefresh || hasChapters,
+                    errorMessage = null
+                )
+            }
+            if (courseId > 0L) {
+                when (val result = getCourseStructureUseCase(courseId)) {
+                    is AppResult.Success -> {
+                        val matchedSubject = result.data.subjects.firstOrNull { it.id == subjectId }
+                        val resolvedChapters = when {
+                            matchedSubject != null -> matchedSubject.chapters
+                            subjectId <= 0L -> result.data.directChapters
+                            else -> emptyList()
+                        }
+                        _chaptersState.value = ChaptersUiState(
+                            isLoading = false,
+                            isRefreshing = false,
+                            subjectTitleOverride = matchedSubject?.title,
+                            chapters = resolvedChapters,
+                            isAccessExpired = false
+                        )
+                    }
+                    is AppResult.Error -> {
+                        _chaptersState.value = ChaptersUiState(
+                            isLoading = false,
+                            isRefreshing = false,
+                            isAccessExpired = result.kind == ErrorKind.FORBIDDEN,
+                            errorMessage = result.message,
+                            errorKind = result.kind
+                        )
+                    }
                 }
-                is AppResult.Error -> {
-                    _chaptersState.value = ChaptersUiState(
-                        isLoading = false,
-                        errorMessage = result.message,
-                        errorKind = result.kind
-                    )
+            } else {
+                when (val result = curriculumRepository.getSubjectChapters(subjectId)) {
+                    is AppResult.Success -> {
+                        _chaptersState.value = ChaptersUiState(
+                            isLoading = false,
+                            isRefreshing = false,
+                            chapters = result.data
+                        )
+                    }
+                    is AppResult.Error -> {
+                        _chaptersState.value = ChaptersUiState(
+                            isLoading = false,
+                            isRefreshing = false,
+                            isAccessExpired = result.kind == ErrorKind.FORBIDDEN,
+                            errorMessage = result.message,
+                            errorKind = result.kind
+                        )
+                    }
                 }
             }
         }
     }
 
-    fun loadLessons(chapterId: Long, courseId: Long) {
+    fun loadLessons(chapterId: Long, courseId: Long, isRefresh: Boolean = false) {
         viewModelScope.launch {
-            _lessonsState.update { it.copy(isLoading = true, errorMessage = null) }
+            val hasLessons = _lessonsState.value.lessons.isNotEmpty()
+            _lessonsState.update {
+                it.copy(
+                    isLoading = !isRefresh && !hasLessons,
+                    isRefreshing = isRefresh || hasLessons,
+                    errorMessage = null
+                )
+            }
             lessonBookmarkRepository.refreshLessonBookmarks()
             when (val result = curriculumRepository.getChapterLessons(chapterId, courseId)) {
                 is AppResult.Success -> {
-                    _lessonsState.value = LessonsUiState(isLoading = false, lessons = result.data)
+                    _lessonsState.value = LessonsUiState(
+                        isLoading = false,
+                        isRefreshing = false,
+                        lessons = result.data
+                    )
                 }
                 is AppResult.Error -> {
                     _lessonsState.value = LessonsUiState(
                         isLoading = false,
+                        isRefreshing = false,
+                        isAccessExpired = result.kind == ErrorKind.FORBIDDEN,
                         errorMessage = result.message,
                         errorKind = result.kind
                     )
@@ -232,10 +297,17 @@ class CurriculumBrowserViewModel @Inject constructor(
         }
     }
 
-    fun loadLessonDetail(lessonId: Long, courseId: Long, chapterId: Long) {
+    fun loadLessonDetail(lessonId: Long, courseId: Long, chapterId: Long, isRefresh: Boolean = false) {
         loadLessonMaterials(lessonId)
         viewModelScope.launch {
-            _lessonDetailState.update { it.copy(isLoading = true, errorMessage = null) }
+            val hasLesson = _lessonDetailState.value.lesson?.id == lessonId
+            _lessonDetailState.update {
+                it.copy(
+                    isLoading = !isRefresh && !hasLesson,
+                    isRefreshing = isRefresh || hasLesson,
+                    errorMessage = null
+                )
+            }
             lessonBookmarkRepository.refreshLessonBookmarks()
             when (
                 val result = curriculumRepository.getLessonDetail(
@@ -245,7 +317,11 @@ class CurriculumBrowserViewModel @Inject constructor(
                 )
             ) {
                 is AppResult.Success -> {
-                    _lessonDetailState.value = LessonDetailUiState(isLoading = false, lesson = result.data)
+                    _lessonDetailState.value = LessonDetailUiState(
+                        isLoading = false,
+                        isRefreshing = false,
+                        lesson = result.data
+                    )
                     if (result.data.isPlayableVideo) {
                         val eligibility = offlineDownloadManager.checkLessonOfflineEligibility(result.data.id)
                         _offlineEligibility.update { it + (result.data.id to eligibility) }
@@ -259,6 +335,8 @@ class CurriculumBrowserViewModel @Inject constructor(
                     }
                     _lessonDetailState.value = LessonDetailUiState(
                         isLoading = false,
+                        isRefreshing = false,
+                        isAccessExpired = result.kind == ErrorKind.FORBIDDEN,
                         errorMessage = message,
                         errorKind = result.kind
                     )
@@ -453,9 +531,10 @@ fun SubjectDetailsScreen(
     viewModel: CurriculumBrowserViewModel = hiltViewModel()
 ) {
     val state by viewModel.chaptersState.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
 
-    LaunchedEffect(subjectId) {
-        viewModel.loadChapters(subjectId)
+    LaunchedEffect(courseId, subjectId) {
+        viewModel.loadChapters(courseId = courseId, subjectId = subjectId)
     }
 
     Scaffold(
@@ -463,7 +542,7 @@ fun SubjectDetailsScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = subjectTitle.ifBlank { "Subject" },
+                        text = state.subjectTitleOverride ?: subjectTitle.ifBlank { "Subject" },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -473,64 +552,74 @@ fun SubjectDetailsScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Navigate back")
                     }
                 },
+                actions = {
+                    IconButton(
+                        onClick = { viewModel.loadChapters(courseId = courseId, subjectId = subjectId, isRefresh = true) },
+                        modifier = Modifier.testTag("subject_refresh_button")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = strings.refreshLabel)
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         }
     ) { innerPadding ->
-        when {
-            state.isLoading -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
+        PullToRefreshBox(
+            isRefreshing = state.isRefreshing,
+            onRefresh = { viewModel.loadChapters(courseId = courseId, subjectId = subjectId, isRefresh = true) },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            when {
+                state.isLoading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
                 }
-            }
-            state.errorMessage != null -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    ErrorStateView(
-                        message = state.errorMessage.orEmpty(),
-                        errorKind = state.errorKind,
-                        onRetry = { viewModel.loadChapters(subjectId) }
-                    )
-                }
-            }
-            state.chapters.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    EmptyStateView(
-                        icon = Icons.Rounded.FolderOpen,
-                        title = "No chapters available",
-                        subtitle = "Chapters will appear here once published and accessible for your enrollment."
-                    )
-                }
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(state.chapters, key = { it.id }) { chapter ->
-                        ChapterCard(
-                            chapter = chapter,
-                            onClick = {
-                                onChapterClick(courseId, subjectId, chapter.id, chapter.title, courseTitle)
-                            }
+                state.errorMessage != null -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ErrorStateView(
+                            message = state.errorMessage.orEmpty(),
+                            errorKind = state.errorKind,
+                            onRetry = { viewModel.loadChapters(courseId = courseId, subjectId = subjectId, isRefresh = true) }
                         )
+                    }
+                }
+                state.chapters.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        EmptyStateView(
+                            icon = Icons.Rounded.FolderOpen,
+                            title = "No chapters available",
+                            subtitle = "Chapters will appear here once published and accessible for your enrollment.",
+                            actionLabel = strings.refreshLabel,
+                            onActionClick = { viewModel.loadChapters(courseId = courseId, subjectId = subjectId, isRefresh = true) }
+                        )
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        items(state.chapters, key = { it.id }) { chapter ->
+                            ChapterCard(
+                                chapter = chapter,
+                                onClick = {
+                                    onChapterClick(courseId, subjectId, chapter.id, chapter.title, courseTitle)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -620,8 +709,9 @@ fun ChapterDetailsScreen(
     val state by viewModel.lessonsState.collectAsStateWithLifecycle()
     val bookmarkedLessonIds by viewModel.bookmarkedLessonIds.collectAsStateWithLifecycle()
     val bookmarkError by viewModel.bookmarkError.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
 
-    LaunchedEffect(chapterId) {
+    LaunchedEffect(chapterId, courseId) {
         viewModel.loadLessons(chapterId, courseId)
     }
 
@@ -640,87 +730,97 @@ fun ChapterDetailsScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Navigate back")
                     }
                 },
+                actions = {
+                    IconButton(
+                        onClick = { viewModel.loadLessons(chapterId, courseId, isRefresh = true) },
+                        modifier = Modifier.testTag("chapter_refresh_button")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = strings.refreshLabel)
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         }
     ) { innerPadding ->
-        when {
-            state.isLoading -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(5) { LessonRowSkeleton() }
-                }
-            }
-            state.errorMessage != null -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    ErrorStateView(
-                        message = state.errorMessage.orEmpty(),
-                        errorKind = state.errorKind,
-                        onRetry = { viewModel.loadLessons(chapterId, courseId) }
-                    )
-                }
-            }
-            state.lessons.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    EmptyStateView(
-                        icon = Icons.Rounded.VideoLibrary,
-                        title = "No lessons available",
-                        subtitle = "Lessons in this chapter will appear here when published and accessible."
-                    )
-                }
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    item(key = "lessons_header") {
-                        SectionHeader(title = "Lessons")
+        PullToRefreshBox(
+            isRefreshing = state.isRefreshing,
+            onRefresh = { viewModel.loadLessons(chapterId, courseId, isRefresh = true) },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            when {
+                state.isLoading -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(5) { LessonRowSkeleton() }
                     }
-                    if (bookmarkError != null) {
-                        item(key = "bookmark_error_banner") {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { viewModel.dismissBookmarkError() },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.errorContainer
-                            ) {
-                                Text(
-                                    text = bookmarkError.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                )
+                }
+                state.errorMessage != null -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ErrorStateView(
+                            message = state.errorMessage.orEmpty(),
+                            errorKind = state.errorKind,
+                            onRetry = { viewModel.loadLessons(chapterId, courseId, isRefresh = true) }
+                        )
+                    }
+                }
+                state.lessons.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        EmptyStateView(
+                            icon = Icons.Rounded.VideoLibrary,
+                            title = "No lessons available",
+                            subtitle = "Lessons in this chapter will appear here when published and accessible.",
+                            actionLabel = strings.refreshLabel,
+                            onActionClick = { viewModel.loadLessons(chapterId, courseId, isRefresh = true) }
+                        )
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item(key = "lessons_header") {
+                            SectionHeader(title = "Lessons")
+                        }
+                        if (bookmarkError != null) {
+                            item(key = "bookmark_error_banner") {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.dismissBookmarkError() },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer
+                                ) {
+                                    Text(
+                                        text = bookmarkError.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
+                                }
                             }
                         }
-                    }
-                    items(state.lessons, key = { it.id }) { lesson ->
-                        VideoLessonRow(
-                            lesson = lesson,
-                            isBookmarked = lesson.id in bookmarkedLessonIds,
-                            onClick = { onLessonClick(lesson.id, courseId, chapterId, courseTitle) },
-                            onPlayClick = { onPlayLesson(lesson.id, courseId, lesson.title, courseTitle) },
-                            onBookmarkToggle = { viewModel.toggleLessonBookmark(lesson, courseTitle) }
-                        )
+                        items(state.lessons, key = { it.id }) { lesson ->
+                            VideoLessonRow(
+                                lesson = lesson,
+                                isBookmarked = lesson.id in bookmarkedLessonIds,
+                                onClick = { onLessonClick(lesson.id, courseId, chapterId, courseTitle) },
+                                onPlayClick = { onPlayLesson(lesson.id, courseId, lesson.title, courseTitle) },
+                                onBookmarkToggle = { viewModel.toggleLessonBookmark(lesson, courseTitle) }
+                            )
+                        }
                     }
                 }
             }
@@ -729,7 +829,7 @@ fun ChapterDetailsScreen(
 }
 
 @Composable
-private fun VideoLessonRow(
+internal fun VideoLessonRow(
     lesson: VideoLesson,
     isBookmarked: Boolean,
     onClick: () -> Unit,

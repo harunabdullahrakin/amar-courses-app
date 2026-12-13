@@ -9,7 +9,10 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
+import com.example.domain.model.CatalogStructure
+import com.example.domain.model.Course
 import com.example.domain.model.LessonBookmark
+import com.example.domain.model.ProviderCategory
 import com.example.domain.model.WatchProgress
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -259,6 +262,141 @@ class SyncedLessonBookmarksDataStore @Inject constructor(
 
     private companion object {
         val KEY_SYNCED_LESSON_BOOKMARKS = stringPreferencesKey("synced_lesson_bookmarks_v1")
+    }
+}
+
+@Serializable
+private data class CachedCourseRecord(
+    val id: Long,
+    val title: String,
+    val description: String = "",
+    val thumbnailUrl: String? = null,
+    val pricePaisa: Long = 0L,
+    val providerId: Long? = null,
+    val providerSlug: String? = null
+)
+
+@Serializable
+private data class CachedProviderRecord(
+    val id: Long,
+    val slug: String,
+    val name: String,
+    val banglaName: String,
+    val tagline: String,
+    val logoUrl: String? = null,
+    val accentHex: Long,
+    val courseCount: Int? = null,
+    val sortOrder: Int = 0,
+    val courses: List<CachedCourseRecord> = emptyList()
+)
+
+@Serializable
+private data class CachedCatalogRecord(
+    val providers: List<CachedProviderRecord> = emptyList(),
+    val unassignedCourses: List<CachedCourseRecord> = emptyList()
+)
+
+interface LocalCatalogCache {
+    suspend fun read(): CatalogStructure?
+    suspend fun save(structure: CatalogStructure)
+    suspend fun clear()
+}
+
+class InMemoryCatalogCache(
+    private var cached: CatalogStructure? = null
+) : LocalCatalogCache {
+    override suspend fun read(): CatalogStructure? = cached?.copy(isFromOfflineCache = true)
+    override suspend fun save(structure: CatalogStructure) {
+        cached = structure.copy(isFromOfflineCache = false)
+    }
+    override suspend fun clear() {
+        cached = null
+    }
+}
+
+@Singleton
+class CatalogCacheDataStore @Inject constructor(
+    @ApplicationContext private val context: Context
+) : LocalCatalogCache {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override suspend fun read(): CatalogStructure? {
+        val raw = context.appPreferencesDataStore.data.first()[KEY_CATALOG_STRUCTURE] ?: return null
+        return runCatching {
+            val decoded = json.decodeFromString<CachedCatalogRecord>(raw)
+            CatalogStructure(
+                providers = decoded.providers.map { p ->
+                    ProviderCategory(
+                        id = p.id,
+                        slug = p.slug,
+                        name = p.name,
+                        banglaName = p.banglaName,
+                        tagline = p.tagline,
+                        logoUrl = p.logoUrl,
+                        accentHex = p.accentHex,
+                        courseCount = p.courseCount,
+                        isPreview = false,
+                        sortOrder = p.sortOrder,
+                        courses = p.courses.map { c -> c.toDomain() }
+                    )
+                },
+                unassignedCourses = decoded.unassignedCourses.map { it.toDomain() },
+                isFromOfflineCache = true
+            )
+        }.getOrNull()
+    }
+
+    override suspend fun save(structure: CatalogStructure) {
+        context.appPreferencesDataStore.edit { prefs ->
+            val record = CachedCatalogRecord(
+                providers = structure.providers.map { p ->
+                    CachedProviderRecord(
+                        id = p.id,
+                        slug = p.slug,
+                        name = p.name,
+                        banglaName = p.banglaName,
+                        tagline = p.tagline,
+                        logoUrl = p.logoUrl,
+                        accentHex = p.accentHex,
+                        courseCount = p.courseCount,
+                        sortOrder = p.sortOrder,
+                        courses = p.courses.map { c -> c.toRecord() }
+                    )
+                },
+                unassignedCourses = structure.unassignedCourses.map { it.toRecord() }
+            )
+            prefs[KEY_CATALOG_STRUCTURE] = json.encodeToString(record)
+        }
+    }
+
+    override suspend fun clear() {
+        context.appPreferencesDataStore.edit { prefs ->
+            prefs.remove(KEY_CATALOG_STRUCTURE)
+        }
+    }
+
+    private fun CachedCourseRecord.toDomain(): Course = Course(
+        id = id,
+        title = title,
+        description = description,
+        thumbnailUrl = thumbnailUrl,
+        pricePaisa = pricePaisa,
+        providerId = providerId,
+        providerSlug = providerSlug
+    )
+
+    private fun Course.toRecord(): CachedCourseRecord = CachedCourseRecord(
+        id = id,
+        title = title,
+        description = description,
+        thumbnailUrl = thumbnailUrl,
+        pricePaisa = pricePaisa,
+        providerId = providerId,
+        providerSlug = providerSlug
+    )
+
+    private companion object {
+        val KEY_CATALOG_STRUCTURE = stringPreferencesKey("catalog_structure_cache_v1")
     }
 }
 

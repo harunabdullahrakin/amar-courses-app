@@ -24,6 +24,13 @@ export interface AmarStudyDesktopBridge {
   setThemeMode: (mode: AppThemeMode) => Promise<UserPreferences>;
   setLanguage: (lang: AppLanguage) => Promise<UserPreferences>;
 
+  getCatalogStructure: () => Promise<import('./types').CatalogStructure>;
+  getCourseStructure: (courseId: number) => Promise<import('./types').CourseStructure>;
+  getCourseLessons: (params: {
+    courseId: number;
+    offset?: number;
+    unassigned?: boolean;
+  }) => Promise<import('./types').CourseLessonsPage>;
   getProviders: () => Promise<import('./types').ProviderCategory[]>;
   getPublicCourses: () => Promise<import('./types').Course[]>;
   getProviderCourses: (slug: string) => Promise<import('./types').Course[]>;
@@ -115,6 +122,9 @@ const api: AmarStudyDesktopBridge = {
   setThemeMode: (mode) => ipcRenderer.invoke('prefs:setThemeMode', mode),
   setLanguage: (lang) => ipcRenderer.invoke('prefs:setLanguage', lang),
 
+  getCatalogStructure: () => ipcRenderer.invoke('catalog:getStructure'),
+  getCourseStructure: (courseId) => ipcRenderer.invoke('course:getStructure', courseId),
+  getCourseLessons: (params) => ipcRenderer.invoke('course:getLessons', params),
   getProviders: () => ipcRenderer.invoke('catalog:getProviders'),
   getPublicCourses: () => ipcRenderer.invoke('catalog:getPublicCourses'),
   getProviderCourses: (slug) => ipcRenderer.invoke('catalog:getProviderCourses', slug),

@@ -38,6 +38,10 @@ fun MyCoursesScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
 
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        viewModel.refreshOnEntry()
+    }
+
     PullToRefreshBox(
         isRefreshing = uiState.isRefreshing,
         onRefresh = viewModel::refresh,

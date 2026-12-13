@@ -16,6 +16,8 @@ export interface ProviderCategory {
   description: string;
   logoUrl: string | null;
   courseCount: number | null;
+  sortOrder?: number;
+  courses?: Course[];
 }
 
 export interface Course {
@@ -26,6 +28,7 @@ export interface Course {
   pricePaisa: number | null;
   providerId: number | null;
   providerSlug: string | null;
+  unassignedLessonsCount?: number | null;
 }
 
 export interface EnrolledCourse {
@@ -34,6 +37,7 @@ export interface EnrolledCourse {
   description: string;
   thumbnailUrl: string | null;
   expiresAt: string | null;
+  isExpired?: boolean;
 }
 
 export interface Subject {
@@ -44,6 +48,7 @@ export interface Subject {
   orderIndex: number;
   chapterCount: number | null;
   lessonCount: number | null;
+  chapters?: Chapter[];
 }
 
 export interface Chapter {
@@ -77,6 +82,33 @@ export interface VideoLesson {
   hasVideo: boolean;
   isPlayableVideo: boolean;
   documents: StudyDocument[];
+  subjectId?: number | null;
+  subjectTitle?: string | null;
+  chapterTitle?: string | null;
+  isUnassignedToChapter?: boolean;
+}
+
+export interface CatalogStructure {
+  providers: ProviderCategory[];
+  unassignedCourses: Course[];
+  isFromOfflineCache: boolean;
+}
+
+export interface CourseStructure {
+  course: Course | null;
+  subjects: Subject[];
+  directChapters: Chapter[];
+  hasUnassignedLessons: boolean;
+  unassignedLessonsCount: number | null;
+  allLessonsCount: number | null;
+}
+
+export interface CourseLessonsPage {
+  lessons: VideoLesson[];
+  offset: number;
+  total: number | null;
+  hasMore: boolean;
+  nextOffset: number | null;
 }
 
 export interface LessonBookmark {

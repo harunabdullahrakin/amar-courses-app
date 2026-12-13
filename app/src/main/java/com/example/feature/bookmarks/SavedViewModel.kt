@@ -9,8 +9,9 @@ import com.example.domain.model.LessonBookmark
 import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.BookmarkRepository
 import com.example.domain.repository.LessonBookmarkRepository
-import com.example.domain.usecase.GetPublicCoursesUseCase
+import com.example.domain.usecase.GetCatalogStructureUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -52,13 +53,14 @@ private data class SavedLoadStatus(
 @HiltViewModel
 class SavedViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val getPublicCoursesUseCase: GetPublicCoursesUseCase,
+    private val getCatalogStructureUseCase: GetCatalogStructureUseCase,
     private val courseFavoritesRepository: BookmarkRepository,
     private val lessonBookmarkRepository: LessonBookmarkRepository
 ) : ViewModel() {
 
     private val allCourses = MutableStateFlow<List<Course>>(emptyList())
     private val statusFlow = MutableStateFlow(SavedLoadStatus())
+    private var loadJob: Job? = null
 
     val uiState: StateFlow<SavedCoursesUiState> = combine(
         allCourses,
@@ -82,6 +84,11 @@ class SavedViewModel @Inject constructor(
 
     init {
         load(isRefresh = false)
+    }
+
+    fun refreshOnEntry() {
+        if (loadJob?.isActive == true) return
+        load(isRefresh = allCourses.value.isNotEmpty())
     }
 
     fun refresh() = load(isRefresh = true)
@@ -112,12 +119,18 @@ class SavedViewModel @Inject constructor(
     }
 
     private fun load(isRefresh: Boolean) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             val hasSession = authRepository.hasStoredSession()
             if (hasSession) {
                 lessonBookmarkRepository.hydrateLocalCache()
             } else {
                 lessonBookmarkRepository.clearLocalCache()
+            }
+            if (allCourses.value.isEmpty()) {
+                getCatalogStructureUseCase.getCached()?.let { cached ->
+                    allCourses.value = cached.allCourses
+                }
             }
             statusFlow.update {
                 it.copy(
@@ -130,23 +143,25 @@ class SavedViewModel @Inject constructor(
                 )
             }
 
-            val coursesDeferred = async { getPublicCoursesUseCase() }
+            val catalogDeferred = async { getCatalogStructureUseCase() }
             val lessonsDeferred = if (hasSession) {
                 async { lessonBookmarkRepository.refreshLessonBookmarks() }
             } else {
                 null
             }
 
-            val coursesResult = coursesDeferred.await()
+            val catalogResult = catalogDeferred.await()
             val lessonsResult = lessonsDeferred?.await()
 
             var coursesError: String? = null
             var coursesErrorKind = ErrorKind.UNKNOWN
-            when (coursesResult) {
-                is AppResult.Success -> allCourses.value = coursesResult.data
+            when (catalogResult) {
+                is AppResult.Success -> allCourses.value = catalogResult.data.allCourses
                 is AppResult.Error -> {
-                    coursesError = coursesResult.message
-                    coursesErrorKind = coursesResult.kind
+                    if (allCourses.value.isEmpty()) {
+                        coursesError = catalogResult.message
+                        coursesErrorKind = catalogResult.kind
+                    }
                 }
             }
 

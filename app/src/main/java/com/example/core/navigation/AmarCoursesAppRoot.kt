@@ -552,6 +552,27 @@ private fun AmarCoursesNavHost(
                 },
                 onAskGeminiAboutCourse = { courseTitle ->
                     navController.navigate(CourseAskAiRoute(courseTitle))
+                },
+                onChapterClick = { courseId, subjectId, chapterId, chapterTitle, courseTitle ->
+                    navController.navigate(
+                        ChapterDetailsRoute(courseId, subjectId, chapterId, chapterTitle, courseTitle)
+                    )
+                },
+                onLessonClick = { lessonId, courseId, chapterId, courseTitle ->
+                    navController.navigate(
+                        LessonDetailsRoute(lessonId, courseId, chapterId, courseTitle)
+                    )
+                },
+                onPlayLesson = { lessonId, courseId, lessonTitle, courseTitle ->
+                    navController.navigate(
+                        VideoPlayerRoute(
+                            lessonId = lessonId,
+                            courseId = courseId,
+                            lessonTitle = lessonTitle,
+                            courseTitle = courseTitle,
+                            previewKey = null
+                        )
+                    )
                 }
             )
         }

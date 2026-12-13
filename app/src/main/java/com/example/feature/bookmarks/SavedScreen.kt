@@ -69,6 +69,10 @@ fun SavedScreen(
     val strings = LocalAppStrings.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        viewModel.refreshOnEntry()
+    }
+
     PullToRefreshBox(
         isRefreshing = uiState.isRefreshing,
         onRefresh = viewModel::refresh,

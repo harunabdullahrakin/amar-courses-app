@@ -2,7 +2,10 @@ package com.example.domain.usecase
 
 import com.example.core.common.AppResult
 import com.example.domain.model.AuthSession
+import com.example.domain.model.CatalogStructure
 import com.example.domain.model.Course
+import com.example.domain.model.CourseLessonsPage
+import com.example.domain.model.CourseStructure
 import com.example.domain.model.EnrolledCourse
 import com.example.domain.model.HealthStatus
 import com.example.domain.model.ProviderCategory
@@ -64,6 +67,34 @@ class GetEnrolledCoursesUseCase @Inject constructor(
     private val courseRepository: CourseRepository
 ) {
     suspend operator fun invoke(): AppResult<List<EnrolledCourse>> = courseRepository.getMyCourses()
+}
+
+class GetCatalogStructureUseCase @Inject constructor(
+    private val curriculumRepository: CurriculumRepository
+) {
+    suspend operator fun invoke(): AppResult<CatalogStructure> =
+        curriculumRepository.getCatalogStructure()
+
+    suspend fun getCached(): CatalogStructure? =
+        curriculumRepository.getCachedCatalogStructure()
+}
+
+class GetCourseStructureUseCase @Inject constructor(
+    private val curriculumRepository: CurriculumRepository
+) {
+    suspend operator fun invoke(courseId: Long): AppResult<CourseStructure> =
+        curriculumRepository.getCourseStructure(courseId)
+}
+
+class GetCourseLessonsUseCase @Inject constructor(
+    private val curriculumRepository: CurriculumRepository
+) {
+    suspend operator fun invoke(
+        courseId: Long,
+        offset: Int = 0,
+        unassignedOnly: Boolean = false
+    ): AppResult<CourseLessonsPage> =
+        curriculumRepository.getCourseLessons(courseId, offset, unassignedOnly)
 }
 
 class CheckServerHealthUseCase @Inject constructor(

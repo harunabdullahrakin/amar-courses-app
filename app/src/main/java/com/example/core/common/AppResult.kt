@@ -20,6 +20,7 @@ sealed interface AppResult<out T> {
 enum class ErrorKind {
     NETWORK,
     UNAUTHORIZED,
+    FORBIDDEN,
     NOT_FOUND,
     SERVER,
     CONFIG,

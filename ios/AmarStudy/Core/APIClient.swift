@@ -93,12 +93,21 @@ final class APIClient {
 
     private func buildRequest(
         path: String,
+        queryItems: [URLQueryItem] = [],
         method: String = "GET",
         body: Data? = nil,
         attachAuth: Bool = true
     ) -> URLRequest {
         let cleanPath = path.hasPrefix("/") ? String(path.dropFirst()) : path
-        let url = APIConfig.baseURL.appendingPathComponent(cleanPath)
+        let baseUrl = APIConfig.baseURL.appendingPathComponent(cleanPath)
+        let url: URL
+        if !queryItems.isEmpty,
+           var components = URLComponents(url: baseUrl, resolvingAgainstBaseURL: false) {
+            components.queryItems = queryItems
+            url = components.url ?? baseUrl
+        } else {
+            url = baseUrl
+        }
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -136,7 +145,8 @@ final class APIClient {
         }
 
         if http.statusCode == 403 {
-            throw APIError.forbidden("Access denied for this account.")
+            let msg = extractErrorMessage(from: data) ?? "Access denied or expired for this account."
+            throw APIError.forbidden(msg)
         }
 
         guard (200...299).contains(http.statusCode) else {
@@ -187,6 +197,12 @@ final class APIClient {
 
     // MARK: - Catalog & Providers
 
+    func fetchCatalogStructure() async throws -> CatalogStructure {
+        let req = buildRequest(path: "api/catalog/structure", attachAuth: false)
+        let dto: CatalogStructureResponseDTO = try await perform(req)
+        return dto.toDomain()
+    }
+
     func fetchProviders() async throws -> [ProviderCategory] {
         let req = buildRequest(path: "api/providers", attachAuth: false)
         let dto: ProvidersResponseDTO = try await perform(req)
@@ -224,25 +240,42 @@ final class APIClient {
 
     // MARK: - Curriculum
 
+    func fetchCourseStructure(courseId: Int64) async throws -> CourseStructure {
+        let req = buildRequest(path: "api/courses/\(courseId)/structure", attachAuth: true)
+        let dto: CourseStructureResponseDTO = try await perform(req)
+        return dto.toDomain(fallbackCourseId: courseId)
+    }
+
+    func fetchCourseLessons(courseId: Int64, offset: Int = 0, unassigned: Bool = false) async throws -> CourseLessonsPage {
+        var queryItems = [URLQueryItem(name: "offset", value: "\(max(0, offset))")]
+        if unassigned {
+            queryItems.append(URLQueryItem(name: "unassigned", value: "1"))
+        }
+        let req = buildRequest(
+            path: "api/courses/\(courseId)/lessons",
+            queryItems: queryItems,
+            attachAuth: true
+        )
+        let dto: CourseLessonsResponseDTO = try await perform(req)
+        return dto.toDomain(fallbackCourseId: courseId, requestedOffset: max(0, offset))
+    }
+
     func fetchSubjects(courseId: Int64) async throws -> [Subject] {
         let req = buildRequest(path: "api/courses/\(courseId)/subjects", attachAuth: true)
         let dto: SubjectsResponseDTO = try await perform(req)
         return (dto.subjects ?? []).compactMap { $0.toDomain(fallbackCourseId: courseId) }
-            .sorted { $0.orderIndex < $1.orderIndex }
     }
 
     func fetchChapters(subjectId: Int64) async throws -> [Chapter] {
         let req = buildRequest(path: "api/subjects/\(subjectId)/chapters", attachAuth: true)
         let dto: ChaptersResponseDTO = try await perform(req)
         return (dto.chapters ?? []).compactMap { $0.toDomain(fallbackSubjectId: subjectId) }
-            .sorted { $0.orderIndex < $1.orderIndex }
     }
 
     func fetchLessons(chapterId: Int64, courseId: Int64) async throws -> [VideoLesson] {
         let req = buildRequest(path: "api/chapters/\(chapterId)/lessons", attachAuth: true)
         let dto: LessonsResponseDTO = try await perform(req)
         return (dto.lessons ?? []).compactMap { $0.toDomain(fallbackChapterId: chapterId, fallbackCourseId: courseId) }
-            .sorted { $0.orderIndex < $1.orderIndex }
     }
 
     func fetchLessonDetail(lessonId: Int64, chapterId: Int64, courseId: Int64) async throws -> (VideoLesson, Bool) {

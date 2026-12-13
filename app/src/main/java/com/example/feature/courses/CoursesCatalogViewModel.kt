@@ -4,10 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.common.AppResult
 import com.example.core.common.ErrorKind
+import com.example.domain.model.CatalogStructure
 import com.example.domain.model.Course
+import com.example.domain.model.ProviderCategory
 import com.example.domain.repository.BookmarkRepository
-import com.example.domain.usecase.GetProviderCoursesUseCase
-import com.example.domain.usecase.GetPublicCoursesUseCase
+import com.example.domain.usecase.GetCatalogStructureUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +27,11 @@ data class CoursesCatalogUiState(
     val isRefreshing: Boolean = false,
     val query: String = "",
     val filter: CourseFilter = CourseFilter.ALL,
+    val providers: List<ProviderCategory> = emptyList(),
+    val selectedProviderSlug: String? = null,
+    val unassignedCourses: List<Course> = emptyList(),
     val courses: List<Course> = emptyList(),
+    val isOfflineCatalog: Boolean = false,
     val errorMessage: String? = null,
     val errorKind: ErrorKind = ErrorKind.UNKNOWN
 ) {
@@ -47,8 +52,7 @@ data class CoursesCatalogUiState(
 
 @HiltViewModel
 class CoursesCatalogViewModel @Inject constructor(
-    private val getPublicCoursesUseCase: GetPublicCoursesUseCase,
-    private val getProviderCoursesUseCase: GetProviderCoursesUseCase,
+    private val getCatalogStructureUseCase: GetCatalogStructureUseCase,
     private val bookmarkRepository: BookmarkRepository
 ) : ViewModel() {
 
@@ -58,16 +62,44 @@ class CoursesCatalogViewModel @Inject constructor(
     val bookmarkedIds: StateFlow<Set<Long>> = bookmarkRepository.observeBookmarkedCourseIds()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    private var latestStructure: CatalogStructure? = null
     private var activeProviderSlug: String? = null
     private var hasInitialized = false
     private var loadJob: Job? = null
 
-    fun loadForProvider(providerSlug: String?) {
-        if (hasInitialized && activeProviderSlug == providerSlug) return
+    fun loadForProvider(providerSlug: String?, forceRefresh: Boolean = true) {
+        val providerChanged = !hasInitialized || activeProviderSlug != providerSlug
         hasInitialized = true
         activeProviderSlug = providerSlug
-        _uiState.update { it.copy(courses = emptyList(), query = "", filter = CourseFilter.ALL) }
-        loadCourses(isRefresh = false)
+        if (providerChanged) {
+            val existingCourses = latestStructure?.coursesForProvider(providerSlug).orEmpty()
+            _uiState.update {
+                it.copy(
+                    selectedProviderSlug = providerSlug,
+                    courses = existingCourses,
+                    query = "",
+                    filter = CourseFilter.ALL
+                )
+            }
+            loadCourses(isRefresh = existingCourses.isNotEmpty())
+        } else if (forceRefresh) {
+            loadCourses(isRefresh = _uiState.value.courses.isNotEmpty())
+        }
+    }
+
+    fun selectProvider(providerSlug: String?) {
+        activeProviderSlug = providerSlug
+        val cachedOrLoaded = latestStructure?.coursesForProvider(providerSlug)
+        if (cachedOrLoaded != null) {
+            _uiState.update {
+                it.copy(
+                    selectedProviderSlug = providerSlug,
+                    courses = cachedOrLoaded
+                )
+            }
+        } else {
+            loadForProvider(providerSlug, forceRefresh = true)
+        }
     }
 
     fun refresh() = loadCourses(isRefresh = true)
@@ -93,36 +125,63 @@ class CoursesCatalogViewModel @Inject constructor(
     private fun loadCourses(isRefresh: Boolean) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
+            var preloadedFromCache = false
+            if (latestStructure == null) {
+                val cached = getCatalogStructureUseCase.getCached()
+                if (cached != null) {
+                    preloadedFromCache = true
+                    latestStructure = cached
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            providers = cached.providers,
+                            unassignedCourses = cached.unassignedCourses,
+                            courses = cached.coursesForProvider(activeProviderSlug),
+                            isOfflineCatalog = true
+                        )
+                    }
+                }
+            }
+
             _uiState.update {
                 it.copy(
-                    isLoading = !isRefresh && it.courses.isEmpty(),
-                    isRefreshing = isRefresh,
+                    isLoading = !isRefresh && !preloadedFromCache && it.courses.isEmpty(),
+                    isRefreshing = isRefresh || preloadedFromCache,
                     errorMessage = null
                 )
             }
             val slug = activeProviderSlug
-            val result = if (!slug.isNullOrBlank()) {
-                getProviderCoursesUseCase(slug)
-            } else {
-                getPublicCoursesUseCase()
-            }
-            when (result) {
+            when (val result = getCatalogStructureUseCase()) {
                 is AppResult.Success -> {
+                    latestStructure = result.data
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             isRefreshing = false,
-                            courses = result.data,
+                            providers = result.data.providers,
+                            unassignedCourses = result.data.unassignedCourses,
+                            selectedProviderSlug = slug,
+                            courses = result.data.coursesForProvider(slug),
+                            isOfflineCatalog = false,
                             errorMessage = null
                         )
                     }
                 }
                 is AppResult.Error -> {
+                    val cachedFallback = latestStructure ?: getCatalogStructureUseCase.getCached()?.also {
+                        latestStructure = it
+                    }
+                    val fallbackCourses = cachedFallback?.coursesForProvider(slug).orEmpty()
+                    val hasFallback = cachedFallback != null
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             isRefreshing = false,
-                            errorMessage = result.message,
+                            providers = cachedFallback?.providers ?: it.providers,
+                            unassignedCourses = cachedFallback?.unassignedCourses ?: it.unassignedCourses,
+                            courses = if (hasFallback) fallbackCourses else it.courses,
+                            isOfflineCatalog = hasFallback && result.kind == ErrorKind.NETWORK,
+                            errorMessage = if (hasFallback) null else result.message,
                             errorKind = result.kind
                         )
                     }

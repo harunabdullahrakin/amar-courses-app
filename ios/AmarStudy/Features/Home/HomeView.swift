@@ -7,16 +7,34 @@ struct HomeView: View {
     let onOpenTab: (MainTab) -> Void
     let onPlayLesson: (PlayerLaunchPayload) -> Void
 
-    @State private var providers: [ProviderCategory] = []
-    @State private var courses: [Course] = []
     @State private var enrolledCourses: [EnrolledCourse] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
+
+    private var catalog: CatalogStructure {
+        appState.catalogStructure ?? CatalogStructure(providers: [], unassignedCourses: [], isFromOfflineCache: false)
+    }
+
+    private var providers: [ProviderCategory] {
+        catalog.providers
+    }
+
+    private var unassignedCourses: [Course] {
+        catalog.unassignedCourses
+    }
+
+    private var courses: [Course] {
+        catalog.allCourses
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 headerRow
+
+                if appState.isOfflineMode || catalog.isFromOfflineCache {
+                    offlineBanner
+                }
 
                 quickActionGrid
 
@@ -45,6 +63,25 @@ struct HomeView: View {
         .task {
             await loadDashboard()
         }
+    }
+
+    private var offlineBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "wifi.slash")
+                .foregroundColor(AmarTheme.secondary(for: scheme))
+            Text(appState.strings.offlineCatalogNotice)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.primary)
+            Spacer()
+            Button(appState.strings.refreshLabel) {
+                Task { await loadDashboard() }
+            }
+            .font(.caption.bold())
+            .foregroundColor(AmarTheme.primary(for: scheme))
+        }
+        .padding(12)
+        .background(AmarTheme.secondary(for: scheme).opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var headerRow: some View {
@@ -77,12 +114,26 @@ struct HomeView: View {
 
             Spacer()
 
-            Button {
-                onOpenTab(.profile)
-            } label: {
-                UserAvatarView(name: appState.currentUser?.name, size: 40)
+            HStack(spacing: 8) {
+                Button {
+                    Task { await loadDashboard() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 36, height: 36)
+                        .background(AmarTheme.surfaceVariant(for: scheme))
+                        .clipShape(Circle())
+                }
+                .accessibilityLabel(appState.strings.refreshLabel)
+
+                Button {
+                    onOpenTab(.profile)
+                } label: {
+                    UserAvatarView(name: appState.currentUser?.name, size: 40)
+                }
+                .accessibilityLabel(appState.strings.navProfile)
             }
-            .accessibilityLabel(appState.strings.navProfile)
         }
     }
 
@@ -95,13 +146,16 @@ struct HomeView: View {
             ) {
                 onOpenTab(.myCourses)
             }
-            quickActionTile(
-                title: "Catalog",
-                systemImage: "books.vertical.fill",
-                colors: [Color(red: 0.96, green: 0.62, blue: 0.04), Color(red: 0.85, green: 0.47, blue: 0.02)]
-            ) {
-                onOpenTab(.myCourses)
+            NavigationLink {
+                CoursesCatalogView(providerSlug: nil, titleOverride: nil, onPlayLesson: onPlayLesson)
+            } label: {
+                quickActionTileContent(
+                    title: "Catalog",
+                    systemImage: "books.vertical.fill",
+                    colors: [Color(red: 0.96, green: 0.62, blue: 0.04), Color(red: 0.85, green: 0.47, blue: 0.02)]
+                )
             }
+            .buttonStyle(.plain)
             quickActionTile(
                 title: "Saved",
                 systemImage: "bookmark.fill",
@@ -121,23 +175,27 @@ struct HomeView: View {
 
     private func quickActionTile(title: String, systemImage: String, colors: [Color], action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 58, height: 58)
-                    Image(systemName: systemImage)
-                        .font(.title2.bold())
-                        .foregroundColor(.white)
-                }
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
+            quickActionTileContent(title: title, systemImage: systemImage, colors: colors)
         }
         .buttonStyle(.plain)
+    }
+
+    private func quickActionTileContent(title: String, systemImage: String, colors: [Color]) -> some View {
+        VStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 58, height: 58)
+                Image(systemName: systemImage)
+                    .font(.title2.bold())
+                    .foregroundColor(.white)
+            }
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var continueWatchingSection: some View {
@@ -222,7 +280,7 @@ struct HomeView: View {
                 }
             }
 
-            if isLoading && providers.isEmpty {
+            if isLoading && providers.isEmpty && unassignedCourses.isEmpty {
                 HStack(spacing: 12) {
                     ShimmerPlaceholder(height: 92)
                     ShimmerPlaceholder(height: 92)
@@ -240,8 +298,9 @@ struct HomeView: View {
                                         .font(.subheadline.bold())
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
-                                    if let count = provider.courseCount {
-                                        Text("\(count) courses")
+                                    let count = provider.courses.isEmpty ? provider.courseCount : provider.courses.count
+                                    if let count {
+                                        Text("\(count) course\(count == 1 ? "" : "s")")
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     } else {
@@ -250,6 +309,44 @@ struct HomeView: View {
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                            .background(AmarTheme.surface(for: scheme))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(AmarTheme.border(for: scheme), lineWidth: 1)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                    }
+
+                    if !unassignedCourses.isEmpty {
+                        NavigationLink {
+                            CoursesCatalogView(
+                                providerSlug: CatalogStructure.unassignedProviderSlug,
+                                titleOverride: appState.strings.otherCoursesTitle,
+                                onPlayLesson: onPlayLesson
+                            )
+                        } label: {
+                            HStack(spacing: 10) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(AmarTheme.secondary(for: scheme).opacity(0.16))
+                                        .frame(width: 46, height: 46)
+                                    Image(systemName: "square.grid.2x2.fill")
+                                        .foregroundColor(AmarTheme.secondary(for: scheme))
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(appState.strings.otherCoursesTitle)
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text("\(unassignedCourses.count) course\(unassignedCourses.count == 1 ? "" : "s")")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
                             }
@@ -294,9 +391,12 @@ struct HomeView: View {
                                     .foregroundStyle(.primary)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
-                                Label(appState.strings.enrolledBadge, systemImage: "checkmark.seal.fill")
-                                    .font(.caption2.bold())
-                                    .foregroundColor(AmarTheme.secondary(for: scheme))
+                                Label(
+                                    course.isExpired ? appState.strings.expiredLabel : appState.strings.enrolledBadge,
+                                    systemImage: course.isExpired ? "clock.badge.exclamationmark" : "checkmark.seal.fill"
+                                )
+                                .font(.caption2.bold())
+                                .foregroundColor(course.isExpired ? AmarTheme.roseError : AmarTheme.secondary(for: scheme))
                             }
                             .padding(10)
                             .frame(width: 210, alignment: .leading)
@@ -310,45 +410,6 @@ struct HomeView: View {
                     }
                 }
             }
-        }
-    }
-
-    private var aiTutorBanner: some View {
-        Button {
-            onOpenTab(.tutor)
-        } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(0.2))
-                        .frame(width: 48, height: 48)
-                    Image(systemName: "sparkles")
-                        .font(.title3.bold())
-                        .foregroundColor(.white)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(appState.strings.askTutorTitle)
-                        .font(.headline.bold())
-                        .foregroundColor(.white)
-                    Text(appState.strings.askTutorSubtitle)
-                        .font(.caption)
-                        .foregroundColor(.white.opacity(0.9))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .foregroundColor(.white.opacity(0.85))
-            }
-            .padding(16)
-            .background(
-                LinearGradient(
-                    colors: [AmarTheme.brandOrange, AmarTheme.academicTeal],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
     }
 
@@ -396,17 +457,15 @@ struct HomeView: View {
     private func loadDashboard() async {
         isLoading = true
         errorMessage = nil
-        async let provTask = try? appState.api.fetchProviders()
-        async let coursesTask = appState.api.fetchPublicCourses()
+        async let catalogTask: CatalogStructure = appState.refreshCatalogStructure()
         async let myTask = appState.isAuthenticated ? (try? appState.api.fetchMyCourses()) : nil
 
-        providers = (await provTask) ?? []
-        enrolledCourses = (await myTask) ?? []
         do {
-            courses = try await coursesTask
+            _ = try await catalogTask
         } catch {
             errorMessage = error.localizedDescription
         }
+        enrolledCourses = (await myTask) ?? []
         await appState.refreshSyncedUserData()
         isLoading = false
     }
@@ -503,28 +562,80 @@ struct CoursesCatalogView: View {
 
     @EnvironmentObject private var appState: AppState
     @Environment(\.colorScheme) private var scheme
-    @State private var courses: [Course] = []
+    @State private var selectedSlug: String?
+    @State private var didInitSlug = false
     @State private var query = ""
     @State private var isLoading = true
     @State private var errorMessage: String?
 
+    private var catalog: CatalogStructure {
+        appState.catalogStructure ?? CatalogStructure(providers: [], unassignedCourses: [], isFromOfflineCache: false)
+    }
+
+    private var activeSlug: String? {
+        didInitSlug ? selectedSlug : providerSlug
+    }
+
+    private var scopedCourses: [Course] {
+        catalog.courses(forProviderSlug: activeSlug)
+    }
+
     private var filteredCourses: [Course] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return courses }
-        return courses.filter {
+        guard !trimmed.isEmpty else { return scopedCourses }
+        return scopedCourses.filter {
             $0.title.localizedCaseInsensitiveContains(trimmed) ||
             $0.description.localizedCaseInsensitiveContains(trimmed)
         }
     }
 
+    private var navigationHeaderTitle: String {
+        if let slug = activeSlug {
+            if slug == CatalogStructure.unassignedProviderSlug {
+                return appState.strings.otherCoursesTitle
+            }
+            if let provider = catalog.providers.first(where: { $0.slug.caseInsensitiveCompare(slug) == .orderedSame }) {
+                return provider.name
+            }
+        }
+        return titleOverride ?? appState.strings.featuredCoursesTitle
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 12) {
-                if isLoading && courses.isEmpty {
+                if appState.isOfflineMode || catalog.isFromOfflineCache {
+                    HStack(spacing: 8) {
+                        Image(systemName: "wifi.slash")
+                            .foregroundColor(AmarTheme.secondary(for: scheme))
+                        Text(appState.strings.offlineCatalogNotice)
+                            .font(.caption)
+                        Spacer()
+                    }
+                    .padding(10)
+                    .background(AmarTheme.secondary(for: scheme).opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                if !catalog.providers.isEmpty || !catalog.unassignedCourses.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            providerChip(label: "All", slug: nil)
+                            ForEach(catalog.providers) { provider in
+                                providerChip(label: provider.name, slug: provider.slug)
+                            }
+                            if !catalog.unassignedCourses.isEmpty {
+                                providerChip(label: appState.strings.otherCoursesTitle, slug: CatalogStructure.unassignedProviderSlug)
+                            }
+                        }
+                    }
+                }
+
+                if isLoading && filteredCourses.isEmpty {
                     ShimmerPlaceholder(height: 88)
                     ShimmerPlaceholder(height: 88)
                     ShimmerPlaceholder(height: 88)
-                } else if let errorMessage, courses.isEmpty {
+                } else if let errorMessage, filteredCourses.isEmpty {
                     VStack(spacing: 10) {
                         Text(errorMessage).font(.footnote).foregroundStyle(.secondary)
                         Button(appState.strings.retry) { Task { await load() } }
@@ -548,21 +659,53 @@ struct CoursesCatalogView: View {
             .frame(maxWidth: .infinity)
         }
         .background(AmarTheme.background(for: scheme).ignoresSafeArea())
-        .navigationTitle(titleOverride ?? appState.strings.featuredCoursesTitle)
+        .navigationTitle(navigationHeaderTitle)
         .searchable(text: $query, prompt: appState.strings.searchCoursesPlaceholder)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await load() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel(appState.strings.refreshLabel)
+            }
+        }
+        .onAppear {
+            if !didInitSlug {
+                selectedSlug = providerSlug
+                didInitSlug = true
+            }
+        }
         .refreshable { await load() }
         .task { await load() }
+    }
+
+    private func providerChip(label: String, slug: String?) -> some View {
+        let isSelected = (activeSlug ?? "") == (slug ?? "")
+        return Button {
+            didInitSlug = true
+            selectedSlug = slug
+        } label: {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(isSelected ? AmarTheme.primary(for: scheme) : AmarTheme.surface(for: scheme))
+                .foregroundColor(isSelected ? .white : .primary)
+                .overlay(
+                    Capsule().stroke(isSelected ? Color.clear : AmarTheme.border(for: scheme), lineWidth: 1)
+                )
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func load() async {
         isLoading = true
         errorMessage = nil
         do {
-            if let slug = providerSlug {
-                courses = try await appState.api.fetchProviderCourses(slug: slug)
-            } else {
-                courses = try await appState.api.fetchPublicCourses()
-            }
+            _ = try await appState.refreshCatalogStructure()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -636,13 +779,16 @@ struct MyCoursesView: View {
                                         .foregroundStyle(.primary)
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
-                                    Label(appState.strings.enrolledBadge, systemImage: "checkmark.seal.fill")
-                                        .font(.caption2.bold())
-                                        .foregroundColor(AmarTheme.secondary(for: scheme))
+                                    Label(
+                                        course.isExpired ? appState.strings.expiredLabel : appState.strings.enrolledBadge,
+                                        systemImage: course.isExpired ? "clock.badge.exclamationmark" : "checkmark.seal.fill"
+                                    )
+                                    .font(.caption2.bold())
+                                    .foregroundColor(course.isExpired ? AmarTheme.roseError : AmarTheme.secondary(for: scheme))
                                     if let exp = course.expiresAt, !exp.isEmpty {
                                         Text("Access until \(exp.prefix(10))")
                                             .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(course.isExpired ? AmarTheme.roseError : .secondary)
                                     }
                                 }
                                 Spacer()
@@ -666,6 +812,16 @@ struct MyCoursesView: View {
         }
         .background(AmarTheme.background(for: scheme).ignoresSafeArea())
         .navigationTitle(appState.strings.myCoursesTitle)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await load() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel(appState.strings.refreshLabel)
+            }
+        }
         .refreshable { await load() }
         .task { await load() }
     }

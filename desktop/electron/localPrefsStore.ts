@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { UserPreferences, WatchProgress } from './types';
+import type { CatalogStructure, UserPreferences, WatchProgress } from './types';
 
 interface StoredLocalState {
   preferences: UserPreferences;
   favoriteCourseIdsByAccount: Record<string, number[]>;
   watchProgressByAccount: Record<string, WatchProgress[]>;
+  cachedCatalog: CatalogStructure | null;
 }
 
 const DEFAULT_STATE: StoredLocalState = {
@@ -14,11 +15,12 @@ const DEFAULT_STATE: StoredLocalState = {
     language: 'en'
   },
   favoriteCourseIdsByAccount: {},
-  watchProgressByAccount: {}
+  watchProgressByAccount: {},
+  cachedCatalog: null
 };
 
 /**
- * Stores strictly non-secret UI preferences, local course favorites, and watch progress history.
+ * Stores strictly non-secret UI preferences, local course favorites, public catalog cache, and watch progress history.
  * Session bearer tokens and offline media keys are NEVER stored here (always OS-encrypted in SecureKeyStore).
  */
 export class LocalPrefsStore {
@@ -42,6 +44,23 @@ export class LocalPrefsStore {
     };
     this.save();
     return this.getPreferences();
+  }
+
+  getCachedCatalogStructure(): CatalogStructure | null {
+    if (!this.state.cachedCatalog) return null;
+    return {
+      ...this.state.cachedCatalog,
+      isFromOfflineCache: true
+    };
+  }
+
+  saveCachedCatalogStructure(catalog: CatalogStructure): void {
+    this.state.cachedCatalog = {
+      providers: catalog.providers,
+      unassignedCourses: catalog.unassignedCourses,
+      isFromOfflineCache: false
+    };
+    this.save();
   }
 
   getFavoriteCourseIds(accountKey: string): number[] {
@@ -106,7 +125,8 @@ export class LocalPrefsStore {
           language: parsed.preferences?.language ?? 'en'
         },
         favoriteCourseIdsByAccount: parsed.favoriteCourseIdsByAccount ?? {},
-        watchProgressByAccount: parsed.watchProgressByAccount ?? {}
+        watchProgressByAccount: parsed.watchProgressByAccount ?? {},
+        cachedCatalog: parsed.cachedCatalog ?? null
       };
     } catch {
       return structuredClone(DEFAULT_STATE);

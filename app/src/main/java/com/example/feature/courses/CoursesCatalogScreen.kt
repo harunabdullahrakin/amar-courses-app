@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -40,8 +41,10 @@ import com.example.core.common.LocalAppStrings
 import com.example.core.designsystem.components.CourseCardSkeleton
 import com.example.core.designsystem.components.EmptyStateView
 import com.example.core.designsystem.components.ErrorStateView
+import com.example.core.designsystem.components.PreviewBanner
 import com.example.core.designsystem.components.PublicCourseCard
 import com.example.domain.model.AppLanguage
+import com.example.domain.model.CatalogStructure
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,7 +63,17 @@ fun CoursesCatalogScreen(
     val isBangla = language == AppLanguage.BANGLA
 
     LaunchedEffect(providerSlug) {
-        viewModel.loadForProvider(providerSlug)
+        viewModel.loadForProvider(providerSlug, forceRefresh = true)
+    }
+
+    val activeTitle = when {
+        uiState.selectedProviderSlug == null && titleOverride == null -> strings.catalogTitle
+        uiState.selectedProviderSlug == CatalogStructure.UNASSIGNED_PROVIDER_SLUG -> strings.unassignedCoursesTitle
+        uiState.selectedProviderSlug != null ->
+            uiState.providers.firstOrNull { it.slug.equals(uiState.selectedProviderSlug, ignoreCase = true) }?.name
+                ?: titleOverride
+                ?: strings.catalogTitle
+        else -> titleOverride ?: strings.catalogTitle
     }
 
     Scaffold(
@@ -68,7 +81,7 @@ fun CoursesCatalogScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = titleOverride ?: strings.catalogTitle,
+                        text = activeTitle,
                         style = MaterialTheme.typography.titleLarge
                     )
                 },
@@ -80,6 +93,17 @@ fun CoursesCatalogScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Navigate back"
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = viewModel::refresh,
+                        modifier = Modifier.testTag("catalog_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = strings.refreshLabel
                         )
                     }
                 },
@@ -130,6 +154,46 @@ fun CoursesCatalogScreen(
                             .fillMaxWidth()
                             .testTag("catalog_search_input")
                     )
+                }
+
+                if (uiState.isOfflineCatalog) {
+                    item(key = "catalog_offline_banner", span = { GridItemSpan(maxLineSpan) }) {
+                        PreviewBanner(text = strings.offlineCatalogNotice)
+                    }
+                }
+
+                if (uiState.providers.isNotEmpty() || uiState.unassignedCourses.isNotEmpty()) {
+                    item(key = "catalog_providers", span = { GridItemSpan(maxLineSpan) }) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item(key = "provider_all") {
+                                FilterChip(
+                                    selected = uiState.selectedProviderSlug == null,
+                                    onClick = { viewModel.selectProvider(null) },
+                                    label = { Text(if (isBangla) "সব প্রোভাইডার" else "All providers") },
+                                    modifier = Modifier.testTag("catalog_provider_chip_all")
+                                )
+                            }
+                            items(uiState.providers.size, key = { idx -> "prov_${uiState.providers[idx].id}" }) { idx ->
+                                val provider = uiState.providers[idx]
+                                FilterChip(
+                                    selected = uiState.selectedProviderSlug.equals(provider.slug, ignoreCase = true),
+                                    onClick = { viewModel.selectProvider(provider.slug) },
+                                    label = { Text(provider.name) },
+                                    modifier = Modifier.testTag("catalog_provider_chip_${provider.slug}")
+                                )
+                            }
+                            if (uiState.unassignedCourses.isNotEmpty()) {
+                                item(key = "provider_unassigned") {
+                                    FilterChip(
+                                        selected = uiState.selectedProviderSlug == CatalogStructure.UNASSIGNED_PROVIDER_SLUG,
+                                        onClick = { viewModel.selectProvider(CatalogStructure.UNASSIGNED_PROVIDER_SLUG) },
+                                        label = { Text(strings.unassignedCoursesTitle) },
+                                        modifier = Modifier.testTag("catalog_provider_chip_unassigned")
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 item(key = "catalog_filters", span = { GridItemSpan(maxLineSpan) }) {

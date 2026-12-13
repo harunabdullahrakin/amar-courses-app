@@ -80,4 +80,129 @@ final class AmarStudyTests: XCTestCase {
         let invalidDto = try JSONDecoder().decode(LessonBookmarkDTO.self, from: invalidJson)
         XCTAssertNil(invalidDto.toDomainOrNil())
     }
+
+    func testCatalogStructurePreservesAPIOrderNewProvidersAndOfflineCache() throws {
+        let json = """
+        {
+          "success": true,
+          "providers": [
+            {
+              "id": 99,
+              "slug": "new-academy",
+              "name": "Fresh Provider First",
+              "sort_order": 50,
+              "courses": [
+                {"id": 202, "title": "Second Added Course", "price_paisa": 0},
+                {"id": 101, "title": "First ID Second", "price_paisa": 50000}
+              ]
+            },
+            {
+              "id": 1,
+              "slug": "acs",
+              "name": "ACS Renamed",
+              "sort_order": 1,
+              "courses": [
+                {"id": 300, "title": "ACS Physics", "price_paisa": 120000}
+              ]
+            }
+          ],
+          "unassigned_courses": [
+            {"id": 999, "title": "Direct Course Without Provider", "price_paisa": 0}
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let dto = try JSONDecoder().decode(CatalogStructureResponseDTO.self, from: json)
+        let structure = dto.toDomain()
+
+        // Preserves exact server order
+        XCTAssertEqual(structure.providers.map(\.name), ["Fresh Provider First", "ACS Renamed"])
+        XCTAssertEqual(structure.providers[0].courses.map(\.id), [202, 101])
+        XCTAssertEqual(structure.unassignedCourses.map(\.id), [999])
+        XCTAssertEqual(structure.allCourses.map(\.id), [202, 101, 300, 999])
+        XCTAssertEqual(structure.courses(forProviderSlug: CatalogStructure.unassignedProviderSlug).map(\.id), [999])
+
+        // Offline cache round-trip restores offline snapshot cleanly
+        let store = LocalPersistenceStore()
+        store.clearCatalogStructure()
+        store.saveCatalogStructure(structure)
+        let cached = store.loadCatalogStructure()
+        XCTAssertNotNil(cached)
+        XCTAssertTrue(cached?.isFromOfflineCache ?? false)
+        XCTAssertEqual(cached?.providers.map(\.name), ["Fresh Provider First", "ACS Renamed"])
+        XCTAssertEqual(cached?.unassignedCourses.map(\.id), [999])
+        store.clearCatalogStructure()
+    }
+
+    func testCourseStructureAllLessonsPaginationEmptyChaptersAndExpiredAccess() throws {
+        let structureJson = """
+        {
+          "success": true,
+          "course": {"id": 500, "title": "Renamed Course"},
+          "subjects": [
+            {
+              "id": 20,
+              "title": "Renamed Subject B First",
+              "order_index": 9,
+              "chapters": [
+                {"id": 201, "title": "Empty Chapter", "order_index": 2, "lesson_count": 0},
+                {"id": 200, "title": "Moved Chapter", "order_index": 1, "lesson_count": 1}
+              ]
+            }
+          ],
+          "has_unassigned_lessons": true,
+          "unassigned_lessons_count": 1,
+          "all_lessons_count": 2
+        }
+        """.data(using: .utf8)!
+
+        let structure = try JSONDecoder()
+            .decode(CourseStructureResponseDTO.self, from: structureJson)
+            .toDomain(fallbackCourseId: 500)
+
+        XCTAssertEqual(structure.course?.title, "Renamed Course")
+        XCTAssertEqual(structure.subjects.map(\.id), [20])
+        XCTAssertEqual(structure.subjects[0].chapters.map(\.id), [201, 200])
+        XCTAssertEqual(structure.subjects[0].chapters[0].lessonCount, 0)
+        XCTAssertTrue(structure.hasUnassignedLessons)
+        XCTAssertEqual(structure.unassignedLessonsCount, 1)
+
+        let lessonsJson = """
+        {
+          "success": true,
+          "lessons": [
+            {
+              "id": 8881,
+              "chapter_id": null,
+              "subject_id": 20,
+              "subject_title": "Renamed Subject B First",
+              "title": "Direct Lesson",
+              "lesson_type": "video",
+              "has_video": true
+            }
+          ],
+          "offset": 0,
+          "total": 2,
+          "has_more": true,
+          "next_offset": 1
+        }
+        """.data(using: .utf8)!
+
+        let page = try JSONDecoder()
+            .decode(CourseLessonsResponseDTO.self, from: lessonsJson)
+            .toDomain(fallbackCourseId: 500, requestedOffset: 0)
+        XCTAssertEqual(page.lessons.map(\.id), [8881])
+        XCTAssertTrue(page.lessons[0].isUnassignedToChapter)
+        XCTAssertTrue(page.hasMore)
+        XCTAssertEqual(page.nextOffset, 1)
+
+        let expiredCourse = EnrolledCourse(
+            id: 500,
+            title: "Renamed Course",
+            description: "",
+            thumbnailUrl: nil,
+            expiresAt: "2020-01-01T00:00:00Z"
+        )
+        XCTAssertTrue(expiredCourse.isExpired)
+    }
 }

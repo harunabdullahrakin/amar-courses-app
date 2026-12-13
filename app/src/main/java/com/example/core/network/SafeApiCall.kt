@@ -16,14 +16,25 @@ suspend inline fun <T> safeApiCall(crossinline block: suspend () -> T): AppResul
     } catch (e: HttpException) {
         val code = e.code()
         val kind = when (code) {
-            401, 403 -> ErrorKind.UNAUTHORIZED
+            401 -> ErrorKind.UNAUTHORIZED
+            403 -> ErrorKind.FORBIDDEN
             404 -> ErrorKind.NOT_FOUND
             in 500..599 -> ErrorKind.SERVER
             else -> ErrorKind.UNKNOWN
         }
-        val msg = when (code) {
+        val rawBody = runCatching { e.response()?.errorBody()?.string() }.getOrNull()
+        val parsedServerMsg = if (!rawBody.isNullOrBlank()) {
+            runCatching {
+                val obj = org.json.JSONObject(rawBody)
+                obj.optString("error").takeIf { it.isNotBlank() }
+                    ?: obj.optString("message").takeIf { it.isNotBlank() }
+            }.getOrNull()
+        } else {
+            null
+        }
+        val msg = parsedServerMsg ?: when (code) {
             401 -> "Session expired or unauthorized. Please sign in again."
-            403 -> "You do not have permission to access this resource."
+            403 -> "Your access to this course has expired or is restricted."
             404 -> "Requested item could not be found."
             in 500..599 -> "Server is temporarily unavailable ($code). Please try again shortly."
             else -> "Request failed with status $code."

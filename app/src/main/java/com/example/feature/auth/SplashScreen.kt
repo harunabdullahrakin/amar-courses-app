@@ -179,6 +179,16 @@ fun SplashScreen(
                                     Text(text = strings.offlineDownloads)
                                 }
                                 OutlinedButton(
+                                    onClick = onNavigateToHome,
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("splash_continue_offline_button")
+                                ) {
+                                    Text(text = strings.continueOffline)
+                                }
+                                OutlinedButton(
                                     onClick = { onNavigateToLogin(false) },
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                                     modifier = Modifier

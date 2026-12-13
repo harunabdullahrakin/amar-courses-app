@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.common.AppResult
 import com.example.core.common.ErrorKind
+import com.example.domain.model.CatalogStructure
 import com.example.domain.model.Course
 import com.example.domain.model.EnrolledCourse
 import com.example.domain.model.ProviderCategory
@@ -12,10 +13,10 @@ import com.example.domain.model.WatchProgress
 import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.BookmarkRepository
 import com.example.domain.repository.PlaybackRepository
+import com.example.domain.usecase.GetCatalogStructureUseCase
 import com.example.domain.usecase.GetEnrolledCoursesUseCase
-import com.example.domain.usecase.GetProvidersUseCase
-import com.example.domain.usecase.GetPublicCoursesUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,9 +33,11 @@ data class HomeUiState(
     val isRefreshing: Boolean = false,
     val searchQuery: String = "",
     val featuredCourses: List<Course> = emptyList(),
+    val unassignedCourses: List<Course> = emptyList(),
     val enrolledCourses: List<EnrolledCourse> = emptyList(),
     val isLoadingProviders: Boolean = true,
     val providers: List<ProviderCategory> = emptyList(),
+    val isOfflineCatalog: Boolean = false,
     val providersError: String? = null,
     val coursesError: String? = null,
     val coursesErrorKind: ErrorKind = ErrorKind.UNKNOWN
@@ -53,8 +56,7 @@ data class HomeUiState(
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val getProvidersUseCase: GetProvidersUseCase,
-    private val getPublicCoursesUseCase: GetPublicCoursesUseCase,
+    private val getCatalogStructureUseCase: GetCatalogStructureUseCase,
     private val getEnrolledCoursesUseCase: GetEnrolledCoursesUseCase,
     private val playbackRepository: PlaybackRepository,
     private val bookmarkRepository: BookmarkRepository
@@ -88,8 +90,16 @@ class HomeViewModel @Inject constructor(
     val bookmarkedIds: StateFlow<Set<Long>> = bookmarkRepository.observeBookmarkedCourseIds()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    private var loadJob: Job? = null
+    private var hasCompletedInitialLoad = false
+
     init {
         loadHomeData(isRefresh = false)
+    }
+
+    fun refreshOnEntry() {
+        if (!hasCompletedInitialLoad && loadJob?.isActive == true) return
+        loadHomeData(isRefresh = _uiState.value.featuredCourses.isNotEmpty() || _uiState.value.providers.isNotEmpty())
     }
 
     fun refresh() {
@@ -107,27 +117,45 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun loadHomeData(isRefresh: Boolean) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            var preloadedFromCache = false
+            if (_uiState.value.featuredCourses.isEmpty() && _uiState.value.providers.isEmpty()) {
+                val cached = getCatalogStructureUseCase.getCached()
+                if (cached != null) {
+                    preloadedFromCache = true
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            isLoadingProviders = false,
+                            providers = cached.providers,
+                            unassignedCourses = cached.unassignedCourses,
+                            featuredCourses = cached.allCourses,
+                            isOfflineCatalog = true
+                        )
+                    }
+                }
+            }
+
             _uiState.update {
                 it.copy(
-                    isLoading = !isRefresh && it.featuredCourses.isEmpty(),
-                    isLoadingProviders = !isRefresh && it.providers.isEmpty(),
-                    isRefreshing = isRefresh,
+                    isLoading = !isRefresh && !preloadedFromCache && it.featuredCourses.isEmpty(),
+                    isLoadingProviders = !isRefresh && !preloadedFromCache && it.providers.isEmpty(),
+                    isRefreshing = isRefresh || preloadedFromCache,
                     coursesError = null,
                     providersError = null
                 )
             }
 
-            val providersDeferred = async { getProvidersUseCase() }
-            val publicDeferred = async { getPublicCoursesUseCase() }
+            val catalogDeferred = async { getCatalogStructureUseCase() }
             val hasSession = authRepository.hasStoredSession()
             val enrolledDeferred = if (hasSession) async { getEnrolledCoursesUseCase() } else null
             val continueWatchingDeferred = if (hasSession) async { playbackRepository.fetchContinueWatching() } else null
 
-            val providersResult = providersDeferred.await()
-            val publicResult = publicDeferred.await()
+            val catalogResult = catalogDeferred.await()
             val enrolledResult = enrolledDeferred?.await()
             val continueWatchingResult = continueWatchingDeferred?.await()
+            hasCompletedInitialLoad = true
 
             if (continueWatchingResult is AppResult.Success) {
                 remoteContinueWatching.value = continueWatchingResult.data
@@ -137,40 +165,50 @@ class HomeViewModel @Inject constructor(
 
             val enrolledList = when (enrolledResult) {
                 is AppResult.Success -> enrolledResult.data
-                else -> emptyList()
+                else -> if (!hasSession) emptyList() else _uiState.value.enrolledCourses
             }
 
-            val (providersList, providersError) = when (providersResult) {
-                is AppResult.Success -> providersResult.data to null
-                is AppResult.Error -> _uiState.value.providers to providersResult.message
-            }
-
-            when (publicResult) {
+            when (catalogResult) {
                 is AppResult.Success -> {
+                    val structure: CatalogStructure = catalogResult.data
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             isLoadingProviders = false,
                             isRefreshing = false,
-                            providers = providersList,
-                            providersError = providersError,
-                            featuredCourses = publicResult.data,
+                            providers = structure.providers,
+                            unassignedCourses = structure.unassignedCourses,
+                            featuredCourses = structure.allCourses,
                             enrolledCourses = enrolledList,
+                            isOfflineCatalog = false,
+                            providersError = null,
                             coursesError = null
                         )
                     }
                 }
                 is AppResult.Error -> {
+                    val cachedFallback = if (_uiState.value.featuredCourses.isEmpty() && _uiState.value.providers.isEmpty()) {
+                        getCatalogStructureUseCase.getCached()
+                    } else {
+                        null
+                    }
+                    val resolvedProviders = cachedFallback?.providers ?: _uiState.value.providers
+                    val resolvedUnassigned = cachedFallback?.unassignedCourses ?: _uiState.value.unassignedCourses
+                    val resolvedCourses = cachedFallback?.allCourses ?: _uiState.value.featuredCourses
+                    val hasFallbackData = resolvedCourses.isNotEmpty() || resolvedProviders.isNotEmpty()
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             isLoadingProviders = false,
                             isRefreshing = false,
-                            providers = providersList,
-                            providersError = providersError,
+                            providers = resolvedProviders,
+                            unassignedCourses = resolvedUnassigned,
+                            featuredCourses = resolvedCourses,
                             enrolledCourses = enrolledList,
-                            coursesError = publicResult.message,
-                            coursesErrorKind = publicResult.kind
+                            isOfflineCatalog = hasFallbackData && catalogResult.kind == ErrorKind.NETWORK,
+                            providersError = if (hasFallbackData) null else catalogResult.message,
+                            coursesError = if (hasFallbackData) null else catalogResult.message,
+                            coursesErrorKind = catalogResult.kind
                         )
                     }
                 }

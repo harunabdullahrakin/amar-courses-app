@@ -180,33 +180,66 @@ struct ProviderCategory: Identifiable, Hashable, Codable {
     let tagline: String
     let logoUrl: String?
     let courseCount: Int?
+    let sortOrder: Int
+    let courses: [Course]
+
+    init(
+        id: Int64,
+        slug: String,
+        name: String,
+        banglaName: String,
+        tagline: String,
+        logoUrl: String?,
+        courseCount: Int?,
+        sortOrder: Int = 0,
+        courses: [Course] = []
+    ) {
+        self.id = id
+        self.slug = slug
+        self.name = name
+        self.banglaName = banglaName
+        self.tagline = tagline
+        self.logoUrl = logoUrl
+        self.courseCount = courseCount
+        self.sortOrder = sortOrder
+        self.courses = courses
+    }
 }
 
 struct ProviderDTO: Decodable {
     let id: FlexibleInt64?
     let slug: String?
     let name: String?
+    let banglaName: String?
     let description: String?
+    let tagline: String?
     let logoUrl: String?
     let courseCount: Int?
+    let sortOrder: Int?
+    let courses: [CourseDTO]?
 
     enum CodingKeys: String, CodingKey {
-        case id, slug, name, description
+        case id, slug, name, description, tagline, courses
+        case banglaName = "bangla_name"
         case logoUrl = "logo_url"
         case courseCount = "course_count"
+        case sortOrder = "sort_order"
     }
 
     func toDomain() -> ProviderCategory? {
         guard let slug = slug?.trimmingCharacters(in: .whitespacesAndNewlines), !slug.isEmpty else { return nil }
         let displayName = name?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? slug.uppercased()
+        let mappedCourses = (courses ?? []).compactMap { $0.toDomain() }
         return ProviderCategory(
             id: id?.value ?? Int64(abs(slug.hashValue)),
             slug: slug,
             name: displayName,
-            banglaName: displayName,
-            tagline: description?.nonEmpty ?? "Curated courses",
+            banglaName: banglaName?.nonEmpty ?? displayName,
+            tagline: tagline?.nonEmpty ?? description?.nonEmpty ?? "Curated courses",
             logoUrl: logoUrl,
-            courseCount: courseCount
+            courseCount: courseCount ?? (mappedCourses.isEmpty ? nil : mappedCourses.count),
+            sortOrder: sortOrder ?? 0,
+            courses: mappedCourses
         )
     }
 }
@@ -235,6 +268,7 @@ struct Course: Identifiable, Hashable, Codable {
 struct CourseDTO: Decodable {
     let id: FlexibleInt64?
     let title: String?
+    let name: String?
     let description: String?
     let thumbnailUrl: String?
     let pricePaisa: FlexibleInt64?
@@ -242,7 +276,7 @@ struct CourseDTO: Decodable {
     let providerSlug: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, description
+        case id, title, name, description
         case thumbnailUrl = "thumbnail_url"
         case pricePaisa = "price_paisa"
         case providerId = "provider_id"
@@ -253,7 +287,7 @@ struct CourseDTO: Decodable {
         guard let id = id?.value, id > 0 else { return nil }
         return Course(
             id: id,
-            title: title?.nonEmpty ?? "Untitled Course",
+            title: title?.nonEmpty ?? name?.nonEmpty ?? "Untitled Course",
             description: description ?? "",
             thumbnailUrl: thumbnailUrl,
             pricePaisa: pricePaisa?.value ?? 0,
@@ -266,6 +300,57 @@ struct CourseDTO: Decodable {
 struct CoursesListResponseDTO: Decodable {
     let success: FlexibleBool?
     let courses: [CourseDTO]?
+}
+
+struct CatalogStructure: Codable, Equatable {
+    static let unassignedProviderSlug = "__unassigned__"
+
+    let providers: [ProviderCategory]
+    let unassignedCourses: [Course]
+    var isFromOfflineCache: Bool = false
+
+    var allCourses: [Course] {
+        var seen = Set<Int64>()
+        var combined: [Course] = []
+        for provider in providers {
+            for course in provider.courses where seen.insert(course.id).inserted {
+                combined.append(course)
+            }
+        }
+        for course in unassignedCourses where seen.insert(course.id).inserted {
+            combined.append(course)
+        }
+        return combined
+    }
+
+    func findCourse(_ courseId: Int64) -> Course? {
+        allCourses.first { $0.id == courseId }
+    }
+
+    func courses(forProviderSlug slug: String?) -> [Course] {
+        guard let slug, !slug.isEmpty else { return allCourses }
+        if slug == Self.unassignedProviderSlug { return unassignedCourses }
+        return providers.first { $0.slug.caseInsensitiveCompare(slug) == .orderedSame }?.courses ?? []
+    }
+}
+
+struct CatalogStructureResponseDTO: Decodable {
+    let success: FlexibleBool?
+    let providers: [ProviderDTO]?
+    let unassignedCourses: [CourseDTO]?
+
+    enum CodingKeys: String, CodingKey {
+        case success, providers
+        case unassignedCourses = "unassigned_courses"
+    }
+
+    func toDomain() -> CatalogStructure {
+        CatalogStructure(
+            providers: (providers ?? []).compactMap { $0.toDomain() },
+            unassignedCourses: (unassignedCourses ?? []).compactMap { $0.toDomain() },
+            isFromOfflineCache: false
+        )
+    }
 }
 
 struct CourseDetailsResponseDTO: Decodable {
@@ -286,6 +371,24 @@ struct EnrolledCourse: Identifiable, Hashable, Codable {
     let description: String
     let thumbnailUrl: String?
     let expiresAt: String?
+
+    var isExpired: Bool {
+        guard let expiresAt, !expiresAt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        let trimmed = expiresAt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: trimmed) {
+            return date <= Date()
+        }
+        let standard = ISO8601DateFormatter()
+        standard.formatOptions = [.withInternetDateTime]
+        if let date = standard.date(from: trimmed) {
+            return date <= Date()
+        }
+        return false
+    }
 }
 
 struct EnrolledCourseDTO: Decodable {
@@ -331,6 +434,27 @@ struct Subject: Identifiable, Hashable, Codable {
     let orderIndex: Int
     let chapterCount: Int?
     let lessonCount: Int?
+    let chapters: [Chapter]
+
+    init(
+        id: Int64,
+        courseId: Int64,
+        title: String,
+        description: String,
+        orderIndex: Int,
+        chapterCount: Int?,
+        lessonCount: Int?,
+        chapters: [Chapter] = []
+    ) {
+        self.id = id
+        self.courseId = courseId
+        self.title = title
+        self.description = description
+        self.orderIndex = orderIndex
+        self.chapterCount = chapterCount
+        self.lessonCount = lessonCount
+        self.chapters = chapters
+    }
 }
 
 struct SubjectDTO: Decodable {
@@ -342,9 +466,10 @@ struct SubjectDTO: Decodable {
     let orderIndex: Int?
     let chapterCount: Int?
     let lessonCount: Int?
+    let chapters: [ChapterDTO]?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, name, description
+        case id, title, name, description, chapters
         case courseId = "course_id"
         case orderIndex = "order_index"
         case chapterCount = "chapter_count"
@@ -353,14 +478,16 @@ struct SubjectDTO: Decodable {
 
     func toDomain(fallbackCourseId: Int64) -> Subject? {
         guard let id = id?.value, id > 0 else { return nil }
+        let nestedChapters = (chapters ?? []).compactMap { $0.toDomain(fallbackSubjectId: id) }
         return Subject(
             id: id,
             courseId: courseId?.value ?? fallbackCourseId,
             title: title?.nonEmpty ?? name?.nonEmpty ?? "Subject \(id)",
             description: description ?? "",
             orderIndex: orderIndex ?? 0,
-            chapterCount: chapterCount,
-            lessonCount: lessonCount
+            chapterCount: chapterCount ?? (nestedChapters.isEmpty ? nil : nestedChapters.count),
+            lessonCount: lessonCount,
+            chapters: nestedChapters
         )
     }
 }
@@ -432,9 +559,46 @@ struct VideoLesson: Identifiable, Hashable, Codable {
     let lessonType: String?
     let hasVideo: Bool
     let documents: [StudyDocument]
+    let subjectId: Int64?
+    let subjectTitle: String?
+    let chapterTitle: String?
+
+    init(
+        id: Int64,
+        chapterId: Int64,
+        courseId: Int64,
+        title: String,
+        description: String,
+        durationSeconds: Int64,
+        orderIndex: Int,
+        lessonType: String?,
+        hasVideo: Bool,
+        documents: [StudyDocument],
+        subjectId: Int64? = nil,
+        subjectTitle: String? = nil,
+        chapterTitle: String? = nil
+    ) {
+        self.id = id
+        self.chapterId = chapterId
+        self.courseId = courseId
+        self.title = title
+        self.description = description
+        self.durationSeconds = durationSeconds
+        self.orderIndex = orderIndex
+        self.lessonType = lessonType
+        self.hasVideo = hasVideo
+        self.documents = documents
+        self.subjectId = subjectId
+        self.subjectTitle = subjectTitle
+        self.chapterTitle = chapterTitle
+    }
 
     var isPlayableVideo: Bool {
         lessonType?.lowercased() == "video" || hasVideo
+    }
+
+    var isUnassignedToChapter: Bool {
+        chapterId <= 0
     }
 
     var durationLabel: String {
@@ -454,6 +618,9 @@ struct LessonDTO: Decodable {
     let orderIndex: Int?
     let lessonType: String?
     let hasVideo: FlexibleBool?
+    let subjectId: FlexibleInt64?
+    let subjectTitle: String?
+    let chapterTitle: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, name, description
@@ -463,6 +630,9 @@ struct LessonDTO: Decodable {
         case orderIndex = "order_index"
         case lessonType = "lesson_type"
         case hasVideo = "has_video"
+        case subjectId = "subject_id"
+        case subjectTitle = "subject_title"
+        case chapterTitle = "chapter_title"
     }
 
     func toDomain(fallbackChapterId: Int64, fallbackCourseId: Int64) -> VideoLesson? {
@@ -477,7 +647,10 @@ struct LessonDTO: Decodable {
             orderIndex: orderIndex ?? 0,
             lessonType: lessonType,
             hasVideo: hasVideo?.value ?? true,
-            documents: []
+            documents: [],
+            subjectId: subjectId?.value,
+            subjectTitle: subjectTitle?.nonEmpty,
+            chapterTitle: chapterTitle?.nonEmpty
         )
     }
 }
@@ -485,6 +658,101 @@ struct LessonDTO: Decodable {
 struct LessonsResponseDTO: Decodable {
     let success: FlexibleBool?
     let lessons: [LessonDTO]?
+}
+
+struct CourseStructure: Equatable {
+    let course: Course?
+    let subjects: [Subject]
+    let directChapters: [Chapter]
+    let unassignedLessonsCount: Int?
+    let hasUnassignedLessons: Bool
+    let allLessonsCount: Int?
+}
+
+struct CourseStructureResponseDTO: Decodable {
+    let success: FlexibleBool?
+    let course: CourseDTO?
+    let subjects: [SubjectDTO]?
+    let chapters: [ChapterDTO]?
+    let directChapters: [ChapterDTO]?
+    let unassignedLessonsCount: Int?
+    let hasUnassignedLessons: FlexibleBool?
+    let allLessonsCount: Int?
+    let unassignedLessons: [LessonDTO]?
+
+    enum CodingKeys: String, CodingKey {
+        case success, course, subjects, chapters
+        case directChapters = "direct_chapters"
+        case unassignedLessonsCount = "unassigned_lessons_count"
+        case hasUnassignedLessons = "has_unassigned_lessons"
+        case allLessonsCount = "all_lessons_count"
+        case unassignedLessons = "unassigned_lessons"
+    }
+
+    func toDomain(fallbackCourseId: Int64) -> CourseStructure {
+        let resolvedCourseId = course?.id?.value ?? fallbackCourseId
+        let mappedSubjects = (subjects ?? []).compactMap { $0.toDomain(fallbackCourseId: resolvedCourseId) }
+        let mappedDirectChapters = ((directChapters ?? chapters) ?? []).compactMap {
+            $0.toDomain(fallbackSubjectId: 0)
+        }
+        let resolvedUnassignedCount = unassignedLessonsCount ?? unassignedLessons?.count
+        let hasUnassigned = (hasUnassignedLessons?.value == true)
+            || ((resolvedUnassignedCount ?? 0) > 0)
+            || (unassignedLessons?.isEmpty == false)
+        return CourseStructure(
+            course: course?.toDomain(),
+            subjects: mappedSubjects,
+            directChapters: mappedDirectChapters,
+            unassignedLessonsCount: resolvedUnassignedCount,
+            hasUnassignedLessons: hasUnassigned,
+            allLessonsCount: allLessonsCount
+        )
+    }
+}
+
+struct CourseLessonsPage: Equatable {
+    let lessons: [VideoLesson]
+    let offset: Int
+    let total: Int?
+    let hasMore: Bool
+    let nextOffset: Int?
+}
+
+struct CourseLessonsResponseDTO: Decodable {
+    let success: FlexibleBool?
+    let lessons: [LessonDTO]?
+    let offset: Int?
+    let limit: Int?
+    let total: Int?
+    let hasMore: FlexibleBool?
+    let nextOffset: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case success, lessons, offset, limit, total
+        case hasMore = "has_more"
+        case nextOffset = "next_offset"
+    }
+
+    func toDomain(fallbackCourseId: Int64, requestedOffset: Int) -> CourseLessonsPage {
+        let resolvedOffset = offset ?? requestedOffset
+        let mapped = (lessons ?? []).compactMap {
+            $0.toDomain(fallbackChapterId: 0, fallbackCourseId: fallbackCourseId)
+        }
+        let computedHasMore: Bool = {
+            if let explicit = hasMore?.value { return explicit }
+            if let nextOffset { return nextOffset > resolvedOffset && !mapped.isEmpty }
+            if let total { return (resolvedOffset + mapped.count) < total }
+            return false
+        }()
+        let resolvedNext = nextOffset ?? (computedHasMore ? resolvedOffset + mapped.count : nil)
+        return CourseLessonsPage(
+            lessons: mapped,
+            offset: resolvedOffset,
+            total: total,
+            hasMore: computedHasMore,
+            nextOffset: resolvedNext
+        )
+    }
 }
 
 struct LessonDetailResponseDTO: Decodable {

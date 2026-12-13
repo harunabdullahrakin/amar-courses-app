@@ -40,3 +40,10 @@ export function formatExpiryDate(epochMs: number): string {
     return String(epochMs);
   }
 }
+
+export function isEnrollmentExpired(expiresAt: string | null | undefined, explicitExpired?: boolean): boolean {
+  if (explicitExpired) return true;
+  if (!expiresAt || !expiresAt.trim()) return false;
+  const ms = Date.parse(expiresAt);
+  return Number.isFinite(ms) && ms <= Date.now();
+}

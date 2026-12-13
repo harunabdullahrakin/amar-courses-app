@@ -54,7 +54,9 @@ data class ProviderCategory(
     val logoUrl: String? = null,
     val accentHex: Long,
     val courseCount: Int? = null,
-    val isPreview: Boolean = false
+    val isPreview: Boolean = false,
+    val sortOrder: Int = 0,
+    val courses: List<Course> = emptyList()
 )
 
 data class Subject(
@@ -65,7 +67,8 @@ data class Subject(
     val orderIndex: Int = 0,
     val chapterCount: Int? = null,
     val lessonCount: Int? = null,
-    val isPreview: Boolean = false
+    val isPreview: Boolean = false,
+    val chapters: List<Chapter> = emptyList()
 )
 
 data class Chapter(
@@ -108,11 +111,56 @@ data class VideoLesson(
     val hasVideo: Boolean = true,
     val documents: List<StudyDocument> = emptyList(),
     val isPreview: Boolean = false,
-    val previewKey: String? = null
+    val previewKey: String? = null,
+    val subjectId: Long? = null,
+    val subjectTitle: String? = null,
+    val chapterTitle: String? = null
 ) {
     val isPlayableVideo: Boolean
         get() = lessonType.equals("video", ignoreCase = true) || hasVideo
+
+    val isUnassignedToChapter: Boolean
+        get() = chapterId <= 0L
 }
+
+data class CatalogStructure(
+    val providers: List<ProviderCategory> = emptyList(),
+    val unassignedCourses: List<Course> = emptyList(),
+    val isFromOfflineCache: Boolean = false
+) {
+    val allCourses: List<Course>
+        get() = (providers.flatMap { it.courses } + unassignedCourses).distinctBy { it.id }
+
+    fun findCourse(courseId: Long): Course? = allCourses.firstOrNull { it.id == courseId }
+
+    fun coursesForProvider(providerSlug: String?): List<Course> {
+        if (providerSlug.isNullOrBlank()) return allCourses
+        if (providerSlug == UNASSIGNED_PROVIDER_SLUG) return unassignedCourses
+        return providers.firstOrNull { it.slug.equals(providerSlug, ignoreCase = true) }?.courses
+            ?: emptyList()
+    }
+
+    companion object {
+        const val UNASSIGNED_PROVIDER_SLUG = "__unassigned__"
+    }
+}
+
+data class CourseStructure(
+    val course: Course? = null,
+    val subjects: List<Subject> = emptyList(),
+    val directChapters: List<Chapter> = emptyList(),
+    val unassignedLessonsCount: Int? = null,
+    val hasUnassignedLessons: Boolean = false,
+    val allLessonsCount: Int? = null
+)
+
+data class CourseLessonsPage(
+    val lessons: List<VideoLesson> = emptyList(),
+    val offset: Int = 0,
+    val total: Int? = null,
+    val hasMore: Boolean = false,
+    val nextOffset: Int? = null
+)
 
 data class LessonBookmark(
     val lessonId: Long,

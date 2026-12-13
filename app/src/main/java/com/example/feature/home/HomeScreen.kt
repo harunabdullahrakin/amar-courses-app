@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
@@ -47,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -118,6 +120,10 @@ fun HomeScreen(
     val bookmarkedIds by viewModel.bookmarkedIds.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
     val activityCount = (watchHistory.size + uiState.enrolledCourses.size).coerceAtLeast(watchHistory.size)
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshOnEntry()
+    }
 
     PullToRefreshBox(
         isRefreshing = uiState.isRefreshing,
@@ -192,15 +198,65 @@ fun HomeScreen(
                         )
                     }
 
-                    UserAvatar(
-                        name = user?.name ?: strings.appName,
-                        size = 40.dp,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = viewModel::refresh,
+                            modifier = Modifier.testTag("home_refresh_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = strings.refreshLabel,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        UserAvatar(
+                            name = user?.name ?: strings.appName,
+                            size = 40.dp,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .testTag("home_profile_avatar")
+                                .clickable(onClick = onProfileClick)
+                        )
+                    }
+                }
+            }
+
+            if (uiState.isOfflineCatalog) {
+                item(key = "offline_banner") {
+                    Surface(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .testTag("home_profile_avatar")
-                            .clickable(onClick = onProfileClick)
-                    )
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .testTag("home_offline_banner"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary
+                            )
+                            Text(
+                                text = strings.offlineCatalogNotice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = onOpenDownloads) {
+                                Text(text = strings.offlineDownloads)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -370,7 +426,7 @@ fun HomeScreen(
                                 }
                             }
                         }
-                        uiState.providers.isEmpty() -> {
+                        uiState.providers.isEmpty() && uiState.unassignedCourses.isEmpty() -> {
                             Text(
                                 text = "No course providers published yet.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -391,6 +447,28 @@ fun HomeScreen(
                                         language = language,
                                         onClick = { onProviderClick(provider.slug, provider.name) }
                                     )
+                                }
+                                if (uiState.unassignedCourses.isNotEmpty()) {
+                                    item(key = "provider_unassigned") {
+                                        ProviderCategoryCard(
+                                            provider = ProviderCategory(
+                                                id = -1001L,
+                                                slug = com.example.domain.model.CatalogStructure.UNASSIGNED_PROVIDER_SLUG,
+                                                name = strings.unassignedCoursesTitle,
+                                                banglaName = strings.unassignedCoursesTitle,
+                                                tagline = strings.unassignedCoursesTitle,
+                                                accentHex = 0xFF0284C7L,
+                                                courseCount = uiState.unassignedCourses.size
+                                            ),
+                                            language = language,
+                                            onClick = {
+                                                onProviderClick(
+                                                    com.example.domain.model.CatalogStructure.UNASSIGNED_PROVIDER_SLUG,
+                                                    strings.unassignedCoursesTitle
+                                                )
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }

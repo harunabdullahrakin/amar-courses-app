@@ -33,14 +33,22 @@ class MyCoursesViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(MyCoursesUiState())
     val uiState: StateFlow<MyCoursesUiState> = _uiState.asStateFlow()
 
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     init {
         loadMyCourses(isRefresh = false)
+    }
+
+    fun refreshOnEntry() {
+        if (loadJob?.isActive == true) return
+        loadMyCourses(isRefresh = _uiState.value.courses.isNotEmpty())
     }
 
     fun refresh() = loadMyCourses(isRefresh = true)
 
     private fun loadMyCourses(isRefresh: Boolean) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             val hasSession = authRepository.hasStoredSession()
             if (!hasSession) {
                 _uiState.update {

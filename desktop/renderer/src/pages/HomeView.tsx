@@ -1,8 +1,9 @@
-import { BookOpen, ClipboardCheck, HardDriveDownload, Play, Search, Sparkles } from 'lucide-react';
+import { BookOpen, ClipboardCheck, HardDriveDownload, Play, RefreshCw, Search, Sparkles, WifiOff } from 'lucide-react';
 import React from 'react';
 import type { Course, EnrolledCourse, ProviderCategory, User, WatchProgress } from '../../../electron/types';
 import type { DesktopStrings } from '../i18n/strings';
-import { formatCoursePrice, formatDurationMs } from './utils';
+import { UNASSIGNED_PROVIDER_SLUG } from './CatalogView';
+import { formatCoursePrice, formatDurationMs, isEnrollmentExpired } from './utils';
 
 interface HomeViewProps {
   strings: DesktopStrings;
@@ -10,10 +11,13 @@ interface HomeViewProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   providers: ProviderCategory[];
+  unassignedCourses: Course[];
+  isOfflineCatalog: boolean;
   enrolledCourses: EnrolledCourse[];
   publicCourses: Course[];
   continueWatching: WatchProgress[];
   loading: boolean;
+  onRefreshCatalog: () => void;
   onOpenCourse: (courseId: number) => void;
   onOpenProvider: (slug: string) => void;
   onResumeWatch: (item: WatchProgress) => void;
@@ -26,10 +30,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
   searchQuery,
   onSearchChange,
   providers,
+  unassignedCourses,
+  isOfflineCatalog,
   enrolledCourses,
   publicCourses,
   continueWatching,
   loading,
+  onRefreshCatalog,
   onOpenCourse,
   onOpenProvider,
   onResumeWatch,
@@ -58,6 +65,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </div>
 
+      {isOfflineCatalog && (
+        <div
+          className="card"
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+            borderColor: 'var(--warning)'
+          }}
+        >
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
+            <WifiOff size={16} /> {strings.offlineCatalogNotice}
+          </span>
+          <button type="button" className="btn btn-outline" disabled={loading} onClick={onRefreshCatalog}>
+            <RefreshCw size={14} /> {strings.refreshLabel}
+          </button>
+        </div>
+      )}
+
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
         <div style={{ position: 'relative', flex: '1 1 320px' }}>
           <Search
@@ -72,6 +99,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onChange={(e) => onSearchChange(e.target.value)}
           />
         </div>
+        <button type="button" className="btn btn-outline" disabled={loading} onClick={onRefreshCatalog}>
+          <RefreshCw size={15} /> {strings.refreshLabel}
+        </button>
         <button type="button" className="btn btn-outline" onClick={() => onNavigateTab('mcq')}>
           <ClipboardCheck size={16} /> {strings.navMcq}
         </button>
@@ -118,37 +148,40 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <section>
           <h2 style={{ margin: '0 0 12px', fontSize: 18 }}>{strings.myCourses}</h2>
           <div className="grid-cards">
-            {enrolledCourses.map((course) => (
-              <div key={course.id} className="course-card">
-                {course.thumbnailUrl && (
-                  <img src={course.thumbnailUrl} alt={course.title} className="course-thumb" />
-                )}
-                <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
-                  <span className="pill pill-success" style={{ alignSelf: 'flex-start' }}>
-                    Enrolled
-                  </span>
-                  <div style={{ fontWeight: 700, fontSize: 16 }}>{course.title}</div>
-                  {course.description && (
-                    <div style={{ fontSize: 13, color: 'var(--text-muted)', flex: 1 }}>
-                      {course.description.slice(0, 110)}
-                    </div>
+            {enrolledCourses.map((course) => {
+              const expired = isEnrollmentExpired(course.expiresAt, course.isExpired);
+              return (
+                <div key={course.id} className="course-card">
+                  {course.thumbnailUrl && (
+                    <img src={course.thumbnailUrl} alt={course.title} className="course-thumb" />
                   )}
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{ marginTop: 6 }}
-                    onClick={() => onOpenCourse(course.id)}
-                  >
-                    <BookOpen size={15} /> {strings.openCourse}
-                  </button>
+                  <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
+                    <span className={`pill ${expired ? 'pill-warning' : 'pill-success'}`} style={{ alignSelf: 'flex-start' }}>
+                      {expired ? strings.expiredBadge : 'Enrolled'}
+                    </span>
+                    <div style={{ fontWeight: 700, fontSize: 16 }}>{course.title}</div>
+                    {course.description && (
+                      <div style={{ fontSize: 13, color: 'var(--text-muted)', flex: 1 }}>
+                        {course.description.slice(0, 110)}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ marginTop: 6 }}
+                      onClick={() => onOpenCourse(course.id)}
+                    >
+                      <BookOpen size={15} /> {strings.openCourse}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
 
-      {filteredProviders.length > 0 && (
+      {(filteredProviders.length > 0 || unassignedCourses.length > 0) && (
         <section>
           <h2 style={{ margin: '0 0 12px', fontSize: 18 }}>{strings.categories}</h2>
           <div className="chip-row">
@@ -163,6 +196,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 {provider.courseCount !== null ? ` (${provider.courseCount})` : ''}
               </button>
             ))}
+            {unassignedCourses.length > 0 && (
+              <button
+                type="button"
+                className="chip"
+                onClick={() => onOpenProvider(UNASSIGNED_PROVIDER_SLUG)}
+              >
+                {strings.otherCoursesTitle} ({unassignedCourses.length})
+              </button>
+            )}
           </div>
         </section>
       )}

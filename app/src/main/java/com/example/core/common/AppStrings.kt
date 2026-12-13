@@ -97,7 +97,16 @@ data class AppStrings(
     val askAiThinking: String,
     val askAiNewChat: String,
     val askAiAttachPhoto: String,
-    val askAiCopied: String
+    val askAiCopied: String,
+    val allLessonsTab: String,
+    val directLessonsOnly: String,
+    val refreshLabel: String,
+    val offlineCatalogNotice: String,
+    val continueOffline: String,
+    val accessExpiredTitle: String,
+    val accessExpiredHint: String,
+    val unassignedCoursesTitle: String,
+    val loadMore: String
 )
 
 val EnglishStrings = AppStrings(
@@ -194,7 +203,16 @@ val EnglishStrings = AppStrings(
     askAiThinking = "Gemini is thinking…",
     askAiNewChat = "New chat",
     askAiAttachPhoto = "Attach question image",
-    askAiCopied = "Answer copied"
+    askAiCopied = "Answer copied",
+    allLessonsTab = "All Lessons",
+    directLessonsOnly = "Course direct only",
+    refreshLabel = "Refresh",
+    offlineCatalogNotice = "Offline mode — showing saved catalog",
+    continueOffline = "Continue offline",
+    accessExpiredTitle = "Course access expired",
+    accessExpiredHint = "Your enrollment for this course has expired or is inactive. Refresh or contact support to renew access.",
+    unassignedCoursesTitle = "Other Courses",
+    loadMore = "Load more"
 )
 
 val BanglaStrings = AppStrings(
@@ -291,7 +309,16 @@ val BanglaStrings = AppStrings(
     askAiThinking = "জেমিনি উত্তর তৈরি করছে…",
     askAiNewChat = "নতুন চ্যাট",
     askAiAttachPhoto = "প্রশ্নের ছবি যুক্ত করুন",
-    askAiCopied = "উত্তর কপি করা হয়েছে"
+    askAiCopied = "উত্তর কপি করা হয়েছে",
+    allLessonsTab = "সব ক্লাস",
+    directLessonsOnly = "সরাসরি কোর্সের ক্লাস",
+    refreshLabel = "রিফ্রেশ",
+    offlineCatalogNotice = "অফলাইন মোড — সংরক্ষিত ক্যাটালগ দেখানো হচ্ছে",
+    continueOffline = "অফলাইনে চালিয়ে যান",
+    accessExpiredTitle = "কোর্সের মেয়াদ শেষ হয়েছে",
+    accessExpiredHint = "এই কোর্সে আপনার অ্যাক্সেসের মেয়াদ শেষ হয়েছে বা নিষ্ক্রিয় রয়েছে।",
+    unassignedCoursesTitle = "অন্যান্য কোর্স",
+    loadMore = "আরও দেখুন"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

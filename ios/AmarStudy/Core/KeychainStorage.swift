@@ -55,10 +55,33 @@ final class LocalPersistenceStore {
     private let lessonBookmarksKey = "amarstudy_synced_lesson_bookmarks_v1"
     private let courseBookmarksKey = "amarstudy_saved_courses_v1"
     private let watchProgressKey = "amarstudy_watch_progress_v1"
+    private let catalogStructureKey = "amarstudy_catalog_structure_v1"
     private let themeModeKey = "amarstudy_theme_mode_v1"
     private let languageKey = "amarstudy_language_v1"
 
     private init() {}
+
+    // MARK: - Catalog Structure Cache
+    func loadCatalogStructure() -> CatalogStructure? {
+        guard let data = defaults.data(forKey: catalogStructureKey),
+              var decoded = try? JSONDecoder().decode(CatalogStructure.self, from: data) else {
+            return nil
+        }
+        decoded.isFromOfflineCache = true
+        return decoded
+    }
+
+    func saveCatalogStructure(_ catalog: CatalogStructure) {
+        var clean = catalog
+        clean.isFromOfflineCache = false
+        if let data = try? JSONEncoder().encode(clean) {
+            defaults.set(data, forKey: catalogStructureKey)
+        }
+    }
+
+    func clearCatalogStructure() {
+        defaults.removeObject(forKey: catalogStructureKey)
+    }
 
     // MARK: - Lesson Bookmarks Cache
     func loadLessonBookmarks() -> [LessonBookmark] {

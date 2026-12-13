@@ -7,7 +7,10 @@ import com.example.core.network.MediaAuthHeaderStore
 import com.example.core.network.MediaOkHttpClient
 import com.example.core.network.safeApiCall
 import com.example.data.local.BookmarksDataStore
+import com.example.data.local.CatalogCacheDataStore
+import com.example.data.local.InMemoryCatalogCache
 import com.example.data.local.InMemoryLessonBookmarksStore
+import com.example.data.local.LocalCatalogCache
 import com.example.data.local.LocalLessonBookmarksStore
 import com.example.data.local.LocalWatchProgressStore
 import com.example.data.local.PlaybackProgressDataStore
@@ -22,7 +25,10 @@ import com.example.data.model.toDomainOrNull
 import com.example.data.remote.AmarCoursesApiService
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
+import com.example.domain.model.CatalogStructure
 import com.example.domain.model.Chapter
+import com.example.domain.model.CourseLessonsPage
+import com.example.domain.model.CourseStructure
 import com.example.domain.model.LessonBookmark
 import com.example.domain.model.MediaUploadStatus
 import com.example.domain.model.PlaybackAuthorizationResult
@@ -60,9 +66,65 @@ import kotlin.math.roundToInt
  * Uses Kotlin Long IDs for all real provider, course, subject, chapter, and lesson records.
  */
 @Singleton
-class LiveCurriculumRepositoryImpl @Inject constructor(
-    private val apiService: AmarCoursesApiService
+class LiveCurriculumRepositoryImpl internal constructor(
+    private val apiService: AmarCoursesApiService,
+    private val localCatalogCache: LocalCatalogCache = InMemoryCatalogCache()
 ) : CurriculumRepository {
+
+    @Inject
+    constructor(
+        apiService: AmarCoursesApiService,
+        catalogCacheDataStore: CatalogCacheDataStore
+    ) : this(
+        apiService = apiService,
+        localCatalogCache = catalogCacheDataStore as LocalCatalogCache
+    )
+
+    override suspend fun getCatalogStructure(): AppResult<CatalogStructure> {
+        return when (val result = safeApiCall { apiService.getCatalogStructure() }) {
+            is AppResult.Success -> {
+                val structure = result.data.toDomain()
+                localCatalogCache.save(structure)
+                AppResult.Success(structure)
+            }
+            is AppResult.Error -> result
+        }
+    }
+
+    override suspend fun getCachedCatalogStructure(): CatalogStructure? =
+        localCatalogCache.read()
+
+    override suspend fun getCourseStructure(courseId: Long): AppResult<CourseStructure> {
+        return when (val result = safeApiCall { apiService.getCourseStructure(courseId) }) {
+            is AppResult.Success -> AppResult.Success(result.data.toDomain(fallbackCourseId = courseId))
+            is AppResult.Error -> result
+        }
+    }
+
+    override suspend fun getCourseLessons(
+        courseId: Long,
+        offset: Int,
+        unassignedOnly: Boolean
+    ): AppResult<CourseLessonsPage> {
+        val unassignedQuery = if (unassignedOnly) 1 else null
+        return when (
+            val result = safeApiCall {
+                apiService.getCourseLessons(
+                    courseId = courseId,
+                    offset = offset.coerceAtLeast(0),
+                    unassigned = unassignedQuery
+                )
+            }
+        ) {
+            is AppResult.Success -> AppResult.Success(
+                result.data.toDomain(
+                    fallbackCourseId = courseId,
+                    requestedOffset = offset.coerceAtLeast(0)
+                )
+            )
+            is AppResult.Error -> result
+        }
+    }
 
     override suspend fun getProviders(): AppResult<List<ProviderCategory>> {
         return when (val result = safeApiCall { apiService.getProviders() }) {
@@ -104,7 +166,6 @@ class LiveCurriculumRepositoryImpl @Inject constructor(
             is AppResult.Success -> {
                 val list = result.data.lessons.orEmpty()
                     .map { it.toDomain(fallbackCourseId = courseId, fallbackChapterId = chapterId) }
-                    .sortedBy { it.orderIndex }
                 AppResult.Success(list)
             }
             is AppResult.Error -> result

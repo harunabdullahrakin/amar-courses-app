@@ -229,6 +229,23 @@ async function createDesktopRuntime(): Promise<{
   ipcMain.handle('prefs:setThemeMode', (_e, mode: AppThemeMode) => prefsStore.updatePreferences({ themeMode: mode }));
   ipcMain.handle('prefs:setLanguage', (_e, language: AppLanguage) => prefsStore.updatePreferences({ language }));
 
+  ipcMain.handle('catalog:getStructure', async () => {
+    try {
+      const fresh = await apiClient.getCatalogStructure();
+      prefsStore.saveCachedCatalogStructure(fresh);
+      return fresh;
+    } catch (err) {
+      const cached = prefsStore.getCachedCatalogStructure();
+      if (cached) return cached;
+      throw err;
+    }
+  });
+  ipcMain.handle('course:getStructure', (_e, courseId: number) => apiClient.getCourseStructure(courseId));
+  ipcMain.handle(
+    'course:getLessons',
+    (_e, params: { courseId: number; offset?: number; unassigned?: boolean }) =>
+      apiClient.getCourseLessons(params.courseId, params.offset ?? 0, Boolean(params.unassigned))
+  );
   ipcMain.handle('catalog:getProviders', () => apiClient.getProviders());
   ipcMain.handle('catalog:getPublicCourses', () => apiClient.getPublicCourses());
   ipcMain.handle('catalog:getProviderCourses', (_e, slug: string) => apiClient.getProviderCourses(slug));

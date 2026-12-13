@@ -46,7 +46,10 @@ import com.example.data.remote.AmarCoursesApiService
 import com.example.data.repository.SyncedLessonBookmarkRepositoryImpl
 import com.example.data.repository.WorkerLessonMaterialsRepository
 import com.example.domain.model.AuthSession
+import com.example.domain.model.CatalogStructure
 import com.example.domain.model.Chapter
+import com.example.domain.model.CourseLessonsPage
+import com.example.domain.model.CourseStructure
 import com.example.domain.model.LessonMaterialDocument
 import com.example.domain.model.OfflineEligibility
 import com.example.domain.model.ProviderCategory
@@ -57,6 +60,7 @@ import com.example.domain.model.VideoLesson
 import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.CurriculumRepository
 import com.example.domain.repository.LectureSheetOpener
+import com.example.domain.usecase.GetCourseStructureUseCase
 import com.example.feature.coursedetails.CurriculumBrowserViewModel
 import com.example.feature.coursedetails.LessonDetailsContent
 import com.example.feature.coursedetails.LessonMaterialsUiState
@@ -741,6 +745,15 @@ class LessonMaterialsTest {
             }
         }
         val fakeCurriculum = object : CurriculumRepository {
+            override suspend fun getCatalogStructure(): AppResult<CatalogStructure> =
+                AppResult.Success(CatalogStructure())
+            override suspend fun getCourseStructure(courseId: Long): AppResult<CourseStructure> =
+                AppResult.Success(CourseStructure())
+            override suspend fun getCourseLessons(
+                courseId: Long,
+                offset: Int,
+                unassignedOnly: Boolean
+            ): AppResult<CourseLessonsPage> = AppResult.Success(CourseLessonsPage())
             override suspend fun getProviders(): AppResult<List<ProviderCategory>> = AppResult.Success(emptyList())
             override suspend fun getCourseSubjects(courseId: Long): AppResult<List<Subject>> = AppResult.Success(emptyList())
             override suspend fun getSubjectChapters(subjectId: Long): AppResult<List<Chapter>> = AppResult.Success(emptyList())
@@ -814,6 +827,7 @@ class LessonMaterialsTest {
         )
         return CurriculumBrowserViewModel(
             curriculumRepository = fakeCurriculum,
+            getCourseStructureUseCase = GetCourseStructureUseCase(fakeCurriculum),
             lessonBookmarkRepository = fakeBookmarks,
             offlineDownloadManager = offlineManager,
             lessonMaterialsRepository = materialsRepository,

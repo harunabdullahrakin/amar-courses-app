@@ -55,6 +55,16 @@ export interface DesktopStrings {
   checkUpdates: string;
   logoutLabel: string;
   logoutConfirm: string;
+  allLessonsTab: string;
+  directLessonsOnly: string;
+  refreshLabel: string;
+  offlineCatalogNotice: string;
+  accessExpiredTitle: string;
+  accessExpiredHint: string;
+  otherCoursesTitle: string;
+  loadMore: string;
+  emptyChapterNotice: string;
+  expiredBadge: string;
 }
 
 export const EN_STRINGS: DesktopStrings = {
@@ -111,7 +121,17 @@ export const EN_STRINGS: DesktopStrings = {
   updatesLabel: 'Desktop App Updates',
   checkUpdates: 'Check GitHub Releases',
   logoutLabel: 'Sign Out',
-  logoutConfirm: 'Signing out removes your session and deletes all downloaded offline videos and keys from this computer. Continue?'
+  logoutConfirm: 'Signing out removes your session and deletes all downloaded offline videos and keys from this computer. Continue?',
+  allLessonsTab: 'All Lessons',
+  directLessonsOnly: 'Course direct only (unassigned)',
+  refreshLabel: 'Refresh',
+  offlineCatalogNotice: 'Offline mode — showing saved catalog. Connect to refresh courses and lessons.',
+  accessExpiredTitle: 'Course Access Expired',
+  accessExpiredHint: 'Your enrollment for this course has expired or is no longer active for this account.',
+  otherCoursesTitle: 'Other Courses',
+  loadMore: 'Load more lessons',
+  emptyChapterNotice: 'No lessons in this chapter yet.',
+  expiredBadge: 'Expired'
 };
 
 export const BN_STRINGS: DesktopStrings = {
@@ -168,7 +188,17 @@ export const BN_STRINGS: DesktopStrings = {
   updatesLabel: 'ডেস্কটপ অ্যাপ আপডেট',
   checkUpdates: 'নতুন আপডেট খুঁজুন',
   logoutLabel: 'সাইন আউট',
-  logoutConfirm: 'সাইন আউট করলে আপনার সেশন এবং এই কম্পিউটারে সংরক্ষিত সব এনক্রিপ্টেড অফলাইন ভিডিও ও কী মুছে যাবে। চালিয়ে যাবেন?'
+  logoutConfirm: 'সাইন আউট করলে আপনার সেশন এবং এই কম্পিউটারে সংরক্ষিত সব এনক্রিপ্টেড অফলাইন ভিডিও ও কী মুছে যাবে। চালিয়ে যাবেন?',
+  allLessonsTab: 'সব লেসন',
+  directLessonsOnly: 'সরাসরি কোর্স লেসন',
+  refreshLabel: 'রিফ্রেশ',
+  offlineCatalogNotice: 'অফলাইন মোড — সংরক্ষিত ক্যাটালগ দেখানো হচ্ছে। আপডেট করতে ইন্টারনেটে সংযুক্ত হন।',
+  accessExpiredTitle: 'কোর্সের মেয়াদ শেষ হয়েছে',
+  accessExpiredHint: 'এই কোর্সে আপনার এনরোলমেন্টের মেয়াদ শেষ অথবা অ্যাক্সেস সক্রিয় নয়।',
+  otherCoursesTitle: 'অন্যান্য কোর্স',
+  loadMore: 'আরও লেসন দেখুন',
+  emptyChapterNotice: 'এই অধ্যায়ে এখনো কোনো লেসন যোগ করা হয়নি।',
+  expiredBadge: 'মেয়াদোত্তীর্ণ'
 };
 
 export function getStrings(lang: AppLanguage): DesktopStrings {

@@ -194,6 +194,21 @@ async function createDesktopRuntime() {
     electron_1.ipcMain.handle('prefs:get', () => prefsStore.getPreferences());
     electron_1.ipcMain.handle('prefs:setThemeMode', (_e, mode) => prefsStore.updatePreferences({ themeMode: mode }));
     electron_1.ipcMain.handle('prefs:setLanguage', (_e, language) => prefsStore.updatePreferences({ language }));
+    electron_1.ipcMain.handle('catalog:getStructure', async () => {
+        try {
+            const fresh = await apiClient.getCatalogStructure();
+            prefsStore.saveCachedCatalogStructure(fresh);
+            return fresh;
+        }
+        catch (err) {
+            const cached = prefsStore.getCachedCatalogStructure();
+            if (cached)
+                return cached;
+            throw err;
+        }
+    });
+    electron_1.ipcMain.handle('course:getStructure', (_e, courseId) => apiClient.getCourseStructure(courseId));
+    electron_1.ipcMain.handle('course:getLessons', (_e, params) => apiClient.getCourseLessons(params.courseId, params.offset ?? 0, Boolean(params.unassigned)));
     electron_1.ipcMain.handle('catalog:getProviders', () => apiClient.getProviders());
     electron_1.ipcMain.handle('catalog:getPublicCourses', () => apiClient.getPublicCourses());
     electron_1.ipcMain.handle('catalog:getProviderCourses', (_e, slug) => apiClient.getProviderCourses(slug));

@@ -1,8 +1,11 @@
 package com.example.data.model
 
 import com.example.core.network.FlexBool
+import com.example.domain.model.CatalogStructure
 import com.example.domain.model.Chapter
 import com.example.domain.model.Course
+import com.example.domain.model.CourseLessonsPage
+import com.example.domain.model.CourseStructure
 import com.example.domain.model.DocumentType
 import com.example.domain.model.EnrolledCourse
 import com.example.domain.model.LessonBookmark
@@ -68,7 +71,10 @@ data class ProviderDto(
     @Json(name = "title") val title: String? = null,
     @Json(name = "description") val description: String? = null,
     @Json(name = "logo_url") val logoUrl: String? = null,
-    @Json(name = "course_count") val courseCount: Int? = null
+    @Json(name = "course_count") val courseCount: Int? = null,
+    @Json(name = "sort_order") val sortOrder: Int? = null,
+    @Json(name = "order_index") val orderIndex: Int? = null,
+    @Json(name = "courses") val courses: List<CourseDto>? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -79,6 +85,13 @@ data class ProvidersResponseDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class CatalogStructureResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "providers") val providers: List<ProviderDto>? = null,
+    @Json(name = "unassigned_courses") val unassignedCourses: List<CourseDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class CourseDto(
     @Json(name = "id") val id: Long,
     @Json(name = "title") val title: String? = null,
@@ -86,7 +99,12 @@ data class CourseDto(
     @Json(name = "thumbnail_url") val thumbnailUrl: String? = null,
     @Json(name = "price_paisa") val pricePaisa: Long? = null,
     @Json(name = "provider_id") val providerId: Long? = null,
-    @Json(name = "provider_slug") val providerSlug: String? = null
+    @Json(name = "provider_slug") val providerSlug: String? = null,
+    @Json(name = "sort_order") val sortOrder: Int? = null,
+    @Json(name = "order_index") val orderIndex: Int? = null,
+    @Json(name = "academic_year") val academicYear: String? = null,
+    @Json(name = "category") val category: String? = null,
+    @Json(name = "unassigned_lessons_count") val unassignedLessonsCount: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -129,7 +147,8 @@ data class SubjectDto(
     @Json(name = "sort_order") val sortOrder: Int? = null,
     @Json(name = "position") val position: Int? = null,
     @Json(name = "chapter_count") val chapterCount: Int? = null,
-    @Json(name = "lesson_count") val lessonCount: Int? = null
+    @Json(name = "lesson_count") val lessonCount: Int? = null,
+    @Json(name = "chapters") val chapters: List<ChapterDto>? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -137,6 +156,21 @@ data class SubjectsResponseDto(
     @Json(name = "success") val success: Boolean? = null,
     @Json(name = "count") val count: Int? = null,
     @Json(name = "subjects") val subjects: List<SubjectDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CourseStructureResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "course") val course: CourseDto? = null,
+    @Json(name = "subjects") val subjects: List<SubjectDto>? = null,
+    @Json(name = "chapters") val chapters: List<ChapterDto>? = null,
+    @Json(name = "unassigned_lessons_count") val unassignedLessonsCount: Int? = null,
+    @Json(name = "direct_lessons_count") val directLessonsCount: Int? = null,
+    @Json(name = "has_unassigned_lessons") val hasUnassignedLessons: FlexBool? = null,
+    @Json(name = "all_lessons_count") val allLessonsCount: Int? = null,
+    @Json(name = "total_lessons") val totalLessons: Int? = null,
+    @Json(name = "error") val error: String? = null,
+    @Json(name = "code") val code: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -177,6 +211,9 @@ data class LessonDto(
     @Json(name = "id") val id: Long,
     @Json(name = "chapter_id") val chapterId: Long? = null,
     @Json(name = "course_id") val courseId: Long? = null,
+    @Json(name = "subject_id") val subjectId: Long? = null,
+    @Json(name = "subject_title") val subjectTitle: String? = null,
+    @Json(name = "chapter_title") val chapterTitle: String? = null,
     @Json(name = "title") val title: String? = null,
     @Json(name = "name") val name: String? = null,
     @Json(name = "description") val description: String? = null,
@@ -200,6 +237,21 @@ data class LessonsResponseDto(
     @Json(name = "success") val success: Boolean? = null,
     @Json(name = "count") val count: Int? = null,
     @Json(name = "lessons") val lessons: List<LessonDto>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CourseLessonsResponseDto(
+    @Json(name = "success") val success: Boolean? = null,
+    @Json(name = "lessons") val lessons: List<LessonDto>? = null,
+    @Json(name = "items") val items: List<LessonDto>? = null,
+    @Json(name = "count") val count: Int? = null,
+    @Json(name = "total") val total: Int? = null,
+    @Json(name = "limit") val limit: Int? = null,
+    @Json(name = "offset") val offset: Int? = null,
+    @Json(name = "has_more") val hasMore: FlexBool? = null,
+    @Json(name = "next_offset") val nextOffset: Int? = null,
+    @Json(name = "error") val error: String? = null,
+    @Json(name = "code") val code: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -367,6 +419,9 @@ fun ProviderDto.toDomain(index: Int = 0): ProviderCategory {
     val resolvedSlug = slug?.takeIf { it.isNotBlank() }
         ?: resolvedName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "-").trim('-')
     val accent = PROVIDER_ACCENT_PALETTE[(id.toInt().let { if (it < 0) -it else it } + index) % PROVIDER_ACCENT_PALETTE.size]
+    val nestedCourses = courses.orEmpty().map { dto ->
+        dto.toDomain(fallbackProviderId = id, fallbackProviderSlug = resolvedSlug)
+    }
     return ProviderCategory(
         id = id,
         slug = resolvedSlug,
@@ -375,20 +430,73 @@ fun ProviderDto.toDomain(index: Int = 0): ProviderCategory {
         tagline = description?.takeIf { it.isNotBlank() } ?: "Courses by $resolvedName",
         logoUrl = logoUrl?.takeIf { it.isNotBlank() },
         accentHex = accent,
-        courseCount = courseCount,
-        isPreview = false
+        courseCount = courseCount ?: courses?.size,
+        isPreview = false,
+        sortOrder = sortOrder ?: orderIndex ?: index,
+        courses = nestedCourses
     )
 }
 
-fun CourseDto.toDomain(): Course = Course(
+fun CourseDto.toDomain(
+    fallbackProviderId: Long? = null,
+    fallbackProviderSlug: String? = null
+): Course = Course(
     id = id,
     title = title?.takeIf { it.isNotBlank() } ?: "Untitled Course",
     description = description.orEmpty(),
     thumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() },
     pricePaisa = pricePaisa ?: 0L,
-    providerId = providerId,
-    providerSlug = providerSlug
+    providerId = providerId ?: fallbackProviderId,
+    providerSlug = providerSlug?.takeIf { it.isNotBlank() } ?: fallbackProviderSlug
 )
+
+fun CatalogStructureResponseDto.toDomain(): CatalogStructure {
+    val mappedProviders = providers.orEmpty().mapIndexed { idx, dto -> dto.toDomain(idx) }
+    val mappedUnassigned = unassignedCourses.orEmpty().map { it.toDomain() }
+    return CatalogStructure(
+        providers = mappedProviders,
+        unassignedCourses = mappedUnassigned,
+        isFromOfflineCache = false
+    )
+}
+
+fun CourseStructureResponseDto.toDomain(fallbackCourseId: Long): CourseStructure {
+    val mappedSubjects = subjects.orEmpty().map { it.toDomain(fallbackCourseId) }
+    val mappedDirectChapters = chapters.orEmpty().map { it.toDomain(fallbackSubjectId = 0L) }
+    val resolvedUnassignedCount = unassignedLessonsCount ?: directLessonsCount
+    val resolvedHasUnassigned = hasUnassignedLessons?.value
+        ?: ((resolvedUnassignedCount ?: 0) > 0)
+    return CourseStructure(
+        course = course?.toDomain(),
+        subjects = mappedSubjects,
+        directChapters = mappedDirectChapters,
+        unassignedLessonsCount = resolvedUnassignedCount,
+        hasUnassignedLessons = resolvedHasUnassigned,
+        allLessonsCount = allLessonsCount ?: totalLessons
+    )
+}
+
+fun CourseLessonsResponseDto.toDomain(fallbackCourseId: Long, requestedOffset: Int): CourseLessonsPage {
+    val rawLessons = lessons ?: items ?: emptyList()
+    val mapped = rawLessons.map { dto ->
+        dto.toDomain(fallbackCourseId = fallbackCourseId, fallbackChapterId = 0L)
+    }
+    val resolvedOffset = offset ?: requestedOffset
+    val resolvedLimit = limit?.takeIf { it > 0 } ?: mapped.size
+    val resolvedHasMore = hasMore?.value ?: when {
+        nextOffset != null -> nextOffset > resolvedOffset && mapped.isNotEmpty()
+        total != null && mapped.isNotEmpty() -> (resolvedOffset + mapped.size) < total
+        else -> false
+    }
+    val resolvedNextOffset = nextOffset ?: if (resolvedHasMore) resolvedOffset + resolvedLimit.coerceAtLeast(1) else null
+    return CourseLessonsPage(
+        lessons = mapped,
+        offset = resolvedOffset,
+        total = total ?: count,
+        hasMore = resolvedHasMore,
+        nextOffset = resolvedNextOffset
+    )
+}
 
 fun EnrolledCourseDto.toDomain(): EnrolledCourse = EnrolledCourse(
     id = id,
@@ -398,18 +506,22 @@ fun EnrolledCourseDto.toDomain(): EnrolledCourse = EnrolledCourse(
     expiresAt = expiresAt?.takeIf { it.isNotBlank() }
 )
 
-fun SubjectDto.toDomain(fallbackCourseId: Long): Subject = Subject(
-    id = id,
-    courseId = courseId ?: fallbackCourseId,
-    title = title?.takeIf { it.isNotBlank() }
-        ?: name?.takeIf { it.isNotBlank() }
-        ?: "Subject #$id",
-    description = description.orEmpty(),
-    orderIndex = orderIndex ?: sortOrder ?: position ?: 0,
-    chapterCount = chapterCount,
-    lessonCount = lessonCount,
-    isPreview = false
-)
+fun SubjectDto.toDomain(fallbackCourseId: Long): Subject {
+    val mappedChapters = chapters.orEmpty().map { it.toDomain(fallbackSubjectId = id) }
+    return Subject(
+        id = id,
+        courseId = courseId ?: fallbackCourseId,
+        title = title?.takeIf { it.isNotBlank() }
+            ?: name?.takeIf { it.isNotBlank() }
+            ?: "Subject #$id",
+        description = description.orEmpty(),
+        orderIndex = orderIndex ?: sortOrder ?: position ?: 0,
+        chapterCount = chapterCount ?: chapters?.size,
+        lessonCount = lessonCount,
+        isPreview = false,
+        chapters = mappedChapters
+    )
+}
 
 fun ChapterDto.toDomain(fallbackSubjectId: Long): Chapter = Chapter(
     id = id,
@@ -498,7 +610,10 @@ fun LessonDto.toDomain(
         hasVideo = resolvedHasVideo,
         documents = synthesizedDocs,
         isPreview = false,
-        previewKey = null
+        previewKey = null,
+        subjectId = subjectId,
+        subjectTitle = subjectTitle?.takeIf { it.isNotBlank() },
+        chapterTitle = chapterTitle?.takeIf { it.isNotBlank() }
     )
 }
 

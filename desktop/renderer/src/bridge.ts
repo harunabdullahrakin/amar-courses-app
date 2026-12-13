@@ -2,8 +2,11 @@ import type {
   AppLanguage,
   AppThemeMode,
   AuthSessionSnapshot,
+  CatalogStructure,
   Chapter,
   Course,
+  CourseLessonsPage,
+  CourseStructure,
   DesktopConfigSummary,
   EnrolledCourse,
   GitHubUpdateInfo,
@@ -37,6 +40,13 @@ export interface AmarStudyDesktopApi {
   setThemeMode: (mode: AppThemeMode) => Promise<UserPreferences>;
   setLanguage: (lang: AppLanguage) => Promise<UserPreferences>;
 
+  getCatalogStructure: () => Promise<CatalogStructure>;
+  getCourseStructure: (courseId: number) => Promise<CourseStructure>;
+  getCourseLessons: (params: {
+    courseId: number;
+    offset?: number;
+    unassigned?: boolean;
+  }) => Promise<CourseLessonsPage>;
   getProviders: () => Promise<ProviderCategory[]>;
   getPublicCourses: () => Promise<Course[]>;
   getProviderCourses: (slug: string) => Promise<Course[]>;

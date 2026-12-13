@@ -12,10 +12,11 @@ const DEFAULT_STATE = {
         language: 'en'
     },
     favoriteCourseIdsByAccount: {},
-    watchProgressByAccount: {}
+    watchProgressByAccount: {},
+    cachedCatalog: null
 };
 /**
- * Stores strictly non-secret UI preferences, local course favorites, and watch progress history.
+ * Stores strictly non-secret UI preferences, local course favorites, public catalog cache, and watch progress history.
  * Session bearer tokens and offline media keys are NEVER stored here (always OS-encrypted in SecureKeyStore).
  */
 class LocalPrefsStore {
@@ -36,6 +37,22 @@ class LocalPrefsStore {
         };
         this.save();
         return this.getPreferences();
+    }
+    getCachedCatalogStructure() {
+        if (!this.state.cachedCatalog)
+            return null;
+        return {
+            ...this.state.cachedCatalog,
+            isFromOfflineCache: true
+        };
+    }
+    saveCachedCatalogStructure(catalog) {
+        this.state.cachedCatalog = {
+            providers: catalog.providers,
+            unassignedCourses: catalog.unassignedCourses,
+            isFromOfflineCache: false
+        };
+        this.save();
     }
     getFavoriteCourseIds(accountKey) {
         return [...(this.state.favoriteCourseIdsByAccount[accountKey] ?? [])];
@@ -92,7 +109,8 @@ class LocalPrefsStore {
                     language: parsed.preferences?.language ?? 'en'
                 },
                 favoriteCourseIdsByAccount: parsed.favoriteCourseIdsByAccount ?? {},
-                watchProgressByAccount: parsed.watchProgressByAccount ?? {}
+                watchProgressByAccount: parsed.watchProgressByAccount ?? {},
+                cachedCatalog: parsed.cachedCatalog ?? null
             };
         }
         catch {

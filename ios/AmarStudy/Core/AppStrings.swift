@@ -54,7 +54,17 @@ struct AppStrings {
     let seeAll: String
     let searchCoursesPlaceholder: String
     let enrolledBadge: String
+    let expiredLabel: String
     let subjectsTitle: String
+    let allLessonsTitle: String
+    let overviewTitle: String
+    let directLessonsOnly: String
+    let refreshLabel: String
+    let offlineCatalogNotice: String
+    let accessExpiredTitle: String
+    let accessExpiredHint: String
+    let otherCoursesTitle: String
+    let loadMore: String
     let chaptersTitle: String
     let lessonsTitle: String
     let watchNow: String
@@ -104,7 +114,17 @@ struct AppStrings {
                 seeAll: "See all",
                 searchCoursesPlaceholder: "Search courses...",
                 enrolledBadge: "Enrolled",
+                expiredLabel: "Expired",
                 subjectsTitle: "Subjects",
+                allLessonsTitle: "All Lessons",
+                overviewTitle: "Overview",
+                directLessonsOnly: "Course direct only",
+                refreshLabel: "Refresh",
+                offlineCatalogNotice: "Offline mode — showing saved catalog",
+                accessExpiredTitle: "Course access expired",
+                accessExpiredHint: "Your enrollment for this course has expired or is inactive. Refresh or contact support to renew access.",
+                otherCoursesTitle: "Other Courses",
+                loadMore: "Load more",
                 chaptersTitle: "Chapters",
                 lessonsTitle: "Lessons",
                 watchNow: "Watch Lesson",
@@ -152,7 +172,17 @@ struct AppStrings {
                 seeAll: "সব দেখুন",
                 searchCoursesPlaceholder: "কোর্স খুঁজুন...",
                 enrolledBadge: "এনরোল্ড",
+                expiredLabel: "মেয়াদোত্তীর্ণ",
                 subjectsTitle: "বিষয়সমূহ",
+                allLessonsTitle: "সব লেসন",
+                overviewTitle: "সংক্ষিপ্ত বিবরণ",
+                directLessonsOnly: "সরাসরি কোর্সের লেসন",
+                refreshLabel: "রিফ্রেশ",
+                offlineCatalogNotice: "অফলাইন মোড — সংরক্ষিত ক্যাটালগ দেখানো হচ্ছে",
+                accessExpiredTitle: "কোর্সের মেয়াদ শেষ হয়েছে",
+                accessExpiredHint: "এই কোর্সে আপনার এনরোলমেন্টের মেয়াদ শেষ বা নিষ্ক্রিয়। রিফ্রেশ করুন অথবা সহায়তায় যোগাযোগ করুন।",
+                otherCoursesTitle: "অন্যান্য কোর্স",
+                loadMore: "আরও দেখুন",
                 chaptersTitle: "অধ্যায়সমূহ",
                 lessonsTitle: "লেসনসমূহ",
                 watchNow: "ক্লাস দেখুন",

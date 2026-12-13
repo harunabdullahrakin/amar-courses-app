@@ -4,8 +4,11 @@ import com.example.core.common.AppResult
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.AuthSession
+import com.example.domain.model.CatalogStructure
 import com.example.domain.model.Chapter
 import com.example.domain.model.Course
+import com.example.domain.model.CourseLessonsPage
+import com.example.domain.model.CourseStructure
 import com.example.domain.model.DownloadedSheetFile
 import com.example.domain.model.EnrolledCourse
 import com.example.domain.model.HealthStatus
@@ -51,6 +54,14 @@ interface HealthRepository {
 }
 
 interface CurriculumRepository {
+    suspend fun getCatalogStructure(): AppResult<CatalogStructure>
+    suspend fun getCachedCatalogStructure(): CatalogStructure? = null
+    suspend fun getCourseStructure(courseId: Long): AppResult<CourseStructure>
+    suspend fun getCourseLessons(
+        courseId: Long,
+        offset: Int = 0,
+        unassignedOnly: Boolean = false
+    ): AppResult<CourseLessonsPage>
     suspend fun getProviders(): AppResult<List<ProviderCategory>>
     suspend fun getCourseSubjects(courseId: Long): AppResult<List<Subject>>
     suspend fun getSubjectChapters(subjectId: Long): AppResult<List<Chapter>>

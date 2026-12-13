@@ -3,9 +3,12 @@ package com.example.data.remote
 import com.example.data.model.BookmarkLessonRequestDto
 import com.example.data.model.BookmarkMutationResponseDto
 import com.example.data.model.BookmarksResponseDto
+import com.example.data.model.CatalogStructureResponseDto
 import com.example.data.model.ChaptersResponseDto
 import com.example.data.model.ContinueWatchingResponseDto
 import com.example.data.model.CourseDetailsResponseDto
+import com.example.data.model.CourseLessonsResponseDto
+import com.example.data.model.CourseStructureResponseDto
 import com.example.data.model.CoursesListResponseDto
 import com.example.data.model.GoogleAuthRequestDto
 import com.example.data.model.GoogleAuthResponseDto
@@ -51,6 +54,21 @@ interface AmarCoursesApiService {
 
     @POST("api/auth/logout")
     suspend fun logout(): Response<LogoutResponseDto>
+
+    @GET("api/catalog/structure")
+    suspend fun getCatalogStructure(): CatalogStructureResponseDto
+
+    @GET("api/courses/{courseId}/structure")
+    suspend fun getCourseStructure(
+        @Path("courseId") courseId: Long
+    ): CourseStructureResponseDto
+
+    @GET("api/courses/{courseId}/lessons")
+    suspend fun getCourseLessons(
+        @Path("courseId") courseId: Long,
+        @Query("offset") offset: Int = 0,
+        @Query("unassigned") unassigned: Int? = null
+    ): CourseLessonsResponseDto
 
     @GET("api/providers")
     suspend fun getProviders(): ProvidersResponseDto
