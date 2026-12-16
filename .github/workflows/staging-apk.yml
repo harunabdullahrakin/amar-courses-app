@@ -105,6 +105,9 @@ jobs:
           persist-credentials: false
 
       - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: brew install xcodegen
 
       - name: Generate AmarStudy Xcode project
@@ -167,6 +170,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-staging-release
+          if-no-files-found: error
           path: |
             amarstudy-staging-ios.ipa
             amarstudy-staging-ios.ipa.sha256
@@ -282,10 +286,13 @@ jobs:
           path: desktop-windows-release/*
 
   publish:
-    if: always() && github.ref == 'refs/heads/main' && (needs.build-android.result == 'success' || needs.build-ios.result == 'success' || needs.build-desktop-linux.result == 'success' || needs.build-desktop-windows.result == 'success')
-    needs: [build-android, build-ios, build-desktop-linux, build-desktop-windows]
+    if: always() && github.ref == 'refs/heads/main' && (needs.build-android.result == 'success' || needs.build-desktop-linux.result == 'success' || needs.build-desktop-windows.result == 'success')
+    needs: [build-android, build-desktop-linux, build-desktop-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    concurrency:
+      group: staging-release-${{ github.run_id }}-${{ github.run_attempt }}
+      cancel-in-progress: false
     steps:
       - name: Download Android artifact
         if: needs.build-android.result == 'success'
@@ -293,14 +300,6 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: android-staging-release
-          path: release-assets
-
-      - name: Download iOS artifact
-        if: needs.build-ios.result == 'success'
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          name: ios-staging-release
           path: release-assets
 
       - name: Download Linux desktop artifact
@@ -323,34 +322,105 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ANDROID_STATUS: ${{ needs.build-android.result }}
-          IOS_STATUS: ${{ needs.build-ios.result }}
           WINDOWS_STATUS: ${{ needs.build-desktop-windows.result }}
           LINUX_STATUS: ${{ needs.build-desktop-linux.result }}
         run: |
           shopt -s nullglob
           assets=(release-assets/*)
           if [ ${#assets[@]} -eq 0 ]; then
-            echo "No release assets were produced by any platform build."
+            echo "No release assets were produced by Android or Desktop builds."
             exit 1
           fi
           tag="staging-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          ios_status="building separately — will attach if build succeeds"
+          release_exists=false
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            release_exists=true
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx 'amarstudy-staging-ios.ipa'; then
+              ios_status="success"
+            fi
+          fi
           {
             echo "Staging builds from ${GITHUB_SHA}."
             echo ""
             echo "- **Android (${ANDROID_STATUS}):** Install \`amar-courses-staging.apk\` to test against the staging API."
-            echo "- **iOS (${IOS_STATUS}):** Install \`amarstudy-staging-ios.ipa\` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing."
+            echo "- **iOS (${ios_status}):** Install \`amarstudy-staging-ios.ipa\` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing."
             echo "- **Windows x64 (${WINDOWS_STATUS}):** Run \`amarstudy-desktop-windows-x64-*.exe\` installer."
             echo "- **Linux x64 (${LINUX_STATUS}):** Run \`amarstudy-desktop-linux-x64-*.AppImage\` (\`chmod +x\`) or install the \`.deb\` package."
           } > release-notes.md
-          gh release create "$tag" \
-            "${assets[@]}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "AmarStudy Staging ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
-            --notes-file release-notes.md \
-            --prerelease \
-            --latest=false
+          if [ "$release_exists" = "true" ]; then
+            gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+          else
+            gh release create "$tag" \
+              "${assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "AmarStudy Staging ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
+              --notes-file release-notes.md \
+              --prerelease \
+              --latest=false
+          fi
 
+  publish-ios:
+    if: github.ref == 'refs/heads/main' && needs.build-ios.result == 'success'
+    needs: [build-ios]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: staging-release-${{ github.run_id }}-${{ github.run_attempt }}
+      cancel-in-progress: false
+    steps:
+      - name: Download iOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-staging-release
+          path: release-assets
+
+      - name: Attach iOS artifact to GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          assets=(release-assets/*)
+          if [ ${#assets[@]} -eq 0 ]; then
+            echo "No iOS release assets were found."
+            exit 1
+          fi
+          tag="staging-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body -q .body > current-notes.md
+            python3 - <<'PY'
+          import pathlib, re
+          body = pathlib.Path("current-notes.md").read_text(encoding="utf-8")
+          ios_line = "- **iOS (success):** Install `amarstudy-staging-ios.ipa` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing."
+          pattern = re.compile(r"^- \*\*iOS \([^)]*\):\*\*.*$", re.MULTILINE)
+          if pattern.search(body):
+              updated = pattern.sub(ios_line, body, count=1)
+          else:
+              updated = body.rstrip() + "\n" + ios_line + "\n"
+          pathlib.Path("release-notes.md").write_text(updated, encoding="utf-8")
+          PY
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+          else
+            {
+              echo "Staging builds from ${GITHUB_SHA}."
+              echo ""
+              echo "- **Android (not attached):** No Android artifact attached."
+              echo "- **iOS (success):** Install \`amarstudy-staging-ios.ipa\` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing."
+              echo "- **Windows x64 (not attached):** No Windows artifact attached."
+              echo "- **Linux x64 (not attached):** No Linux artifact attached."
+            } > release-notes.md
+            gh release create "$tag" \
+              "${assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "AmarStudy Staging ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
+              --notes-file release-notes.md \
+              --prerelease \
+              --latest=false
+          fi
 
   refresh-download-site:
     needs: publish
@@ -379,5 +449,35 @@ jobs:
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git add release-index.json
           git commit -m "Update AmarStudy download links"
+          git push origin HEAD:gh-pages
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" >/dev/null
+
+  refresh-download-site-ios:
+    needs: publish-ios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pages: write
+    concurrency:
+      group: amarstudy-pages-index
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+      - name: Refresh the download-site fallback after iOS upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" |
+            jq -c '[.[] | {tag_name,draft,prerelease,published_at,assets:[.assets[] | {name,browser_download_url,size,state}]}]' > release-index.json
+          if git diff --quiet -- release-index.json; then
+            exit 0
+          fi
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add release-index.json
+          git commit -m "Update AmarStudy download links with iOS"
           git push origin HEAD:gh-pages
           gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" >/dev/null
