@@ -1,12 +1,13 @@
 import { BookOpen, ClipboardCheck, HardDriveDownload, Play, RefreshCw, Search, Sparkles, WifiOff } from 'lucide-react';
 import React from 'react';
-import type { Course, EnrolledCourse, ProviderCategory, User, WatchProgress } from '../../../electron/types';
+import type { AppLanguage, Course, EnrolledCourse, ProviderCategory, User, WatchProgress } from '../../../electron/types';
 import type { DesktopStrings } from '../i18n/strings';
 import { UNASSIGNED_PROVIDER_SLUG } from './CatalogView';
 import { formatCoursePrice, formatDurationMs, isEnrollmentExpired } from './utils';
 
 interface HomeViewProps {
   strings: DesktopStrings;
+  language?: AppLanguage;
   user: User | null;
   searchQuery: string;
   onSearchChange: (q: string) => void;
@@ -26,6 +27,7 @@ interface HomeViewProps {
 
 export const HomeView: React.FC<HomeViewProps> = ({
   strings,
+  language = 'en',
   user,
   searchQuery,
   onSearchChange,
@@ -185,17 +187,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <section>
           <h2 style={{ margin: '0 0 12px', fontSize: 18 }}>{strings.categories}</h2>
           <div className="chip-row">
-            {filteredProviders.map((provider) => (
-              <button
-                key={provider.slug}
-                type="button"
-                className="chip"
-                onClick={() => onOpenProvider(provider.slug)}
-              >
-                {provider.name}
-                {provider.courseCount !== null ? ` (${provider.courseCount})` : ''}
-              </button>
-            ))}
+            {filteredProviders.map((provider) => {
+              const label = (language === 'bn' && provider.banglaName) || provider.name;
+              return (
+                <button
+                  key={provider.slug}
+                  type="button"
+                  className="chip"
+                  onClick={() => onOpenProvider(provider.slug)}
+                >
+                  {label}
+                  {provider.courseCount !== null ? ` (${provider.courseCount})` : ''}
+                </button>
+              );
+            })}
             {unassignedCourses.length > 0 && (
               <button
                 type="button"

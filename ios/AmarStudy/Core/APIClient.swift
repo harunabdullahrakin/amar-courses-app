@@ -203,6 +203,47 @@ final class APIClient {
         return dto.toDomain()
     }
 
+    func fetchUnifiedCatalogStructure() async throws -> CatalogStructure {
+        do {
+            let providers = try await fetchProviders()
+            if providers.isEmpty {
+                return try await fetchCatalogStructure()
+            }
+            let coursesByIndex: [Int: [Course]] = await withTaskGroup(of: (Int, [Course]).self) { group in
+                for (idx, provider) in providers.enumerated() {
+                    group.addTask { [weak self] in
+                        guard let self else { return (idx, provider.courses) }
+                        let fetched = (try? await self.fetchProviderCourses(slug: provider.slug)) ?? provider.courses
+                        return (idx, fetched)
+                    }
+                }
+                var map: [Int: [Course]] = [:]
+                for await (idx, courses) in group {
+                    map[idx] = courses
+                }
+                return map
+            }
+
+            let hydratedProviders: [ProviderCategory] = providers.enumerated().map { idx, provider in
+                let courses = coursesByIndex[idx] ?? provider.courses
+                return ProviderCategory(
+                    id: provider.id,
+                    slug: provider.slug,
+                    name: provider.name,
+                    banglaName: provider.banglaName,
+                    tagline: provider.tagline,
+                    logoUrl: provider.logoUrl,
+                    courseCount: provider.courseCount ?? courses.count,
+                    sortOrder: provider.sortOrder,
+                    courses: courses
+                )
+            }
+            return CatalogStructure(providers: hydratedProviders, unassignedCourses: [], isFromOfflineCache: false)
+        } catch {
+            return try await fetchCatalogStructure()
+        }
+    }
+
     func fetchProviders() async throws -> [ProviderCategory] {
         let req = buildRequest(path: "api/providers", attachAuth: false)
         let dto: ProvidersResponseDTO = try await perform(req)
@@ -267,9 +308,14 @@ final class APIClient {
     }
 
     func fetchChapters(subjectId: Int64) async throws -> [Chapter] {
+        let result = try await fetchSubjectOutline(subjectId: subjectId)
+        return result.chapters
+    }
+
+    func fetchSubjectOutline(subjectId: Int64) async throws -> SubjectOutlineResult {
         let req = buildRequest(path: "api/subjects/\(subjectId)/chapters", attachAuth: true)
         let dto: ChaptersResponseDTO = try await perform(req)
-        return (dto.chapters ?? []).compactMap { $0.toDomain(fallbackSubjectId: subjectId) }
+        return dto.toOutlineResult(fallbackSubjectId: subjectId)
     }
 
     func fetchLessons(chapterId: Int64, courseId: Int64) async throws -> [VideoLesson] {
@@ -281,7 +327,12 @@ final class APIClient {
     func fetchLessonDetail(lessonId: Int64, chapterId: Int64, courseId: Int64) async throws -> (VideoLesson, Bool) {
         let req = buildRequest(path: "api/lessons/\(lessonId)", attachAuth: true)
         let dto: LessonDetailResponseDTO = try await perform(req)
-        guard let lesson = dto.lesson?.toDomain(fallbackChapterId: chapterId, fallbackCourseId: courseId) else {
+        let topLevelNext = dto.nextLesson?.toDomain(fallbackCourseId: courseId)
+        guard let lesson = dto.lesson?.toDomain(
+            fallbackChapterId: chapterId,
+            fallbackCourseId: courseId,
+            nextLessonOverride: topLevelNext
+        ) else {
             throw APIError.invalidResponse("Lesson details unavailable.")
         }
         return (lesson, dto.isBookmarked?.value ?? false)
@@ -408,7 +459,7 @@ final class APIClient {
             let headerRetry = http.value(forHTTPHeaderField: "Retry-After")
                 .flatMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 .map { Int($0.rounded()) }
-            let retryAfter = min(max(headerRetry ?? body?.retryAfterSeconds ?? 3, 1), 30)
+            let retryAfter = min(max(headerRetry ?? body?.resolvedRetryAfterSeconds ?? 3, 1), 30)
             let phase = body?.phase?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let message: String
             switch phase {

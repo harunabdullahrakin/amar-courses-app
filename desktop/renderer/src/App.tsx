@@ -452,7 +452,7 @@ export const App: React.FC = () => {
         </header>
 
         <main className="main-scroll">
-          {playerRoute ? (
+          {playerRoute && (
             <VideoPlayerView
               lessonId={playerRoute.lessonId}
               courseId={playerRoute.courseId}
@@ -465,46 +465,63 @@ export const App: React.FC = () => {
               offlineSupported={Boolean(config?.secureStorage.available)}
               onToggleBookmark={(id) => void handleToggleBookmark(id)}
               onEnqueueDownload={(params) => void handleEnqueueDownload(params)}
+              onOpenNextLesson={(next, nextCourseTitle) =>
+                setPlayerRoute({
+                  lessonId: next.id,
+                  courseId: next.courseId ?? playerRoute.courseId,
+                  lessonTitle: next.title,
+                  courseTitle: nextCourseTitle,
+                  initialPositionMs: 0
+                })
+              }
               onBack={() => {
                 setPlayerRoute(null);
                 void bridge.getContinueWatching().then(setContinueWatching).catch(() => {});
               }}
             />
-          ) : selectedCourseId !== null ? (
-            <CourseDetailView
-              courseId={selectedCourseId}
-              fallbackCourse={publicCourses.find((c) => c.id === selectedCourseId) ?? null}
-              enrolledCourse={enrolledCourses.find((c) => c.id === selectedCourseId) ?? null}
-              strings={strings}
-              isFavorite={favoriteCourseIds.includes(selectedCourseId)}
-              bookmarkedLessonIds={bookmarkedLessonIds}
-              downloadsByLessonId={downloadsByLessonId}
-              offlineSupported={Boolean(config?.secureStorage.available)}
-              offlineDisabledReason={config?.secureStorage.reason ?? null}
-              onToggleFavorite={(id) => void handleToggleFavorite(id)}
-              onToggleBookmark={(id) => void handleToggleBookmark(id)}
-              onBack={() => setSelectedCourseId(null)}
-              onPlayLesson={(lesson: VideoLesson, courseTitle: string) =>
-                setPlayerRoute({
-                  lessonId: lesson.id,
-                  courseId: lesson.courseId,
-                  lessonTitle: lesson.title,
-                  courseTitle,
-                  initialPositionMs: 0
-                })
-              }
-              onEnqueueDownload={(lesson: VideoLesson, courseTitle: string) =>
-                void handleEnqueueDownload({
-                  lessonId: lesson.id,
-                  courseId: lesson.courseId,
-                  courseTitle,
-                  lessonTitle: lesson.title
-                })
-              }
-            />
-          ) : activeTab === 'home' ? (
+          )}
+
+          {selectedCourseId !== null && (
+            <div style={playerRoute ? { display: 'none' } : undefined} aria-hidden={Boolean(playerRoute)}>
+              <CourseDetailView
+                courseId={selectedCourseId}
+                fallbackCourse={publicCourses.find((c) => c.id === selectedCourseId) ?? null}
+                enrolledCourse={enrolledCourses.find((c) => c.id === selectedCourseId) ?? null}
+                strings={strings}
+                isFavorite={favoriteCourseIds.includes(selectedCourseId)}
+                bookmarkedLessonIds={bookmarkedLessonIds}
+                downloadsByLessonId={downloadsByLessonId}
+                offlineSupported={Boolean(config?.secureStorage.available)}
+                offlineDisabledReason={config?.secureStorage.reason ?? null}
+                onToggleFavorite={(id) => void handleToggleFavorite(id)}
+                onToggleBookmark={(id) => void handleToggleBookmark(id)}
+                onBack={() => setSelectedCourseId(null)}
+                onPlayLesson={(lesson: VideoLesson, courseTitle: string) =>
+                  setPlayerRoute({
+                    lessonId: lesson.id,
+                    courseId: lesson.courseId,
+                    lessonTitle: lesson.title,
+                    courseTitle,
+                    initialPositionMs: 0
+                  })
+                }
+                onEnqueueDownload={(lesson: VideoLesson, courseTitle: string) =>
+                  void handleEnqueueDownload({
+                    lessonId: lesson.id,
+                    courseId: lesson.courseId,
+                    courseTitle,
+                    lessonTitle: lesson.title
+                  })
+                }
+              />
+            </div>
+          )}
+
+          {!playerRoute && selectedCourseId === null && (
+            activeTab === 'home' ? (
             <HomeView
               strings={strings}
+              language={prefs.language}
               user={session.user}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
@@ -534,6 +551,7 @@ export const App: React.FC = () => {
             <CatalogView
               mode={activeTab}
               strings={strings}
+              language={prefs.language}
               providers={providers}
               unassignedCourses={unassignedCourses}
               isOfflineCatalog={isOfflineCatalog}
@@ -630,7 +648,7 @@ export const App: React.FC = () => {
                 setActiveTab('home');
               }}
             />
-          )}
+          ))}
         </main>
       </div>
 

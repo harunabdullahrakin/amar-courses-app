@@ -1,7 +1,9 @@
 package com.example.feature.coursedetails
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +29,9 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -80,8 +86,11 @@ import com.example.domain.model.OfflineDownloadStatus
 import com.example.domain.model.OfflineEligibility
 import com.example.domain.model.SheetDownloadPhase
 import com.example.domain.model.SheetDownloadState
+import com.example.domain.model.SubjectTreeNode
 import com.example.domain.model.User
 import com.example.domain.model.VideoLesson
+import com.example.domain.model.buildSubjectContentTree
+import com.example.domain.model.filterSubjectTree
 import com.example.domain.model.lessonSheetStateKey
 import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.CurriculumRepository
@@ -108,10 +117,23 @@ data class ChaptersUiState(
     val isRefreshing: Boolean = false,
     val subjectTitleOverride: String? = null,
     val chapters: List<Chapter> = emptyList(),
+    val subjectTree: List<SubjectTreeNode> = emptyList(),
+    val folderStack: List<SubjectTreeNode.Folder> = emptyList(),
+    val collapsedFolderKeys: Set<String> = emptySet(),
+    val expandedChapterIds: Set<Long> = emptySet(),
+    val chapterLessons: Map<Long, List<VideoLesson>> = emptyMap(),
+    val loadingChapterIds: Set<Long> = emptySet(),
+    val chapterErrors: Map<Long, String> = emptyMap(),
     val isAccessExpired: Boolean = false,
     val errorMessage: String? = null,
     val errorKind: ErrorKind = ErrorKind.UNKNOWN
-)
+) {
+    val visibleNodes: List<SubjectTreeNode>
+        get() = folderStack.lastOrNull()?.children ?: subjectTree
+
+    val currentFolderTitle: String?
+        get() = folderStack.lastOrNull()?.name
+}
 
 data class LessonsUiState(
     val isLoading: Boolean = true,
@@ -207,11 +229,11 @@ class CurriculumBrowserViewModel @Inject constructor(
 
     fun loadChapters(courseId: Long, subjectId: Long, isRefresh: Boolean = false) {
         viewModelScope.launch {
-            val hasChapters = _chaptersState.value.chapters.isNotEmpty()
+            val hasTree = _chaptersState.value.subjectTree.isNotEmpty() || _chaptersState.value.chapters.isNotEmpty()
             _chaptersState.update {
                 it.copy(
-                    isLoading = !isRefresh && !hasChapters,
-                    isRefreshing = isRefresh || hasChapters,
+                    isLoading = !isRefresh && !hasTree,
+                    isRefreshing = isRefresh || hasTree,
                     errorMessage = null
                 )
             }
@@ -219,45 +241,192 @@ class CurriculumBrowserViewModel @Inject constructor(
                 when (val result = getCourseStructureUseCase(courseId)) {
                     is AppResult.Success -> {
                         val matchedSubject = result.data.subjects.firstOrNull { it.id == subjectId }
-                        val resolvedChapters = when {
+                        var resolvedChapters = when {
                             matchedSubject != null -> matchedSubject.chapters
                             subjectId <= 0L -> result.data.directChapters
                             else -> emptyList()
                         }
-                        _chaptersState.value = ChaptersUiState(
-                            isLoading = false,
-                            isRefreshing = false,
-                            subjectTitleOverride = matchedSubject?.title,
-                            chapters = resolvedChapters,
-                            isAccessExpired = false
+                        var tree: List<SubjectTreeNode> = when {
+                            matchedSubject != null && matchedSubject.hasOutline -> {
+                                // Authoritative outline (including explicit empty []).
+                                matchedSubject.resolvedContentTree(includeUnpublished = false)
+                            }
+                            matchedSubject != null && matchedSubject.chapters.isNotEmpty() -> {
+                                matchedSubject.resolvedContentTree(includeUnpublished = false)
+                            }
+                            matchedSubject != null || subjectId > 0L -> {
+                                when (val separateResult = curriculumRepository.getSubjectOutline(subjectId)) {
+                                    is AppResult.Success -> {
+                                        resolvedChapters = separateResult.data.chapters
+                                        filterSubjectTree(separateResult.data.tree, includeUnpublished = false)
+                                    }
+                                    is AppResult.Error -> emptyList()
+                                }
+                            }
+                            else -> {
+                                val rawDirect = if (result.data.hasDirectOutline) {
+                                    result.data.directOutline
+                                } else {
+                                    buildSubjectContentTree(result.data.directChapters)
+                                }
+                                filterSubjectTree(rawDirect, includeUnpublished = false)
+                            }
+                        }
+
+                        val reconciledStack = reconcileFolderStack(
+                            newTree = tree,
+                            previousStack = _chaptersState.value.folderStack
                         )
+                        _chaptersState.update { prev ->
+                            prev.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                subjectTitleOverride = matchedSubject?.title ?: prev.subjectTitleOverride,
+                                chapters = resolvedChapters,
+                                subjectTree = tree,
+                                folderStack = reconciledStack,
+                                chapterLessons = if (isRefresh) emptyMap() else prev.chapterLessons,
+                                isAccessExpired = false,
+                                errorMessage = null
+                            )
+                        }
                     }
                     is AppResult.Error -> {
-                        _chaptersState.value = ChaptersUiState(
-                            isLoading = false,
-                            isRefreshing = false,
-                            isAccessExpired = result.kind == ErrorKind.FORBIDDEN,
-                            errorMessage = result.message,
-                            errorKind = result.kind
-                        )
+                        _chaptersState.update { prev ->
+                            prev.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                isAccessExpired = result.kind == ErrorKind.FORBIDDEN,
+                                errorMessage = result.message,
+                                errorKind = result.kind
+                            )
+                        }
                     }
                 }
             } else {
-                when (val result = curriculumRepository.getSubjectChapters(subjectId)) {
+                when (val result = curriculumRepository.getSubjectOutline(subjectId)) {
                     is AppResult.Success -> {
-                        _chaptersState.value = ChaptersUiState(
-                            isLoading = false,
-                            isRefreshing = false,
-                            chapters = result.data
+                        val tree = filterSubjectTree(result.data.tree, includeUnpublished = false)
+                        val reconciledStack = reconcileFolderStack(
+                            newTree = tree,
+                            previousStack = _chaptersState.value.folderStack
                         )
+                        _chaptersState.update { prev ->
+                            prev.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                chapters = result.data.chapters,
+                                subjectTree = tree,
+                                folderStack = reconciledStack,
+                                errorMessage = null
+                            )
+                        }
                     }
                     is AppResult.Error -> {
-                        _chaptersState.value = ChaptersUiState(
-                            isLoading = false,
-                            isRefreshing = false,
-                            isAccessExpired = result.kind == ErrorKind.FORBIDDEN,
-                            errorMessage = result.message,
-                            errorKind = result.kind
+                        _chaptersState.update { prev ->
+                            prev.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                isAccessExpired = result.kind == ErrorKind.FORBIDDEN,
+                                errorMessage = result.message,
+                                errorKind = result.kind
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun reconcileFolderStack(
+        newTree: List<SubjectTreeNode>,
+        previousStack: List<SubjectTreeNode.Folder>
+    ): List<SubjectTreeNode.Folder> {
+        if (previousStack.isEmpty()) return emptyList()
+        val reconciled = mutableListOf<SubjectTreeNode.Folder>()
+        var currentNodes = newTree
+        for (prevFolder in previousStack) {
+            val match = currentNodes.filterIsInstance<SubjectTreeNode.Folder>()
+                .firstOrNull { it.pathKey == prevFolder.pathKey || it.name == prevFolder.name }
+                ?: break
+            reconciled += match
+            currentNodes = match.children
+        }
+        return reconciled
+    }
+
+    fun openFolder(folder: SubjectTreeNode.Folder) {
+        _chaptersState.update { prev ->
+            prev.copy(folderStack = prev.folderStack + folder)
+        }
+    }
+
+    fun popFolder() {
+        _chaptersState.update { prev ->
+            if (prev.folderStack.isEmpty()) prev
+            else prev.copy(folderStack = prev.folderStack.dropLast(1))
+        }
+    }
+
+    fun navigateToFolderLevel(levelCount: Int) {
+        _chaptersState.update { prev ->
+            prev.copy(folderStack = prev.folderStack.take(levelCount.coerceAtLeast(0)))
+        }
+    }
+
+    fun toggleFolderExpanded(pathKey: String) {
+        _chaptersState.update { prev ->
+            val nextCollapsed = if (pathKey in prev.collapsedFolderKeys) {
+                prev.collapsedFolderKeys - pathKey
+            } else {
+                prev.collapsedFolderKeys + pathKey
+            }
+            prev.copy(collapsedFolderKeys = nextCollapsed)
+        }
+    }
+
+    fun toggleChapterExpanded(chapterId: Long, courseId: Long) {
+        val current = _chaptersState.value
+        if (chapterId in current.expandedChapterIds) {
+            _chaptersState.update { it.copy(expandedChapterIds = it.expandedChapterIds - chapterId) }
+        } else {
+            _chaptersState.update { it.copy(expandedChapterIds = it.expandedChapterIds + chapterId) }
+            if (chapterId !in current.chapterLessons && chapterId !in current.loadingChapterIds) {
+                fetchLessonsForChapter(chapterId, courseId, forceRefresh = false)
+            }
+        }
+    }
+
+    fun retryChapterLessons(chapterId: Long, courseId: Long) {
+        fetchLessonsForChapter(chapterId, courseId, forceRefresh = true)
+    }
+
+    private fun fetchLessonsForChapter(chapterId: Long, courseId: Long, forceRefresh: Boolean) {
+        val current = _chaptersState.value
+        if (!forceRefresh && chapterId in current.chapterLessons) return
+        viewModelScope.launch {
+            _chaptersState.update { prev ->
+                prev.copy(
+                    loadingChapterIds = prev.loadingChapterIds + chapterId,
+                    chapterErrors = prev.chapterErrors - chapterId
+                )
+            }
+            lessonBookmarkRepository.refreshLessonBookmarks()
+            when (val result = curriculumRepository.getChapterLessons(chapterId, courseId)) {
+                is AppResult.Success -> {
+                    _chaptersState.update { prev ->
+                        prev.copy(
+                            loadingChapterIds = prev.loadingChapterIds - chapterId,
+                            chapterLessons = prev.chapterLessons + (chapterId to result.data),
+                            chapterErrors = prev.chapterErrors - chapterId
+                        )
+                    }
+                }
+                is AppResult.Error -> {
+                    _chaptersState.update { prev ->
+                        prev.copy(
+                            loadingChapterIds = prev.loadingChapterIds - chapterId,
+                            chapterErrors = prev.chapterErrors + (chapterId to result.message)
                         )
                     }
                 }
@@ -528,13 +697,28 @@ fun SubjectDetailsScreen(
     courseTitle: String,
     onNavigateBack: () -> Unit,
     onChapterClick: (courseId: Long, subjectId: Long, chapterId: Long, chapterTitle: String, courseTitle: String) -> Unit,
+    onLessonClick: (lessonId: Long, courseId: Long, chapterId: Long, courseTitle: String) -> Unit = { _, _, _, _ -> },
+    onPlayLesson: (lessonId: Long, courseId: Long, lessonTitle: String, courseTitle: String) -> Unit = { _, _, _, _ -> },
     viewModel: CurriculumBrowserViewModel = hiltViewModel()
 ) {
     val state by viewModel.chaptersState.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
+    val resolvedSubjectTitle = state.subjectTitleOverride ?: subjectTitle.ifBlank { "Subject" }
 
     LaunchedEffect(courseId, subjectId) {
         viewModel.loadChapters(courseId = courseId, subjectId = subjectId)
+    }
+
+    BackHandler(enabled = state.folderStack.isNotEmpty()) {
+        viewModel.popFolder()
+    }
+
+    val handleTopBarBack: () -> Unit = {
+        if (state.folderStack.isNotEmpty()) {
+            viewModel.popFolder()
+        } else {
+            onNavigateBack()
+        }
     }
 
     Scaffold(
@@ -542,14 +726,21 @@ fun SubjectDetailsScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = state.subjectTitleOverride ?: subjectTitle.ifBlank { "Subject" },
+                        text = state.currentFolderTitle ?: resolvedSubjectTitle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("subject_back_button")) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Navigate back")
+                    IconButton(onClick = handleTopBarBack, modifier = Modifier.testTag("subject_back_button")) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = if (state.folderStack.isNotEmpty()) {
+                                "Navigate back"
+                            } else {
+                                "Back to all subjects"
+                            }
+                        )
                     }
                 },
                 actions = {
@@ -592,39 +783,81 @@ fun SubjectDetailsScreen(
                         )
                     }
                 }
-                state.chapters.isEmpty() -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
+                state.visibleNodes.isEmpty() -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        EmptyStateView(
-                            icon = Icons.Rounded.FolderOpen,
-                            title = "No chapters available",
-                            subtitle = "Chapters will appear here once published and accessible for your enrollment.",
-                            actionLabel = strings.refreshLabel,
-                            onActionClick = { viewModel.loadChapters(courseId = courseId, subjectId = subjectId, isRefresh = true) }
+                        SubjectBreadcrumbRow(
+                            subjectTitle = resolvedSubjectTitle,
+                            folderStack = state.folderStack,
+                            onAllSubjectsClick = onNavigateBack,
+                            onSubjectRootClick = { viewModel.navigateToFolderLevel(0) },
+                            onFolderLevelClick = { level -> viewModel.navigateToFolderLevel(level) },
+                            onBackOneLevel = handleTopBarBack
                         )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            EmptyStateView(
+                                icon = Icons.Rounded.FolderOpen,
+                                title = "No topics or groups published yet",
+                                subtitle = "Chapters and class groups will appear here once published.",
+                                actionLabel = strings.refreshLabel,
+                                onActionClick = { viewModel.loadChapters(courseId = courseId, subjectId = subjectId, isRefresh = true) }
+                            )
+                        }
                     }
                 }
                 else -> {
+                    val nodes = state.visibleNodes
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        item(key = "chapters_step_header") {
-                            SectionHeader(
-                                title = "Step 2 • Select a Chapter",
-                                modifier = Modifier.testTag("chapters_step_header")
+                        item(key = "breadcrumb_nav_row") {
+                            SubjectBreadcrumbRow(
+                                subjectTitle = resolvedSubjectTitle,
+                                folderStack = state.folderStack,
+                                onAllSubjectsClick = onNavigateBack,
+                                onSubjectRootClick = { viewModel.navigateToFolderLevel(0) },
+                                onFolderLevelClick = { level -> viewModel.navigateToFolderLevel(level) },
+                                onBackOneLevel = handleTopBarBack
                             )
                         }
-                        items(state.chapters, key = { it.id }) { chapter ->
-                            ChapterCard(
-                                chapter = chapter,
-                                onClick = {
-                                    onChapterClick(courseId, subjectId, chapter.id, chapter.title, courseTitle)
+
+                        items(
+                            items = nodes,
+                            key = { node ->
+                                when (node) {
+                                    is SubjectTreeNode.Folder -> "folder_${node.pathKey}"
+                                    is SubjectTreeNode.ChapterItem -> "chapter_${node.chapter.id}"
                                 }
-                            )
+                            }
+                        ) { node ->
+                            when (node) {
+                                is SubjectTreeNode.Folder -> {
+                                    OutlineFolderCard(
+                                        folder = node,
+                                        onClick = { viewModel.openFolder(node) }
+                                    )
+                                }
+                                is SubjectTreeNode.ChapterItem -> {
+                                    val chapter = node.chapter
+                                    OutlineChapterGroupCard(
+                                        chapter = chapter,
+                                        onClick = {
+                                            onChapterClick(courseId, subjectId, chapter.id, chapter.title, courseTitle)
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -634,7 +867,215 @@ fun SubjectDetailsScreen(
 }
 
 @Composable
-private fun ChapterCard(
+private fun SubjectBreadcrumbRow(
+    subjectTitle: String,
+    folderStack: List<SubjectTreeNode.Folder>,
+    onAllSubjectsClick: () -> Unit,
+    onSubjectRootClick: () -> Unit,
+    onFolderLevelClick: (Int) -> Unit,
+    onBackOneLevel: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedButton(
+                onClick = onAllSubjectsClick,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("back_to_all_subjects_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("All Subjects")
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (folderStack.isEmpty()) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                modifier = Modifier
+                    .height(48.dp)
+                    .clickable(onClick = onSubjectRootClick)
+                    .testTag("breadcrumb_subject_root")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                ) {
+                    Text(
+                        text = subjectTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (folderStack.isEmpty()) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            folderStack.forEachIndexed { idx, folder ->
+                val isLast = idx == folderStack.lastIndex
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isLast) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clickable(enabled = !isLast) { onFolderLevelClick(idx + 1) }
+                        .testTag("breadcrumb_folder_$idx")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Text(
+                            text = folder.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isLast) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        if (folderStack.isNotEmpty()) {
+            val parentName = if (folderStack.size == 1) {
+                subjectTitle
+            } else {
+                folderStack[folderStack.size - 2].name
+            }
+            OutlinedButton(
+                onClick = onBackOneLevel,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("back_to_parent_folder_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Back to $parentName",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutlineFolderCard(
+    folder: SubjectTreeNode.Folder,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("folder_card_${folder.pathKey}")
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                modifier = Modifier.size(44.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.FolderOpen,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val meta = buildList {
+                    if (folder.children.isNotEmpty()) {
+                        val hasNestedFolders = folder.children.any { it is SubjectTreeNode.Folder }
+                        val itemUnit = if (hasNestedFolders) {
+                            if (folder.children.size == 1) "item" else "items"
+                        } else {
+                            if (folder.children.size == 1) "group" else "groups"
+                        }
+                        add("${folder.children.size} $itemUnit")
+                    }
+                    folder.totalLessonCount?.let { count ->
+                        add("$count ${if (count == 1) "lesson" else "lessons"}")
+                    }
+                }.joinToString(" • ")
+                if (meta.isNotBlank()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = "Open ${folder.name}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun OutlineChapterGroupCard(
     chapter: Chapter,
     onClick: () -> Unit
 ) {
@@ -648,18 +1089,20 @@ private fun ChapterCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
-                modifier = Modifier.size(46.dp),
+                modifier = Modifier.size(44.dp),
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.FolderOpen,
+                        imageVector = Icons.Rounded.VideoLibrary,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.secondary
                     )
@@ -685,7 +1128,7 @@ private fun ChapterCard(
                 }
                 chapter.lessonCount?.let { count ->
                     Text(
-                        text = "$count lesson${if (count == 1) "" else "s"}",
+                        text = "$count ${if (count == 1) "lesson" else "lessons"}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -693,12 +1136,13 @@ private fun ChapterCard(
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
+                contentDescription = "Open ${chapter.title} lessons",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -799,7 +1243,7 @@ fun ChapterDetailsScreen(
                     ) {
                         item(key = "lessons_header") {
                             SectionHeader(
-                                title = "Step 3 • Classes (${state.lessons.size})",
+                                title = "Classes (${state.lessons.size})",
                                 modifier = Modifier.testTag("lessons_step_header")
                             )
                         }
@@ -849,7 +1293,7 @@ internal fun VideoLessonRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("lesson_row_${lesson.id}")
-            .clickable(onClick = onClick),
+            .clickable(onClick = if (lesson.isPlayableVideo) onPlayClick else onClick),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -857,7 +1301,7 @@ internal fun VideoLessonRow(
         Row(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             androidx.compose.material3.FilledTonalIconButton(
                 onClick = if (lesson.isPlayableVideo) onPlayClick else onClick,
@@ -907,6 +1351,16 @@ internal fun VideoLessonRow(
                     text = meta,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onClick,
+                modifier = Modifier.testTag("lesson_materials_button_${lesson.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Description,
+                    contentDescription = "Lecture sheets and details",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             IconButton(

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Bookmark,
   BookmarkCheck,
+  ChevronRight,
   Download,
   Loader2,
   Maximize,
@@ -17,7 +18,12 @@ import {
   VolumeX
 } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { OfflineDownloadItem, OfflineEligibility, PlaybackMedia } from '../../../electron/types';
+import type {
+  NextLessonRef,
+  OfflineDownloadItem,
+  OfflineEligibility,
+  PlaybackMedia
+} from '../../../electron/types';
 import { getBridge } from '../bridge';
 import { formatDurationMs } from './utils';
 
@@ -38,6 +44,7 @@ interface VideoPlayerViewProps {
     courseTitle: string;
     lessonTitle: string;
   }) => void;
+  onOpenNextLesson?: (next: NextLessonRef, courseTitle: string) => void;
   onBack: () => void;
 }
 
@@ -53,13 +60,21 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   offlineSupported,
   onToggleBookmark,
   onEnqueueDownload,
+  onOpenNextLesson,
   onBack
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const generationRef = useRef(0);
   const lastSavedSecRef = useRef(-1);
+  const resumePositionMsRef = useRef(initialPositionMs);
+  const userPausedRef = useRef(false);
+  const autoStartAttemptedRef = useRef(false);
+  const activeStreamUrlRef = useRef<string | null>(null);
+  const activeProxyUrlRef = useRef<string | null>(null);
 
+  const [displayTitle, setDisplayTitle] = useState(lessonTitle);
+  const [nextLesson, setNextLesson] = useState<NextLessonRef | null>(null);
   const [proxyUrl, setProxyUrl] = useState<string | null>(null);
   const [media, setMedia] = useState<PlaybackMedia | null>(null);
   const [preparingState, setPreparingState] = useState<{
@@ -70,8 +85,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [eligibility, setEligibility] = useState<OfflineEligibility | null>(null);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
 
-  // Instant optimistic transport state (mirrors Android/iOS fix so Play button never lags)
   const [wantsToPlay, setWantsToPlay] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
@@ -92,7 +107,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           lessonId,
           previewKey: null,
           courseId,
-          lessonTitle,
+          lessonTitle: displayTitle,
           courseTitle,
           positionMs: Math.round(posSec * 1000),
           durationMs: Math.round(durSec * 1000),
@@ -100,20 +115,23 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         })
         .catch(() => {});
     },
-    [lessonId, courseId, lessonTitle, courseTitle]
+    [lessonId, courseId, displayTitle, courseTitle]
   );
 
   const authorize = useCallback(
-    async (preferOffline = true) => {
+    async (preferOffline = true, silentRenewal = false) => {
       const gen = ++generationRef.current;
-      setLoading(true);
-      setErrorMessage(null);
-      setPreparingState(null);
+      if (!silentRenewal) {
+        setLoading(true);
+        setErrorMessage(null);
+        setPreparingState(null);
+        setAutoplayBlocked(false);
+      }
 
       try {
         const result = await getBridge().authorizeLessonPlayback({
           lessonId,
-          lessonTitle,
+          lessonTitle: displayTitle,
           courseTitle,
           generation: gen,
           preferOffline
@@ -121,7 +139,25 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         if (generationRef.current !== gen) return;
 
         if (result.kind === 'ready') {
-          setProxyUrl(result.proxyUrl);
+          const prevStreamUrl = activeStreamUrlRef.current;
+          const nextStreamUrl = result.media.streamUrl;
+          const isSameUpstreamUrl =
+            Boolean(activeProxyUrlRef.current) &&
+            Boolean(prevStreamUrl) &&
+            prevStreamUrl === nextStreamUrl &&
+            !result.media.isOfflinePlayback;
+
+          activeStreamUrlRef.current = nextStreamUrl;
+
+          if (!isSameUpstreamUrl) {
+            if (videoRef.current && videoRef.current.currentTime > 1) {
+              resumePositionMsRef.current = Math.round(videoRef.current.currentTime * 1000);
+            }
+            activeProxyUrlRef.current = result.proxyUrl;
+            setProxyUrl(result.proxyUrl);
+            autoStartAttemptedRef.current = false;
+          }
+
           setMedia(result.media);
           setDeliverySource(result.media.deliverySource);
           setUploadPercent(result.media.uploadProgressPercent);
@@ -134,41 +170,109 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             retryAfterSeconds: result.retryAfterSeconds
           });
           setLoading(false);
-        } else {
+        } else if (!silentRenewal) {
           setErrorMessage(result.message);
           setLoading(false);
         }
       } catch (err) {
-        if (generationRef.current === gen) {
+        if (generationRef.current === gen && !silentRenewal) {
           setErrorMessage(err instanceof Error ? err.message : 'Unable to start playback.');
           setLoading(false);
         }
       }
     },
-    [lessonId, lessonTitle, courseTitle]
+    [lessonId, displayTitle, courseTitle]
   );
 
+  // Reset per-lesson refs & load lesson details (`next_lesson`) + saved position + stream authorization
   useEffect(() => {
-    void authorize(true);
+    setDisplayTitle(lessonTitle);
+    setNextLesson(null);
+    setProxyUrl(null);
+    setMedia(null);
+    setHasEnded(false);
+    setIsPlaying(false);
+    setWantsToPlay(false);
+    setAutoplayBlocked(false);
+    setDurationSec(0);
+    setCurrentTimeSec(Math.max(0, initialPositionMs / 1000));
+    resumePositionMsRef.current = initialPositionMs;
+    userPausedRef.current = false;
+    autoStartAttemptedRef.current = false;
+    activeStreamUrlRef.current = null;
+    activeProxyUrlRef.current = null;
+    lastSavedSecRef.current = -1;
+
+    let cancelled = false;
+
+    const loadSavedPositionIfNeeded = async () => {
+      if (initialPositionMs > 0) return;
+      try {
+        const list = await getBridge().getContinueWatching();
+        if (cancelled) return;
+        const match = list.find((item) => item.lessonId === lessonId && !item.completed);
+        if (match && match.positionMs > 1500) {
+          resumePositionMsRef.current = match.positionMs;
+          setCurrentTimeSec(match.positionMs / 1000);
+          const el = videoRef.current;
+          if (el && el.readyState >= 1 && el.currentTime < 1) {
+            el.currentTime = match.positionMs / 1000;
+          }
+        }
+      } catch {
+        // Optional resume lookup
+      }
+    };
+
+    void loadSavedPositionIfNeeded();
+    void getBridge()
+      .getLessonDetail(lessonId, courseId, 0)
+      .then((detail) => {
+        if (cancelled) return;
+        if (detail.title) setDisplayTitle(detail.title);
+        setNextLesson(detail.nextLesson ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setNextLesson(null);
+      });
+
+    void authorize(true, false);
+
     if (offlineSupported) {
       void getBridge()
         .checkLessonOfflineEligibility(lessonId)
-        .then(setEligibility)
+        .then((elig) => {
+          if (!cancelled) setEligibility(elig);
+        })
         .catch(() => {});
     }
+
     return () => {
+      cancelled = true;
       generationRef.current++;
     };
-  }, [authorize, lessonId, offlineSupported]);
+  }, [lessonId, courseId, lessonTitle, initialPositionMs, offlineSupported, authorize]);
 
   // 202 retry timer while server prepares stream
   useEffect(() => {
     if (!preparingState) return;
     const timer = setTimeout(() => {
-      void authorize(true);
+      void authorize(true, false);
     }, Math.max(1, preparingState.retryAfterSeconds) * 1000);
     return () => clearTimeout(timer);
   }, [preparingState, authorize]);
+
+  // Proactive playback grant renewal before expiresAt so seeking/streaming never stalls
+  useEffect(() => {
+    if (!media?.expiresAt || media.isOfflinePlayback) return;
+    const expiresAtMs = Date.parse(media.expiresAt);
+    if (!Number.isFinite(expiresAtMs)) return;
+    const delayMs = Math.max(5000, expiresAtMs - Date.now() - 60_000);
+    const timer = setTimeout(() => {
+      void authorize(true, true);
+    }, delayMs);
+    return () => clearTimeout(timer);
+  }, [media?.expiresAt, media?.isOfflinePlayback, authorize]);
 
   // Poll Telegram background upload status while streaming from origin (`streamable`) without interrupting playback
   useEffect(() => {
@@ -198,35 +302,63 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  const attemptAutoPlay = useCallback((el: HTMLVideoElement) => {
+    if (autoStartAttemptedRef.current || userPausedRef.current) return;
+    autoStartAttemptedRef.current = true;
+    setWantsToPlay(true);
+    void el
+      .play()
+      .then(() => {
+        setAutoplayBlocked(false);
+      })
+      .catch(() => {
+        setWantsToPlay(false);
+        setAutoplayBlocked(true);
+      });
+  }, []);
+
   const togglePlayPause = useCallback(() => {
     const el = videoRef.current;
     if (!el) return;
+    setAutoplayBlocked(false);
     if (hasEnded || (el.duration > 0 && el.currentTime >= el.duration - 0.35)) {
+      userPausedRef.current = false;
       setHasEnded(false);
       setWantsToPlay(true);
       el.currentTime = 0;
-      void el.play().catch(() => setWantsToPlay(false));
+      void el.play().catch(() => {
+        setWantsToPlay(false);
+        setAutoplayBlocked(true);
+      });
       return;
     }
     if (wantsToPlay || !el.paused) {
+      userPausedRef.current = true;
       setWantsToPlay(false);
       el.pause();
     } else {
+      userPausedRef.current = false;
       setHasEnded(false);
       setWantsToPlay(true);
-      void el.play().catch(() => setWantsToPlay(false));
+      void el.play().catch(() => {
+        setWantsToPlay(false);
+        setAutoplayBlocked(true);
+      });
     }
   }, [hasEnded, wantsToPlay]);
 
-  const seekBy = useCallback((deltaSec: number) => {
-    const el = videoRef.current;
-    if (!el) return;
-    const dur = Number.isFinite(el.duration) ? el.duration : durationSec;
-    const target = Math.max(0, Math.min(dur || 0, el.currentTime + deltaSec));
-    el.currentTime = target;
-    setCurrentTimeSec(target);
-    if (dur > 0 && target < dur - 0.5) setHasEnded(false);
-  }, [durationSec]);
+  const seekBy = useCallback(
+    (deltaSec: number) => {
+      const el = videoRef.current;
+      if (!el) return;
+      const dur = Number.isFinite(el.duration) ? el.duration : durationSec;
+      const target = Math.max(0, Math.min(dur || 0, el.currentTime + deltaSec));
+      el.currentTime = target;
+      setCurrentTimeSec(target);
+      if (dur > 0 && target < dur - 0.5) setHasEnded(false);
+    },
+    [durationSec]
+  );
 
   const toggleFullscreen = useCallback(async () => {
     const stage = stageRef.current;
@@ -238,7 +370,18 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     }
   }, []);
 
-  // Keyboard shortcuts: Space/K play-pause, J/ArrowLeft -10s, L/ArrowRight +10s, F fullscreen
+  const handleOpenNext = useCallback(() => {
+    if (!nextLesson || !onOpenNextLesson) return;
+    const el = videoRef.current;
+    if (el) {
+      const dur = Number.isFinite(el.duration) ? el.duration : durationSec;
+      const completed = hasEnded || (dur > 0 && el.currentTime >= dur - 2);
+      persistProgress(el.currentTime, dur, completed);
+    }
+    generationRef.current++;
+    onOpenNextLesson(nextLesson, courseTitle);
+  }, [nextLesson, onOpenNextLesson, durationSec, hasEnded, persistProgress, courseTitle]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -283,7 +426,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           </button>
           <div>
             <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{courseTitle}</div>
-            <h1 style={{ margin: 0, fontSize: 19 }}>{lessonTitle}</h1>
+            <h1 style={{ margin: 0, fontSize: 19 }}>{displayTitle}</h1>
           </div>
         </div>
 
@@ -307,9 +450,14 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => onEnqueueDownload({ lessonId, courseId, courseTitle, lessonTitle })}
+              onClick={() => onEnqueueDownload({ lessonId, courseId, courseTitle, lessonTitle: displayTitle })}
             >
               <Download size={15} /> Download Offline
+            </button>
+          )}
+          {nextLesson && onOpenNextLesson && (
+            <button type="button" className="btn btn-primary" onClick={handleOpenNext}>
+              Next class <ChevronRight size={15} />
             </button>
           )}
         </div>
@@ -325,14 +473,17 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             onLoadedMetadata={(e) => {
               const el = e.currentTarget;
               setDurationSec(Number.isFinite(el.duration) ? el.duration : 0);
-              if (initialPositionMs > 1500 && (!el.duration || initialPositionMs / 1000 < el.duration - 2)) {
-                el.currentTime = initialPositionMs / 1000;
+              const resumeMs = resumePositionMsRef.current;
+              if (resumeMs > 1500 && (!el.duration || resumeMs / 1000 < el.duration - 2)) {
+                el.currentTime = resumeMs / 1000;
               }
+              attemptAutoPlay(el);
             }}
             onPlay={() => {
               setIsPlaying(true);
               setWantsToPlay(true);
               setHasEnded(false);
+              setAutoplayBlocked(false);
             }}
             onPause={() => {
               setIsPlaying(false);
@@ -341,11 +492,15 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               if (el) persistProgress(el.currentTime, el.duration || durationSec, false);
             }}
             onWaiting={() => setIsBuffering(true)}
-            onCanPlay={() => setIsBuffering(false)}
+            onCanPlay={(e) => {
+              setIsBuffering(false);
+              attemptAutoPlay(e.currentTarget);
+            }}
             onPlaying={() => {
               setIsBuffering(false);
               setIsPlaying(true);
               setWantsToPlay(true);
+              setAutoplayBlocked(false);
             }}
             onEnded={(e) => {
               setIsPlaying(false);
@@ -366,6 +521,25 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             }}
           />
         ) : null}
+
+        {autoplayBlocked && proxyUrl && !loading && !preparingState && !errorMessage && !isPlaying && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'grid',
+              placeItems: 'center',
+              background: 'rgba(0,0,0,0.45)',
+              color: '#fff',
+              padding: 24,
+              textAlign: 'center'
+            }}
+          >
+            <button type="button" className="btn btn-primary" style={{ padding: '12px 22px', fontSize: 15 }} onClick={togglePlayPause}>
+              <Play size={18} /> Play Video
+            </button>
+          </div>
+        )}
 
         {loading && (
           <div
@@ -398,7 +572,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
             }}
           >
             <div style={{ maxWidth: 420 }}>
-              <Loader2 size={32} />
+              <Loader2 size={32} className="spin" />
               <h3 style={{ margin: '12px 0 8px' }}>{preparingState.message}</h3>
               {preparingState.progressPercent !== null && (
                 <div className="progress-track" style={{ marginBottom: 10 }}>
@@ -408,7 +582,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               <div style={{ fontSize: 13, opacity: 0.85, marginBottom: 14 }}>
                 Auto-checking again in {preparingState.retryAfterSeconds}s...
               </div>
-              <button type="button" className="btn btn-primary" onClick={() => void authorize(true)}>
+              <button type="button" className="btn btn-primary" onClick={() => void authorize(true, false)}>
                 <RefreshCw size={15} /> Check Now
               </button>
             </div>
@@ -431,7 +605,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               <AlertTriangle size={34} color="#fbbf24" />
               <h3 style={{ margin: '10px 0 8px' }}>Playback Unavailable</h3>
               <p style={{ margin: '0 0 16px', opacity: 0.88, fontSize: 14 }}>{errorMessage}</p>
-              <button type="button" className="btn btn-primary" onClick={() => void authorize(true)}>
+              <button type="button" className="btn btn-primary" onClick={() => void authorize(true, false)}>
                 <RefreshCw size={15} /> Retry Playback
               </button>
             </div>
@@ -458,7 +632,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           />
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn btn-outline"
@@ -498,6 +672,12 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
               >
                 10s <RotateCw size={16} />
               </button>
+
+              {nextLesson && onOpenNextLesson && (
+                <button type="button" className="btn btn-secondary" onClick={handleOpenNext}>
+                  Next class: {nextLesson.title} <ChevronRight size={15} />
+                </button>
+              )}
 
               {isBuffering && wantsToPlay && !isPlaying && (
                 <span className="pill">Buffering...</span>
@@ -563,6 +743,8 @@ function formatAdminDeliverySource(source: string | null): string | null {
       return 'Direct';
     case 'origin':
       return 'Origin Stream';
+    case 'local':
+      return 'Local';
     case 'offline_encrypted':
       return 'Encrypted Offline';
     default:

@@ -92,12 +92,12 @@ struct MainTabView: View {
         }
         .tint(AmarTheme.primary(for: scheme))
         .fullScreenCover(item: $activePlayback) { payload in
-            VideoPlayerScreenView(payload: payload) { positionSec, durationSec in
+            VideoPlayerScreenView(payload: payload) { syncedPayload, positionSec, durationSec in
                 appState.recordWatchProgress(
-                    lessonId: payload.lessonId,
-                    courseId: payload.courseId,
-                    lessonTitle: payload.lessonTitle,
-                    courseTitle: payload.courseTitle,
+                    lessonId: syncedPayload.lessonId,
+                    courseId: syncedPayload.courseId,
+                    lessonTitle: syncedPayload.lessonTitle,
+                    courseTitle: syncedPayload.courseTitle,
                     positionSeconds: positionSec,
                     durationSeconds: durationSec
                 )

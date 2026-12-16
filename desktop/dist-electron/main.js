@@ -196,7 +196,7 @@ async function createDesktopRuntime() {
     electron_1.ipcMain.handle('prefs:setLanguage', (_e, language) => prefsStore.updatePreferences({ language }));
     electron_1.ipcMain.handle('catalog:getStructure', async () => {
         try {
-            const fresh = await apiClient.getCatalogStructure();
+            const fresh = await apiClient.discoverCatalog();
             prefsStore.saveCachedCatalogStructure(fresh);
             return fresh;
         }
@@ -216,6 +216,7 @@ async function createDesktopRuntime() {
     electron_1.ipcMain.handle('catalog:getCourseDetails', (_e, courseId) => apiClient.getCourseDetails(courseId));
     electron_1.ipcMain.handle('catalog:getCourseSubjects', (_e, courseId) => apiClient.getCourseSubjects(courseId));
     electron_1.ipcMain.handle('catalog:getSubjectChapters', (_e, subjectId) => apiClient.getSubjectChapters(subjectId));
+    electron_1.ipcMain.handle('catalog:getSubjectOutline', (_e, subjectId) => apiClient.getSubjectOutline(subjectId));
     electron_1.ipcMain.handle('catalog:getChapterLessons', (_e, chapterId, courseId) => apiClient.getChapterLessons(chapterId, courseId));
     electron_1.ipcMain.handle('catalog:getLessonDetail', (_e, lessonId, courseId, chapterId) => apiClient.getLessonDetail(lessonId, courseId, chapterId));
     electron_1.ipcMain.handle('saved:getFavoriteCourseIds', () => prefsStore.getFavoriteCourseIds(accountStorageKey(currentSession)));

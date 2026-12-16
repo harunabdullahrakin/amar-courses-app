@@ -62,8 +62,6 @@ fun CoursesCatalogScreen(
     val strings = LocalAppStrings.current
     val visibleCourses = uiState.visibleCourses(bookmarkedIds)
     val archiveYears = uiState.availableArchiveYears(bookmarkedIds)
-    val activeCourses = uiState.activeVisibleCourses(bookmarkedIds)
-    val archivedGroups = uiState.archivedVisibleCoursesByYear(bookmarkedIds)
     val isBangla = language == AppLanguage.BANGLA
 
     LaunchedEffect(providerSlug) {
@@ -74,7 +72,8 @@ fun CoursesCatalogScreen(
         uiState.selectedProviderSlug == null && titleOverride == null -> strings.catalogTitle
         uiState.selectedProviderSlug == CatalogStructure.UNASSIGNED_PROVIDER_SLUG -> strings.unassignedCoursesTitle
         uiState.selectedProviderSlug != null ->
-            uiState.providers.firstOrNull { it.slug.equals(uiState.selectedProviderSlug, ignoreCase = true) }?.name
+            uiState.providers.firstOrNull { it.slug.equals(uiState.selectedProviderSlug, ignoreCase = true) }
+                ?.let { if (isBangla) it.banglaName else it.name }
                 ?: titleOverride
                 ?: strings.catalogTitle
         else -> titleOverride ?: strings.catalogTitle
@@ -182,7 +181,7 @@ fun CoursesCatalogScreen(
                                 FilterChip(
                                     selected = uiState.selectedProviderSlug.equals(provider.slug, ignoreCase = true),
                                     onClick = { viewModel.selectProvider(provider.slug) },
-                                    label = { Text(provider.name) },
+                                    label = { Text(if (isBangla) provider.banglaName else provider.name) },
                                     modifier = Modifier.testTag("catalog_provider_chip_${provider.slug}")
                                 )
                             }
@@ -303,42 +302,14 @@ fun CoursesCatalogScreen(
                         }
                     }
                     else -> {
-                        if (activeCourses.isNotEmpty()) {
-                            if (archivedGroups.isNotEmpty()) {
-                                item(key = "catalog_active_header", span = { GridItemSpan(maxLineSpan) }) {
-                                    SectionHeader(
-                                        title = strings.activeCoursesLabel,
-                                        modifier = Modifier.testTag("catalog_active_header")
-                                    )
-                                }
-                            }
-                            items(activeCourses, key = { it.id }) { course ->
-                                PublicCourseCard(
-                                    course = course,
-                                    isBookmarked = course.id in bookmarkedIds,
-                                    language = language,
-                                    onClick = { onCourseClick(course.id) },
-                                    onBookmarkToggle = { viewModel.toggleBookmark(course.id) }
-                                )
-                            }
-                        }
-
-                        archivedGroups.forEach { (yearLabel, groupCourses) ->
-                            item(key = "archive_header_$yearLabel", span = { GridItemSpan(maxLineSpan) }) {
-                                SectionHeader(
-                                    title = yearLabel,
-                                    modifier = Modifier.testTag("archive_year_header_$yearLabel")
-                                )
-                            }
-                            items(groupCourses, key = { it.id }) { course ->
-                                PublicCourseCard(
-                                    course = course,
-                                    isBookmarked = course.id in bookmarkedIds,
-                                    language = language,
-                                    onClick = { onCourseClick(course.id) },
-                                    onBookmarkToggle = { viewModel.toggleBookmark(course.id) }
-                                )
-                            }
+                        items(visibleCourses, key = { it.id }) { course ->
+                            PublicCourseCard(
+                                course = course,
+                                isBookmarked = course.id in bookmarkedIds,
+                                language = language,
+                                onClick = { onCourseClick(course.id) },
+                                onBookmarkToggle = { viewModel.toggleBookmark(course.id) }
+                            )
                         }
                     }
                 }

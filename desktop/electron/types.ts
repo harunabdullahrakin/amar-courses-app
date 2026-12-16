@@ -13,6 +13,7 @@ export interface ProviderCategory {
   id: number;
   slug: string;
   name: string;
+  banglaName?: string | null;
   description: string;
   logoUrl: string | null;
   courseCount: number | null;
@@ -40,6 +41,23 @@ export interface EnrolledCourse {
   isExpired?: boolean;
 }
 
+export type SubjectTreeNode =
+  | {
+      kind: 'folder';
+      title: string;
+      path: string[];
+      published: boolean;
+      children: SubjectTreeNode[];
+    }
+  | {
+      kind: 'chapter';
+      id: number;
+      title: string;
+      description: string;
+      lessonCount: number | null;
+      published: boolean;
+    };
+
 export interface Subject {
   id: number;
   courseId: number;
@@ -48,6 +66,8 @@ export interface Subject {
   orderIndex: number;
   chapterCount: number | null;
   lessonCount: number | null;
+  hasOutline?: boolean;
+  outline?: SubjectTreeNode[];
   chapters?: Chapter[];
 }
 
@@ -58,6 +78,15 @@ export interface Chapter {
   description: string;
   orderIndex: number;
   lessonCount: number | null;
+  published?: boolean;
+  sectionPath?: string[];
+  sectionTitle?: string | null;
+}
+
+export interface SubjectOutlineResult {
+  hasOutline: boolean;
+  outline: SubjectTreeNode[];
+  chapters: Chapter[];
 }
 
 export interface StudyDocument {
@@ -68,6 +97,13 @@ export interface StudyDocument {
   pages: number | null;
   fileSize: string | null;
   summary: string | null;
+}
+
+export interface NextLessonRef {
+  id: number;
+  title: string;
+  chapterId: number | null;
+  courseId: number | null;
 }
 
 export interface VideoLesson {
@@ -86,6 +122,7 @@ export interface VideoLesson {
   subjectTitle?: string | null;
   chapterTitle?: string | null;
   isUnassignedToChapter?: boolean;
+  nextLesson?: NextLessonRef | null;
 }
 
 export interface CatalogStructure {
@@ -98,6 +135,8 @@ export interface CourseStructure {
   course: Course | null;
   subjects: Subject[];
   directChapters: Chapter[];
+  hasDirectOutline?: boolean;
+  directOutline?: SubjectTreeNode[];
   hasUnassignedLessons: boolean;
   unassignedLessonsCount: number | null;
   allLessonsCount: number | null;

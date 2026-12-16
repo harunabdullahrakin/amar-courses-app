@@ -10,6 +10,7 @@ import com.example.domain.model.ProviderCategory
 import com.example.domain.model.groupCoursesByArchiveYear
 import com.example.domain.model.sortArchiveYearLabels
 import com.example.domain.repository.BookmarkRepository
+import com.example.domain.usecase.DiscoverCatalogUseCase
 import com.example.domain.usecase.GetCatalogStructureUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -78,10 +79,30 @@ data class CoursesCatalogUiState(
 }
 
 @HiltViewModel
-class CoursesCatalogViewModel @Inject constructor(
-    private val getCatalogStructureUseCase: GetCatalogStructureUseCase,
+class CoursesCatalogViewModel private constructor(
+    private val fetchCatalog: suspend () -> AppResult<CatalogStructure>,
+    private val fetchCachedCatalog: suspend () -> CatalogStructure?,
     private val bookmarkRepository: BookmarkRepository
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        discoverCatalogUseCase: DiscoverCatalogUseCase,
+        bookmarkRepository: BookmarkRepository
+    ) : this(
+        fetchCatalog = { discoverCatalogUseCase() },
+        fetchCachedCatalog = { discoverCatalogUseCase.getCached() },
+        bookmarkRepository = bookmarkRepository
+    )
+
+    constructor(
+        getCatalogStructureUseCase: GetCatalogStructureUseCase,
+        bookmarkRepository: BookmarkRepository
+    ) : this(
+        fetchCatalog = { getCatalogStructureUseCase() },
+        fetchCachedCatalog = { getCatalogStructureUseCase.getCached() },
+        bookmarkRepository = bookmarkRepository
+    )
 
     private val _uiState = MutableStateFlow(CoursesCatalogUiState())
     val uiState: StateFlow<CoursesCatalogUiState> = _uiState.asStateFlow()
@@ -160,7 +181,7 @@ class CoursesCatalogViewModel @Inject constructor(
         loadJob = viewModelScope.launch {
             var preloadedFromCache = false
             if (latestStructure == null) {
-                val cached = getCatalogStructureUseCase.getCached()
+                val cached = fetchCachedCatalog()
                 if (cached != null) {
                     preloadedFromCache = true
                     latestStructure = cached
@@ -184,7 +205,7 @@ class CoursesCatalogViewModel @Inject constructor(
                 )
             }
             val slug = activeProviderSlug
-            when (val result = getCatalogStructureUseCase()) {
+            when (val result = fetchCatalog()) {
                 is AppResult.Success -> {
                     latestStructure = result.data
                     _uiState.update {
@@ -201,7 +222,7 @@ class CoursesCatalogViewModel @Inject constructor(
                     }
                 }
                 is AppResult.Error -> {
-                    val cachedFallback = latestStructure ?: getCatalogStructureUseCase.getCached()?.also {
+                    val cachedFallback = latestStructure ?: fetchCachedCatalog()?.also {
                         latestStructure = it
                     }
                     val fallbackCourses = cachedFallback?.coursesForProvider(slug).orEmpty()

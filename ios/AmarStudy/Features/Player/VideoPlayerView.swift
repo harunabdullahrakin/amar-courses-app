@@ -30,13 +30,16 @@ final class VideoPlayerController: ObservableObject {
     @Published var isFullscreen = false
     @Published var playbackError: String?
     @Published var isScreenCaptured = UIScreen.main.isCaptured
+    @Published var currentPayload: PlayerLaunchPayload
+    @Published var nextLesson: NextLessonRef?
 
     let player = AVPlayer()
 
-    private let payload: PlayerLaunchPayload
     private let api: APIClient
+    private var resumeLookup: ((Int64) -> Int64)?
     private var authTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
+    private var detailTask: Task<Void, Never>?
     private var timeObserverToken: Any?
     private var statusCancellable: AnyCancellable?
     private var bufferCancellable: AnyCancellable?
@@ -44,13 +47,19 @@ final class VideoPlayerController: ObservableObject {
     private var generation = 0
     private var wantsToPlay = true
     private var lastSyncedSecond: Int64 = -1
-    private var onProgressSync: ((Int64, Int64) -> Void)?
+    private var onProgressSync: ((PlayerLaunchPayload, Int64, Int64) -> Void)?
 
     static let speedOptions: [Float] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
-    init(payload: PlayerLaunchPayload, api: APIClient = .shared, onProgressSync: ((Int64, Int64) -> Void)? = nil) {
-        self.payload = payload
+    init(
+        payload: PlayerLaunchPayload,
+        api: APIClient = .shared,
+        resumeLookup: ((Int64) -> Int64)? = nil,
+        onProgressSync: ((PlayerLaunchPayload, Int64, Int64) -> Void)? = nil
+    ) {
+        self.currentPayload = payload
         self.api = api
+        self.resumeLookup = resumeLookup
         self.onProgressSync = onProgressSync
         configureAudioSession()
         observeScreenCapture()
@@ -77,18 +86,89 @@ final class VideoPlayerController: ObservableObject {
             }
     }
 
-    func start() {
-        authorize(preservePositionSeconds: payload.resumeSeconds > 0 ? Double(payload.resumeSeconds) : nil)
+    func start(resumeLookup: ((Int64) -> Int64)? = nil) {
+        if let resumeLookup {
+            self.resumeLookup = resumeLookup
+        }
+        let savedResume = currentPayload.resumeSeconds > 0
+            ? currentPayload.resumeSeconds
+            : (self.resumeLookup?(currentPayload.lessonId) ?? 0)
+        loadLessonDetailMetadata()
+        authorize(preservePositionSeconds: savedResume > 0 ? Double(savedResume) : nil)
     }
 
     func retry() {
-        let pos = currentTimeSeconds > 1 ? currentTimeSeconds : Double(payload.resumeSeconds)
+        let pos = currentTimeSeconds > 1 ? currentTimeSeconds : Double(currentPayload.resumeSeconds)
         authorize(preservePositionSeconds: pos > 0 ? pos : nil)
+    }
+
+    func openNextLesson() {
+        guard let next = nextLesson else { return }
+        syncProgressIfNeeded(force: true)
+        authTask?.cancel()
+        refreshTask?.cancel()
+        detailTask?.cancel()
+        if let token = timeObserverToken {
+            player.removeTimeObserver(token)
+            timeObserverToken = nil
+        }
+        statusCancellable?.cancel()
+        bufferCancellable?.cancel()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+
+        let resolvedCourseId = next.courseId ?? currentPayload.courseId
+        let savedPos = resumeLookup?(next.id) ?? 0
+        currentPayload = PlayerLaunchPayload(
+            lessonId: next.id,
+            courseId: resolvedCourseId,
+            lessonTitle: next.title,
+            courseTitle: currentPayload.courseTitle,
+            resumeSeconds: savedPos
+        )
+        media = nil
+        nextLesson = nil
+        isPlaying = false
+        hasEnded = false
+        isBuffering = true
+        currentTimeSeconds = 0
+        bufferedTimeSeconds = 0
+        durationSeconds = 0
+        lastSyncedSecond = -1
+        playbackError = nil
+        wantsToPlay = true
+
+        start()
+    }
+
+    private func loadLessonDetailMetadata() {
+        detailTask?.cancel()
+        let activeLessonId = currentPayload.lessonId
+        let activeCourseId = currentPayload.courseId
+        detailTask = Task {
+            guard let (detail, _) = try? await api.fetchLessonDetail(
+                lessonId: activeLessonId,
+                chapterId: 0,
+                courseId: activeCourseId
+            ) else { return }
+            if Task.isCancelled || self.currentPayload.lessonId != activeLessonId { return }
+            self.nextLesson = detail.nextLesson
+            if !detail.title.isEmpty && self.currentPayload.lessonTitle != detail.title {
+                self.currentPayload = PlayerLaunchPayload(
+                    lessonId: self.currentPayload.lessonId,
+                    courseId: self.currentPayload.courseId,
+                    lessonTitle: detail.title,
+                    courseTitle: self.currentPayload.courseTitle,
+                    resumeSeconds: self.currentPayload.resumeSeconds
+                )
+            }
+        }
     }
 
     func stop() {
         authTask?.cancel()
         refreshTask?.cancel()
+        detailTask?.cancel()
         if let token = timeObserverToken {
             player.removeTimeObserver(token)
             timeObserverToken = nil
@@ -107,6 +187,9 @@ final class VideoPlayerController: ObservableObject {
         refreshTask?.cancel()
         isLoadingMedia = media == nil
         playbackError = nil
+        let targetLessonId = currentPayload.lessonId
+        let targetLessonTitle = currentPayload.lessonTitle
+        let targetCourseTitle = currentPayload.courseTitle
 
         authTask = Task {
             let maxAttempts = 40
@@ -114,12 +197,12 @@ final class VideoPlayerController: ObservableObject {
                 if Task.isCancelled { return }
                 generation += 1
                 let result = await api.requestLessonPlayback(
-                    lessonId: payload.lessonId,
-                    lessonTitle: payload.lessonTitle,
-                    courseTitle: payload.courseTitle,
+                    lessonId: targetLessonId,
+                    lessonTitle: targetLessonTitle,
+                    courseTitle: targetCourseTitle,
                     generation: generation
                 )
-                if Task.isCancelled { return }
+                if Task.isCancelled || self.currentPayload.lessonId != targetLessonId { return }
 
                 switch result {
                 case .ready(let authorizedMedia):
@@ -317,7 +400,7 @@ final class VideoPlayerController: ObservableObject {
         guard posSec > 0 else { return }
         if force || abs(posSec - lastSyncedSecond) >= 15 {
             lastSyncedSecond = posSec
-            onProgressSync?(posSec, durSec)
+            onProgressSync?(currentPayload, posSec, durSec)
         }
     }
 }
@@ -357,7 +440,7 @@ struct VideoPlayerScreenView: View {
     @State private var scrubFraction: Double = 0
     @State private var showSpeedPicker = false
 
-    init(payload: PlayerLaunchPayload, onProgressSync: ((Int64, Int64) -> Void)? = nil) {
+    init(payload: PlayerLaunchPayload, onProgressSync: ((PlayerLaunchPayload, Int64, Int64) -> Void)? = nil) {
         self.payload = payload
         _controller = StateObject(wrappedValue: VideoPlayerController(payload: payload, onProgressSync: onProgressSync))
     }
@@ -400,7 +483,9 @@ struct VideoPlayerScreenView: View {
         .background(controller.isFullscreen ? Color.black.ignoresSafeArea() : AmarTheme.background(for: scheme).ignoresSafeArea())
         .statusBarHidden(controller.isFullscreen)
         .onAppear {
-            controller.start()
+            controller.start { lessonId in
+                appState.continueWatching.first(where: { $0.lessonId == lessonId })?.positionSeconds ?? 0
+            }
         }
         .onDisappear {
             controller.stop()
@@ -477,12 +562,12 @@ struct VideoPlayerScreenView: View {
                 HStack(spacing: 10) {
                     closeButton
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(payload.lessonTitle)
+                        Text(controller.currentPayload.lessonTitle)
                             .font(.subheadline.bold())
                             .foregroundColor(.white)
                             .lineLimit(1)
-                        if controller.isFullscreen && !payload.courseTitle.isEmpty {
-                            Text(payload.courseTitle)
+                        if controller.isFullscreen && !controller.currentPayload.courseTitle.isEmpty {
+                            Text(controller.currentPayload.courseTitle)
                                 .font(.caption2)
                                 .foregroundColor(.white.opacity(0.78))
                                 .lineLimit(1)
@@ -589,6 +674,21 @@ struct VideoPlayerScreenView: View {
                             .foregroundColor(.white)
 
                         Spacer()
+
+                        if controller.nextLesson != nil {
+                            Button {
+                                controller.openNextLesson()
+                            } label: {
+                                Label(appState.strings.nextClassLabel, systemImage: "forward.end.fill")
+                                    .font(.caption.bold())
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(AmarTheme.brandOrange)
+                                    .clipShape(Capsule())
+                            }
+                            .frame(minHeight: 44)
+                        }
 
                         Button {
                             showSpeedPicker.toggle()
@@ -715,13 +815,39 @@ struct VideoPlayerScreenView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(payload.lessonTitle)
+                    Text(controller.currentPayload.lessonTitle)
                         .font(.title3.bold())
-                    if !payload.courseTitle.isEmpty {
-                        Text(payload.courseTitle)
+                    if !controller.currentPayload.courseTitle.isEmpty {
+                        Text(controller.currentPayload.courseTitle)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
+                }
+
+                if let next = controller.nextLesson {
+                    Button {
+                        controller.openNextLesson()
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(appState.strings.nextClassLabel)
+                                    .font(.caption.bold())
+                                    .foregroundColor(.white.opacity(0.85))
+                                Text(next.title)
+                                    .font(.subheadline.bold())
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "forward.end.fill")
+                                .font(.headline)
+                                .foregroundColor(.white)
+                        }
+                        .padding(14)
+                        .background(AmarTheme.primary(for: scheme))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 // Stream metadata badges — Delivery Source (Telegram / Origin / Direct) is strictly ADMIN-ONLY!

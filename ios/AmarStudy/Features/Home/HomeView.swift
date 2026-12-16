@@ -288,13 +288,14 @@ struct HomeView: View {
             } else {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     ForEach(providers) { provider in
+                        let providerLabel = appState.language == .bangla ? provider.banglaName : provider.name
                         NavigationLink {
-                            CoursesCatalogView(providerSlug: provider.slug, titleOverride: provider.name, onPlayLesson: onPlayLesson)
+                            CoursesCatalogView(providerSlug: provider.slug, titleOverride: providerLabel, onPlayLesson: onPlayLesson)
                         } label: {
                             HStack(spacing: 10) {
                                 ProviderLogoView(provider: provider, size: 46)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(provider.name)
+                                    Text(providerLabel)
                                         .font(.subheadline.bold())
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
@@ -595,7 +596,7 @@ struct CoursesCatalogView: View {
                 return appState.strings.otherCoursesTitle
             }
             if let provider = catalog.providers.first(where: { $0.slug.caseInsensitiveCompare(slug) == .orderedSame }) {
-                return provider.name
+                return appState.language == .bangla ? provider.banglaName : provider.name
             }
         }
         return titleOverride ?? appState.strings.featuredCoursesTitle
@@ -622,7 +623,8 @@ struct CoursesCatalogView: View {
                         HStack(spacing: 8) {
                             providerChip(label: "All", slug: nil)
                             ForEach(catalog.providers) { provider in
-                                providerChip(label: provider.name, slug: provider.slug)
+                                let label = appState.language == .bangla ? provider.banglaName : provider.name
+                                providerChip(label: label, slug: provider.slug)
                             }
                             if !catalog.unassignedCourses.isEmpty {
                                 providerChip(label: appState.strings.otherCoursesTitle, slug: CatalogStructure.unassignedProviderSlug)

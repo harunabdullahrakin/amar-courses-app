@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
@@ -118,6 +119,7 @@ internal fun PlayerOverlayHost(
     onToggleSpeedMenu: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onToggleFullscreen: () -> Unit,
+    onNextClass: () -> Unit = {},
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -210,7 +212,8 @@ internal fun PlayerOverlayHost(
                         onScrubbingChanged = onScrubbingChanged,
                         onToggleSpeedMenu = onToggleSpeedMenu,
                         onSelectSpeed = onSelectSpeed,
-                        onToggleFullscreen = onToggleFullscreen
+                        onToggleFullscreen = onToggleFullscreen,
+                        onNextClass = onNextClass
                     )
                 }
             }
@@ -565,7 +568,8 @@ private fun ActivePlaybackControlsOverlay(
     onScrubbingChanged: (Boolean) -> Unit,
     onToggleSpeedMenu: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
-    onToggleFullscreen: () -> Unit
+    onToggleFullscreen: () -> Unit,
+    onNextClass: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -799,6 +803,46 @@ private fun ActivePlaybackControlsOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (uiState.nextLesson != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(
+                                    role = Role.Button,
+                                    onClick = {
+                                        onUserInteraction()
+                                        onNextClass()
+                                    }
+                                )
+                                .semantics {
+                                    contentDescription = "Next class"
+                                }
+                                .testTag("player_overlay_next_class_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Next class",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipNext,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = if (speedMenuOpen) {

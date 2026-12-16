@@ -25,9 +25,11 @@ import com.example.domain.model.PlaybackMedia
 import com.example.domain.model.ProviderCategory
 import com.example.domain.model.SheetDownloadState
 import com.example.domain.model.Subject
+import com.example.domain.model.SubjectOutlineResult
 import com.example.domain.model.User
 import com.example.domain.model.VideoLesson
 import com.example.domain.model.WatchProgress
+import com.example.domain.model.buildSubjectContentTree
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -56,6 +58,7 @@ interface HealthRepository {
 interface CurriculumRepository {
     suspend fun getCatalogStructure(): AppResult<CatalogStructure>
     suspend fun getCachedCatalogStructure(): CatalogStructure? = null
+    suspend fun saveCatalogStructure(structure: CatalogStructure) {}
     suspend fun getCourseStructure(courseId: Long): AppResult<CourseStructure>
     suspend fun getCourseLessons(
         courseId: Long,
@@ -65,6 +68,18 @@ interface CurriculumRepository {
     suspend fun getProviders(): AppResult<List<ProviderCategory>>
     suspend fun getCourseSubjects(courseId: Long): AppResult<List<Subject>>
     suspend fun getSubjectChapters(subjectId: Long): AppResult<List<Chapter>>
+    suspend fun getSubjectOutline(subjectId: Long): AppResult<SubjectOutlineResult> {
+        return when (val result = getSubjectChapters(subjectId)) {
+            is AppResult.Success -> AppResult.Success(
+                SubjectOutlineResult(
+                    tree = buildSubjectContentTree(result.data),
+                    chapters = result.data,
+                    hasOutline = false
+                )
+            )
+            is AppResult.Error -> result
+        }
+    }
     suspend fun getChapterLessons(chapterId: Long, courseId: Long): AppResult<List<VideoLesson>>
     suspend fun getLessonDetail(
         lessonId: Long,

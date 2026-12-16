@@ -4,14 +4,18 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -472,24 +476,45 @@ fun CourseDetailsScreen(
                                             }
                                         }
 
-                                        items(uiState.subjects, key = { "subject_${it.id}" }) { subject ->
-                                            SubjectCard(
-                                                subject = subject,
-                                                onClick = {
-                                                    onSubjectClick(course.id, subject.id, subject.title, course.title)
-                                                },
-                                                modifier = Modifier.padding(horizontal = 20.dp)
-                                            )
+                                        val subjectRows = uiState.subjects.chunked(2)
+                                        items(
+                                            items = subjectRows,
+                                            key = { row -> "subject_row_${row.first().id}" }
+                                        ) { rowSubjects ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(IntrinsicSize.Max)
+                                                    .padding(horizontal = 20.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                rowSubjects.forEach { subject ->
+                                                    SubjectCard(
+                                                        subject = subject,
+                                                        isBangla = isBangla,
+                                                        onClick = {
+                                                            onSubjectClick(course.id, subject.id, subject.title, course.title)
+                                                        },
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .fillMaxHeight()
+                                                    )
+                                                }
+                                                if (rowSubjects.size == 1) {
+                                                    Spacer(modifier = Modifier.weight(1f))
+                                                }
+                                            }
                                         }
 
-                                        if (uiState.directChapters.isNotEmpty()) {
+                                        val visibleDirectChapters = uiState.directChapters.filter { it.published }
+                                        if (visibleDirectChapters.isNotEmpty()) {
                                             item(key = "direct_chapters_header") {
                                                 SectionHeader(
                                                     title = "Chapters",
                                                     modifier = Modifier.padding(horizontal = 20.dp)
                                                 )
                                             }
-                                            items(uiState.directChapters, key = { "direct_chapter_${it.id}" }) { chapter ->
+                                            items(visibleDirectChapters, key = { "direct_chapter_${it.id}" }) { chapter ->
                                                 DirectChapterRow(
                                                     chapter = chapter,
                                                     onClick = {
@@ -780,64 +805,88 @@ fun SubjectCard(
     subject: Subject,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isBangla: Boolean = false,
     onChapterClick: ((Chapter) -> Unit)? = null
 ) {
+    val lessonCount = subject.resolvedLessonCount ?: 0
+    val chapterTotal = subject.chapterCount ?: subject.chapters.size.takeIf { it > 0 }
+    val lessonLabel = if (isBangla) {
+        "$lessonCount টি ক্লাস"
+    } else {
+        "$lessonCount ${if (lessonCount == 1) "lesson" else "lessons"}"
+    }
+
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 126.dp)
             .testTag("subject_card_${subject.id}")
             .clickable(onClick = onClick),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    modifier = Modifier.size(48.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.size(40.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = subject.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    val chapterTotal = subject.chapterCount ?: subject.chapters.size.takeIf { it > 0 }
-                    val meta = buildList {
-                        chapterTotal?.let { add("$it chapter${if (it == 1) "" else "s"}") }
-                        subject.lessonCount?.let { add("$it lesson${if (it == 1) "" else "s"}") }
-                    }.joinToString(" • ").ifBlank { subject.description.ifBlank { "Tap to browse chapters" } }
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = subject.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val meta = buildList {
+                    add(lessonLabel)
+                    if (chapterTotal != null && chapterTotal > 0) {
+                        add(
+                            if (isBangla) "$chapterTotal টি অধ্যায়"
+                            else "$chapterTotal ${if (chapterTotal == 1) "topic" else "topics"}"
+                        )
+                    }
+                }.joinToString(" • ")
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 

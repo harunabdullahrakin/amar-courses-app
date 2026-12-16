@@ -1,6 +1,6 @@
 import { BookOpen, RefreshCw, Search, WifiOff } from 'lucide-react';
 import React from 'react';
-import type { Course, EnrolledCourse, ProviderCategory } from '../../../electron/types';
+import type { AppLanguage, Course, EnrolledCourse, ProviderCategory } from '../../../electron/types';
 import type { DesktopStrings } from '../i18n/strings';
 import { formatCoursePrice, isEnrollmentExpired } from './utils';
 
@@ -9,6 +9,7 @@ export const UNASSIGNED_PROVIDER_SLUG = '__unassigned__';
 interface CatalogViewProps {
   mode: 'catalog' | 'my_courses';
   strings: DesktopStrings;
+  language?: AppLanguage;
   providers: ProviderCategory[];
   unassignedCourses: Course[];
   isOfflineCatalog: boolean;
@@ -27,6 +28,7 @@ interface CatalogViewProps {
 export const CatalogView: React.FC<CatalogViewProps> = ({
   mode,
   strings,
+  language = 'en',
   providers,
   unassignedCourses,
   isOfflineCatalog,
@@ -136,16 +138,19 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           >
             All Categories
           </button>
-          {providers.map((p) => (
-            <button
-              key={p.slug}
-              type="button"
-              className={`chip ${selectedProviderSlug === p.slug ? 'selected' : ''}`}
-              onClick={() => onSelectProvider(p.slug)}
-            >
-              {p.name}
-            </button>
-          ))}
+          {providers.map((p) => {
+            const label = (language === 'bn' && p.banglaName) || p.name;
+            return (
+              <button
+                key={p.slug}
+                type="button"
+                className={`chip ${selectedProviderSlug === p.slug ? 'selected' : ''}`}
+                onClick={() => onSelectProvider(p.slug)}
+              >
+                {label}
+              </button>
+            );
+          })}
           {unassignedCourses.length > 0 && (
             <button
               type="button"

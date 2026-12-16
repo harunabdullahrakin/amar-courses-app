@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +34,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -163,6 +168,14 @@ fun VideoPlayerScreen(
     }
 
     val media = uiState.media
+    val displayLessonTitle = uiState.lessonTitle.ifBlank { lessonTitle }
+    val displayCourseTitle = uiState.courseTitle.ifBlank { courseTitle }
+
+    LaunchedEffect(media?.lessonId) {
+        if (media?.lessonId != null) {
+            userPaused = false
+        }
+    }
 
     // Build ExoPlayer with HybridMediaDataSource.Factory:
     // - `amar-offline://` URIs decrypt authenticated AES-256-GCM chunks on demand via EncryptedChunkDataSource.
@@ -252,6 +265,10 @@ fun VideoPlayerScreen(
                 val dur = exoPlayer.duration.coerceAtLeast(0L)
                 if (playbackState == Player.STATE_READY) {
                     viewModel.onPlaybackStartedCleanly()
+                    if (!exoPlayer.playWhenReady && !exoPlayer.isPlaying) {
+                        // Manual Play fallback if platform/audio focus blocked autoplay.
+                        controlsVisible = true
+                    }
                 } else if (playbackState == Player.STATE_ENDED) {
                     controlsVisible = true
                     viewModel.recordWatchProgress(
@@ -361,7 +378,8 @@ fun VideoPlayerScreen(
             userPaused = false
             speedMenuOpen = false
             viewModel.setPlayWhenReady(true)
-            if (lessonId > 0L) {
+            val currentLessonId = viewModel.uiState.value.media?.lessonId ?: lessonId
+            if (currentLessonId > 0L) {
                 viewModel.retryManual()
             } else {
                 val state = viewModel.uiState.value
@@ -371,6 +389,15 @@ fun VideoPlayerScreen(
                 exoPlayer.prepare()
                 exoPlayer.playWhenReady = true
             }
+        }
+    }
+
+    val playNextClass: () -> Unit = remember(viewModel) {
+        {
+            userPaused = false
+            speedMenuOpen = false
+            controlsVisible = true
+            viewModel.openNextLesson()
         }
     }
 
@@ -492,14 +519,14 @@ fun VideoPlayerScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = lessonTitle,
+                                text = displayLessonTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White,
                                 maxLines = 1
                             )
                             Text(
-                                text = courseTitle,
+                                text = displayCourseTitle,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.72f),
                                 maxLines = 1
@@ -543,13 +570,13 @@ fun VideoPlayerScreen(
 
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = lessonTitle,
+                                text = displayLessonTitle,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = courseTitle,
+                                text = displayCourseTitle,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -563,6 +590,13 @@ fun VideoPlayerScreen(
                             isUsingYouTubeEmbed = true,
                             youtubeAdminLabel = strings.youtubeAdminBadge
                         )
+
+                        uiState.nextLesson?.let { next ->
+                            NextClassActionCard(
+                                nextTitle = next.title,
+                                onNextClass = playNextClass
+                            )
+                        }
                     }
                 }
             }
@@ -575,8 +609,8 @@ fun VideoPlayerScreen(
             ) {
                 VideoSurfaceWithOverlay(
                     playerSurface = sharedPlayerSurface,
-                    lessonTitle = lessonTitle,
-                    courseTitle = courseTitle,
+                    lessonTitle = displayLessonTitle,
+                    courseTitle = displayCourseTitle,
                     uiState = uiState,
                     isFullViewport = true,
                     controlsVisible = controlsVisible,
@@ -598,6 +632,7 @@ fun VideoPlayerScreen(
                         speedMenuOpen = false
                     },
                     onToggleFullscreen = viewModel::toggleFullscreen,
+                    onNextClass = playNextClass,
                     onRetry = retryPlayback,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -624,8 +659,8 @@ fun VideoPlayerScreen(
                     ) {
                         VideoSurfaceWithOverlay(
                             playerSurface = sharedPlayerSurface,
-                            lessonTitle = lessonTitle,
-                            courseTitle = courseTitle,
+                            lessonTitle = displayLessonTitle,
+                            courseTitle = displayCourseTitle,
                             uiState = uiState,
                             isFullViewport = false,
                             controlsVisible = controlsVisible,
@@ -647,6 +682,7 @@ fun VideoPlayerScreen(
                                 speedMenuOpen = false
                             },
                             onToggleFullscreen = viewModel::toggleFullscreen,
+                            onNextClass = playNextClass,
                             onRetry = retryPlayback,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -671,13 +707,13 @@ fun VideoPlayerScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = lessonTitle,
+                                text = displayLessonTitle,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = courseTitle,
+                                text = displayCourseTitle,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -690,6 +726,13 @@ fun VideoPlayerScreen(
                             isAdmin = uiState.isAdmin,
                             screenCaptureProtectedLabel = strings.screenCaptureProtected
                         )
+
+                        uiState.nextLesson?.let { next ->
+                            NextClassActionCard(
+                                nextTitle = next.title,
+                                onNextClass = playNextClass
+                            )
+                        }
 
                         // Playback speed card (accessible touch targets, horizontally scrollable)
                         Surface(
@@ -750,11 +793,69 @@ fun VideoPlayerScreen(
     }
 }
 
+@Composable
+private fun NextClassActionCard(
+    nextTitle: String?,
+    onNextClass: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Up next",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (!nextTitle.isNullOrBlank()) {
+                    Text(
+                        text = nextTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Button(
+                onClick = onNextClass,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("next_class_button")
+            ) {
+                Text("Next class")
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
 internal fun deliverySourceDisplayLabel(deliverySource: String?, isAdmin: Boolean): String? {
     if (!isAdmin) return null
     val normalized = deliverySource?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
     return when (normalized) {
         "origin" -> "Source: Origin"
+        "local" -> "Source: Local"
         "telegram" -> "Source: Telegram"
         "direct" -> "Source: Direct"
         else -> "Source: ${normalized.replaceFirstChar { it.uppercase() }}"
@@ -885,6 +986,7 @@ private fun VideoSurfaceWithOverlay(
     onToggleSpeedMenu: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onToggleFullscreen: () -> Unit,
+    onNextClass: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -908,6 +1010,7 @@ private fun VideoSurfaceWithOverlay(
             onToggleSpeedMenu = onToggleSpeedMenu,
             onSelectSpeed = onSelectSpeed,
             onToggleFullscreen = onToggleFullscreen,
+            onNextClass = onNextClass,
             onRetry = onRetry,
             modifier = Modifier.fillMaxSize()
         )

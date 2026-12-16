@@ -144,7 +144,7 @@ final class AppState: ObservableObject {
 
     func refreshCatalogStructure() async throws -> CatalogStructure {
         do {
-            let fresh = try await api.fetchCatalogStructure()
+            let fresh = try await api.fetchUnifiedCatalogStructure()
             catalogStructure = fresh
             storage.saveCatalogStructure(fresh)
             isOfflineMode = false

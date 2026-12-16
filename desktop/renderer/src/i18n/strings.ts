@@ -64,6 +64,10 @@ export interface DesktopStrings {
   otherCoursesTitle: string;
   loadMore: string;
   emptyChapterNotice: string;
+  emptySubjectOutlineNotice: string;
+  allSubjectsLabel: string;
+  nextClassLabel: string;
+  classesLabel: string;
   expiredBadge: string;
 }
 
@@ -131,6 +135,10 @@ export const EN_STRINGS: DesktopStrings = {
   otherCoursesTitle: 'Other Courses',
   loadMore: 'Load more lessons',
   emptyChapterNotice: 'No lessons in this chapter yet.',
+  emptySubjectOutlineNotice: 'No chapters or class groups in this subject yet.',
+  allSubjectsLabel: 'All Subjects',
+  nextClassLabel: 'Next class',
+  classesLabel: 'Classes',
   expiredBadge: 'Expired'
 };
 
@@ -198,6 +206,10 @@ export const BN_STRINGS: DesktopStrings = {
   otherCoursesTitle: 'অন্যান্য কোর্স',
   loadMore: 'আরও লেসন দেখুন',
   emptyChapterNotice: 'এই অধ্যায়ে এখনো কোনো লেসন যোগ করা হয়নি।',
+  emptySubjectOutlineNotice: 'এই বিষয়ে এখনো কোনো অধ্যায় বা গ্রুপ যোগ করা হয়নি।',
+  allSubjectsLabel: 'সকল বিষয়',
+  nextClassLabel: 'পরবর্তী ক্লাস',
+  classesLabel: 'ক্লাসসমূহ',
   expiredBadge: 'মেয়াদোত্তীর্ণ'
 };
 

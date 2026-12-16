@@ -426,6 +426,301 @@ struct MyCoursesResponseDTO: Decodable {
 
 // MARK: - Curriculum
 
+enum SubjectTreeNode: Identifiable, Hashable, Codable {
+    struct FolderNode: Identifiable, Hashable, Codable {
+        let id: String
+        let title: String
+        let description: String
+        let path: [String]
+        let published: Bool
+        let children: [SubjectTreeNode]
+    }
+
+    struct ChapterNode: Identifiable, Hashable, Codable {
+        let id: String
+        let chapterId: Int64
+        let title: String
+        let description: String
+        let published: Bool
+        let lessonCount: Int?
+        let orderIndex: Int
+
+        func toChapter(fallbackSubjectId: Int64) -> Chapter {
+            Chapter(
+                id: chapterId,
+                subjectId: fallbackSubjectId,
+                title: title,
+                description: description,
+                orderIndex: orderIndex,
+                lessonCount: lessonCount,
+                published: published
+            )
+        }
+    }
+
+    case folder(FolderNode)
+    case chapter(ChapterNode)
+
+    var id: String {
+        switch self {
+        case .folder(let f): return f.id
+        case .chapter(let c): return c.id
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .folder(let f): return f.title
+        case .chapter(let c): return c.title
+        }
+    }
+
+    var published: Bool {
+        switch self {
+        case .folder(let f): return f.published
+        case .chapter(let c): return c.published
+        }
+    }
+}
+
+final class OutlineNodeDTO: Decodable {
+    let kind: String?
+    let id: FlexibleInt64?
+    let chapterId: FlexibleInt64?
+    let title: String?
+    let name: String?
+    let description: String?
+    let path: [String]?
+    let children: [OutlineNodeDTO]?
+    let published: FlexibleBool?
+    let isPublished: FlexibleBool?
+    let lessonCount: Int?
+    let orderIndex: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case kind, id, title, name, description, path, children, published
+        case chapterId = "chapter_id"
+        case isPublished = "is_published"
+        case lessonCount = "lesson_count"
+        case orderIndex = "order_index"
+    }
+
+    func toDomain(index: Int, parentPath: [String] = []) -> SubjectTreeNode? {
+        let normalizedKind = kind?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let isPublishedFlag = (published?.value ?? isPublished?.value) ?? true
+        let resolvedTitle = title?.nonEmpty ?? name?.nonEmpty
+
+        if normalizedKind == "folder" || (normalizedKind == nil && children != nil) {
+            let folderTitle = resolvedTitle ?? path?.last?.nonEmpty ?? "Folder \(index + 1)"
+            let currentPath = (path?.compactMap { $0.nonEmpty }.isEmpty == false)
+                ? (path?.compactMap { $0.nonEmpty } ?? parentPath + [folderTitle])
+                : (parentPath + [folderTitle])
+            let mappedChildren = (children ?? []).enumerated().compactMap { childIdx, childDto in
+                childDto.toDomain(index: childIdx, parentPath: currentPath)
+            }
+            let nodeId = "folder_\(currentPath.joined(separator: "/"))_\(index)"
+            return .folder(
+                SubjectTreeNode.FolderNode(
+                    id: nodeId,
+                    title: folderTitle,
+                    description: description ?? "",
+                    path: currentPath,
+                    published: isPublishedFlag,
+                    children: mappedChildren
+                )
+            )
+        }
+
+        let resolvedId = chapterId?.value ?? id?.value ?? 0
+        guard resolvedId > 0 else { return nil }
+        return .chapter(
+            SubjectTreeNode.ChapterNode(
+                id: "chapter_\(resolvedId)",
+                chapterId: resolvedId,
+                title: resolvedTitle ?? "Chapter \(resolvedId)",
+                description: description ?? "",
+                published: isPublishedFlag,
+                lessonCount: lessonCount,
+                orderIndex: orderIndex ?? index
+            )
+        )
+    }
+}
+
+enum OutlineTreeHelper {
+    static func filterPublishedTree(_ nodes: [SubjectTreeNode], includeUnpublished: Bool = false) -> [SubjectTreeNode] {
+        var result: [SubjectTreeNode] = []
+        for node in nodes {
+            guard includeUnpublished || node.published else { continue }
+            switch node {
+            case .chapter:
+                result.append(node)
+            case .folder(let folder):
+                let filteredChildren = filterPublishedTree(folder.children, includeUnpublished: includeUnpublished)
+                // Preserve folders if unpublished are included or if children are non-empty;
+                // if server explicitly sends an empty published folder keep it only if it had no unpublished-filtered children.
+                if !filteredChildren.isEmpty || folder.children.isEmpty {
+                    result.append(
+                        .folder(
+                            SubjectTreeNode.FolderNode(
+                                id: folder.id,
+                                title: folder.title,
+                                description: folder.description,
+                                path: folder.path,
+                                published: folder.published,
+                                children: filteredChildren
+                            )
+                        )
+                    )
+                }
+            }
+        }
+        return result
+    }
+
+    static func buildLegacyChapterTree(chapters: [Chapter], includeUnpublished: Bool = false) -> [SubjectTreeNode] {
+        let visible = includeUnpublished ? chapters : chapters.filter { $0.published }
+        final class MutableFolder {
+            let id: String
+            let title: String
+            let path: [String]
+            var subfolders: [String: MutableFolder] = [:]
+            var order: [EitherItem] = []
+
+            init(id: String, title: String, path: [String]) {
+                self.id = id
+                self.title = title
+                self.path = path
+            }
+        }
+        enum EitherItem {
+            case folder(MutableFolder)
+            case chapter(SubjectTreeNode.ChapterNode)
+        }
+
+        let root = MutableFolder(id: "root", title: "", path: [])
+        for (idx, chapter) in visible.enumerated() {
+            let segments: [String] = {
+                let cleaned = chapter.sectionPath.compactMap { $0.nonEmpty }
+                if !cleaned.isEmpty { return cleaned }
+                if let st = chapter.sectionTitle?.nonEmpty { return [st] }
+                return []
+            }()
+
+            var current = root
+            var builtPath: [String] = []
+            for segment in segments {
+                builtPath.append(segment)
+                if let existing = current.subfolders[segment] {
+                    current = existing
+                } else {
+                    let created = MutableFolder(
+                        id: "legacy_\(builtPath.joined(separator: "/"))",
+                        title: segment,
+                        path: builtPath
+                    )
+                    current.subfolders[segment] = created
+                    current.order.append(.folder(created))
+                    current = created
+                }
+            }
+
+            current.order.append(
+                .chapter(
+                    SubjectTreeNode.ChapterNode(
+                        id: "chapter_\(chapter.id)",
+                        chapterId: chapter.id,
+                        title: chapter.title,
+                        description: chapter.description,
+                        published: chapter.published,
+                        lessonCount: chapter.lessonCount,
+                        orderIndex: idx
+                    )
+                )
+            )
+        }
+
+        func materialize(_ folder: MutableFolder) -> [SubjectTreeNode] {
+            folder.order.map { item in
+                switch item {
+                case .folder(let sub):
+                    return .folder(
+                        SubjectTreeNode.FolderNode(
+                            id: sub.id,
+                            title: sub.title,
+                            description: "",
+                            path: sub.path,
+                            published: true,
+                            children: materialize(sub)
+                        )
+                    )
+                case .chapter(let ch):
+                    return .chapter(ch)
+                }
+            }
+        }
+
+        return materialize(root)
+    }
+
+    /// Uses `outline` as the single source of truth whenever provided (`hasOutline == true`, including empty `[]`).
+    /// Falls back to flat `chapters` ONLY when `outline` is absent (`hasOutline == false`).
+    static func resolveSubjectTree(subject: Subject, includeUnpublished: Bool = false) -> [SubjectTreeNode] {
+        if subject.hasOutline {
+            return filterPublishedTree(subject.outline, includeUnpublished: includeUnpublished)
+        }
+        return buildLegacyChapterTree(chapters: subject.chapters, includeUnpublished: includeUnpublished)
+    }
+
+    static func resolveCourseDirectTree(structure: CourseStructure, includeUnpublished: Bool = false) -> [SubjectTreeNode] {
+        if structure.hasDirectOutline {
+            return filterPublishedTree(structure.directOutline, includeUnpublished: includeUnpublished)
+        }
+        return buildLegacyChapterTree(chapters: structure.directChapters, includeUnpublished: includeUnpublished)
+    }
+
+    static func countTreeLessons(_ nodes: [SubjectTreeNode]) -> Int? {
+        var total = 0
+        var hasKnown = false
+        for node in nodes {
+            switch node {
+            case .chapter(let ch):
+                if let count = ch.lessonCount {
+                    total += count
+                    hasKnown = true
+                }
+            case .folder(let folder):
+                if let childCount = countTreeLessons(folder.children) {
+                    total += childCount
+                    hasKnown = true
+                }
+            }
+        }
+        return hasKnown ? total : nil
+    }
+
+    static func countTreeGroups(_ nodes: [SubjectTreeNode]) -> Int {
+        var total = 0
+        for node in nodes {
+            switch node {
+            case .chapter:
+                total += 1
+            case .folder(let folder):
+                total += countTreeGroups(folder.children)
+            }
+        }
+        return total
+    }
+
+    static func resolveSubjectLessonCount(_ subject: Subject) -> Int? {
+        if let explicit = subject.lessonCount { return explicit }
+        let tree = resolveSubjectTree(subject: subject)
+        if let treeCount = countTreeLessons(tree) { return treeCount }
+        let chapterCounts = subject.chapters.filter { $0.published }.compactMap(\.lessonCount)
+        return chapterCounts.isEmpty ? nil : chapterCounts.reduce(0, +)
+    }
+}
+
 struct Subject: Identifiable, Hashable, Codable {
     let id: Int64
     let courseId: Int64
@@ -435,6 +730,8 @@ struct Subject: Identifiable, Hashable, Codable {
     let chapterCount: Int?
     let lessonCount: Int?
     let chapters: [Chapter]
+    let hasOutline: Bool
+    let outline: [SubjectTreeNode]
 
     init(
         id: Int64,
@@ -444,7 +741,9 @@ struct Subject: Identifiable, Hashable, Codable {
         orderIndex: Int,
         chapterCount: Int?,
         lessonCount: Int?,
-        chapters: [Chapter] = []
+        chapters: [Chapter] = [],
+        hasOutline: Bool = false,
+        outline: [SubjectTreeNode] = []
     ) {
         self.id = id
         self.courseId = courseId
@@ -454,6 +753,8 @@ struct Subject: Identifiable, Hashable, Codable {
         self.chapterCount = chapterCount
         self.lessonCount = lessonCount
         self.chapters = chapters
+        self.hasOutline = hasOutline
+        self.outline = outline
     }
 }
 
@@ -467,9 +768,10 @@ struct SubjectDTO: Decodable {
     let chapterCount: Int?
     let lessonCount: Int?
     let chapters: [ChapterDTO]?
+    let outline: [OutlineNodeDTO]?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, name, description, chapters
+        case id, title, name, description, chapters, outline
         case courseId = "course_id"
         case orderIndex = "order_index"
         case chapterCount = "chapter_count"
@@ -479,6 +781,10 @@ struct SubjectDTO: Decodable {
     func toDomain(fallbackCourseId: Int64) -> Subject? {
         guard let id = id?.value, id > 0 else { return nil }
         let nestedChapters = (chapters ?? []).compactMap { $0.toDomain(fallbackSubjectId: id) }
+        let hasOutline = outline != nil
+        let mappedOutline = (outline ?? []).enumerated().compactMap { idx, dto in
+            dto.toDomain(index: idx)
+        }
         return Subject(
             id: id,
             courseId: courseId?.value ?? fallbackCourseId,
@@ -487,7 +793,9 @@ struct SubjectDTO: Decodable {
             orderIndex: orderIndex ?? 0,
             chapterCount: chapterCount ?? (nestedChapters.isEmpty ? nil : nestedChapters.count),
             lessonCount: lessonCount,
-            chapters: nestedChapters
+            chapters: nestedChapters,
+            hasOutline: hasOutline,
+            outline: mappedOutline
         )
     }
 }
@@ -504,6 +812,31 @@ struct Chapter: Identifiable, Hashable, Codable {
     let description: String
     let orderIndex: Int
     let lessonCount: Int?
+    let published: Bool
+    let sectionPath: [String]
+    let sectionTitle: String?
+
+    init(
+        id: Int64,
+        subjectId: Int64,
+        title: String,
+        description: String,
+        orderIndex: Int,
+        lessonCount: Int?,
+        published: Bool = true,
+        sectionPath: [String] = [],
+        sectionTitle: String? = nil
+    ) {
+        self.id = id
+        self.subjectId = subjectId
+        self.title = title
+        self.description = description
+        self.orderIndex = orderIndex
+        self.lessonCount = lessonCount
+        self.published = published
+        self.sectionPath = sectionPath
+        self.sectionTitle = sectionTitle
+    }
 }
 
 struct ChapterDTO: Decodable {
@@ -514,30 +847,57 @@ struct ChapterDTO: Decodable {
     let description: String?
     let orderIndex: Int?
     let lessonCount: Int?
+    let published: FlexibleBool?
+    let isPublished: FlexibleBool?
+    let sectionPath: [String]?
+    let sectionTitle: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, name, description
+        case id, title, name, description, published
         case subjectId = "subject_id"
         case orderIndex = "order_index"
         case lessonCount = "lesson_count"
+        case isPublished = "is_published"
+        case sectionPath = "section_path"
+        case sectionTitle = "section_title"
     }
 
     func toDomain(fallbackSubjectId: Int64) -> Chapter? {
         guard let id = id?.value, id > 0 else { return nil }
+        let cleanedPath = (sectionPath ?? []).compactMap { $0.nonEmpty }
         return Chapter(
             id: id,
             subjectId: subjectId?.value ?? fallbackSubjectId,
             title: title?.nonEmpty ?? name?.nonEmpty ?? "Chapter \(id)",
             description: description ?? "",
             orderIndex: orderIndex ?? 0,
-            lessonCount: lessonCount
+            lessonCount: lessonCount,
+            published: (published?.value ?? isPublished?.value) ?? true,
+            sectionPath: cleanedPath,
+            sectionTitle: sectionTitle?.nonEmpty
         )
     }
+}
+
+struct SubjectOutlineResult: Equatable {
+    let chapters: [Chapter]
+    let hasOutline: Bool
+    let outline: [SubjectTreeNode]
 }
 
 struct ChaptersResponseDTO: Decodable {
     let success: FlexibleBool?
     let chapters: [ChapterDTO]?
+    let outline: [OutlineNodeDTO]?
+
+    func toOutlineResult(fallbackSubjectId: Int64) -> SubjectOutlineResult {
+        let mappedChapters = (chapters ?? []).compactMap { $0.toDomain(fallbackSubjectId: fallbackSubjectId) }
+        let hasOutline = outline != nil
+        let mappedOutline = (outline ?? []).enumerated().compactMap { idx, dto in
+            dto.toDomain(index: idx)
+        }
+        return SubjectOutlineResult(chapters: mappedChapters, hasOutline: hasOutline, outline: mappedOutline)
+    }
 }
 
 struct StudyDocument: Identifiable, Hashable, Codable {
@@ -546,6 +906,37 @@ struct StudyDocument: Identifiable, Hashable, Codable {
     let title: String
     let type: String
     let summary: String
+}
+
+struct NextLessonRef: Identifiable, Hashable, Codable {
+    let id: Int64
+    let title: String
+    let chapterId: Int64?
+    let courseId: Int64?
+}
+
+struct NextLessonRefDTO: Decodable {
+    let id: FlexibleInt64?
+    let title: String?
+    let name: String?
+    let chapterId: FlexibleInt64?
+    let courseId: FlexibleInt64?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, name
+        case chapterId = "chapter_id"
+        case courseId = "course_id"
+    }
+
+    func toDomain(fallbackCourseId: Int64) -> NextLessonRef? {
+        guard let id = id?.value, id > 0 else { return nil }
+        return NextLessonRef(
+            id: id,
+            title: title?.nonEmpty ?? name?.nonEmpty ?? "Lesson \(id)",
+            chapterId: chapterId?.value,
+            courseId: courseId?.value ?? (fallbackCourseId > 0 ? fallbackCourseId : nil)
+        )
+    }
 }
 
 struct VideoLesson: Identifiable, Hashable, Codable {
@@ -562,6 +953,7 @@ struct VideoLesson: Identifiable, Hashable, Codable {
     let subjectId: Int64?
     let subjectTitle: String?
     let chapterTitle: String?
+    let nextLesson: NextLessonRef?
 
     init(
         id: Int64,
@@ -576,7 +968,8 @@ struct VideoLesson: Identifiable, Hashable, Codable {
         documents: [StudyDocument],
         subjectId: Int64? = nil,
         subjectTitle: String? = nil,
-        chapterTitle: String? = nil
+        chapterTitle: String? = nil,
+        nextLesson: NextLessonRef? = nil
     ) {
         self.id = id
         self.chapterId = chapterId
@@ -591,6 +984,7 @@ struct VideoLesson: Identifiable, Hashable, Codable {
         self.subjectId = subjectId
         self.subjectTitle = subjectTitle
         self.chapterTitle = chapterTitle
+        self.nextLesson = nextLesson
     }
 
     var isPlayableVideo: Bool {
@@ -621,6 +1015,7 @@ struct LessonDTO: Decodable {
     let subjectId: FlexibleInt64?
     let subjectTitle: String?
     let chapterTitle: String?
+    let nextLesson: NextLessonRefDTO?
 
     enum CodingKeys: String, CodingKey {
         case id, title, name, description
@@ -633,14 +1028,16 @@ struct LessonDTO: Decodable {
         case subjectId = "subject_id"
         case subjectTitle = "subject_title"
         case chapterTitle = "chapter_title"
+        case nextLesson = "next_lesson"
     }
 
-    func toDomain(fallbackChapterId: Int64, fallbackCourseId: Int64) -> VideoLesson? {
+    func toDomain(fallbackChapterId: Int64, fallbackCourseId: Int64, nextLessonOverride: NextLessonRef? = nil) -> VideoLesson? {
         guard let id = id?.value, id > 0 else { return nil }
+        let resolvedCourseId = courseId?.value ?? fallbackCourseId
         return VideoLesson(
             id: id,
             chapterId: chapterId?.value ?? fallbackChapterId,
-            courseId: courseId?.value ?? fallbackCourseId,
+            courseId: resolvedCourseId,
             title: title?.nonEmpty ?? name?.nonEmpty ?? "Lesson \(id)",
             description: description ?? "",
             durationSeconds: durationSeconds?.value ?? 0,
@@ -650,7 +1047,8 @@ struct LessonDTO: Decodable {
             documents: [],
             subjectId: subjectId?.value,
             subjectTitle: subjectTitle?.nonEmpty,
-            chapterTitle: chapterTitle?.nonEmpty
+            chapterTitle: chapterTitle?.nonEmpty,
+            nextLesson: nextLessonOverride ?? nextLesson?.toDomain(fallbackCourseId: resolvedCourseId)
         )
     }
 }
@@ -664,9 +1062,31 @@ struct CourseStructure: Equatable {
     let course: Course?
     let subjects: [Subject]
     let directChapters: [Chapter]
+    let hasDirectOutline: Bool
+    let directOutline: [SubjectTreeNode]
     let unassignedLessonsCount: Int?
     let hasUnassignedLessons: Bool
     let allLessonsCount: Int?
+
+    init(
+        course: Course?,
+        subjects: [Subject],
+        directChapters: [Chapter],
+        hasDirectOutline: Bool = false,
+        directOutline: [SubjectTreeNode] = [],
+        unassignedLessonsCount: Int?,
+        hasUnassignedLessons: Bool,
+        allLessonsCount: Int?
+    ) {
+        self.course = course
+        self.subjects = subjects
+        self.directChapters = directChapters
+        self.hasDirectOutline = hasDirectOutline
+        self.directOutline = directOutline
+        self.unassignedLessonsCount = unassignedLessonsCount
+        self.hasUnassignedLessons = hasUnassignedLessons
+        self.allLessonsCount = allLessonsCount
+    }
 }
 
 struct CourseStructureResponseDTO: Decodable {
@@ -675,13 +1095,14 @@ struct CourseStructureResponseDTO: Decodable {
     let subjects: [SubjectDTO]?
     let chapters: [ChapterDTO]?
     let directChapters: [ChapterDTO]?
+    let outline: [OutlineNodeDTO]?
     let unassignedLessonsCount: Int?
     let hasUnassignedLessons: FlexibleBool?
     let allLessonsCount: Int?
     let unassignedLessons: [LessonDTO]?
 
     enum CodingKeys: String, CodingKey {
-        case success, course, subjects, chapters
+        case success, course, subjects, chapters, outline
         case directChapters = "direct_chapters"
         case unassignedLessonsCount = "unassigned_lessons_count"
         case hasUnassignedLessons = "has_unassigned_lessons"
@@ -695,6 +1116,10 @@ struct CourseStructureResponseDTO: Decodable {
         let mappedDirectChapters = ((directChapters ?? chapters) ?? []).compactMap {
             $0.toDomain(fallbackSubjectId: 0)
         }
+        let hasDirectOutline = outline != nil
+        let mappedDirectOutline = (outline ?? []).enumerated().compactMap { idx, dto in
+            dto.toDomain(index: idx)
+        }
         let resolvedUnassignedCount = unassignedLessonsCount ?? unassignedLessons?.count
         let hasUnassigned = (hasUnassignedLessons?.value == true)
             || ((resolvedUnassignedCount ?? 0) > 0)
@@ -703,6 +1128,8 @@ struct CourseStructureResponseDTO: Decodable {
             course: course?.toDomain(),
             subjects: mappedSubjects,
             directChapters: mappedDirectChapters,
+            hasDirectOutline: hasDirectOutline,
+            directOutline: mappedDirectOutline,
             unassignedLessonsCount: resolvedUnassignedCount,
             hasUnassignedLessons: hasUnassigned,
             allLessonsCount: allLessonsCount
@@ -759,10 +1186,12 @@ struct LessonDetailResponseDTO: Decodable {
     let success: FlexibleBool?
     let lesson: LessonDTO?
     let isBookmarked: FlexibleBool?
+    let nextLesson: NextLessonRefDTO?
 
     enum CodingKeys: String, CodingKey {
         case success, lesson
         case isBookmarked = "is_bookmarked"
+        case nextLesson = "next_lesson"
     }
 }
 
@@ -931,9 +1360,14 @@ struct LessonPlayResponseDTO: Decodable {
     let downloadProgress: Double?
     let uploadProgress: Double?
     let retryAfterSeconds: Int?
+    let retryAfterSecondsAlt: Int?
     let code: String?
     let error: String?
     let message: String?
+
+    var resolvedRetryAfterSeconds: Int? {
+        retryAfterSecondsAlt ?? retryAfterSeconds
+    }
 
     enum CodingKeys: String, CodingKey {
         case success, status, url, headers, phase, code, error, message
@@ -944,6 +1378,7 @@ struct LessonPlayResponseDTO: Decodable {
         case downloadProgress = "download_progress"
         case uploadProgress = "upload_progress"
         case retryAfterSeconds = "retry_after"
+        case retryAfterSecondsAlt = "retry_after_seconds"
     }
 }
 
@@ -1039,6 +1474,7 @@ enum VideoSourceVisibility {
         }
         switch raw {
         case "origin": return "Source: Origin"
+        case "local": return "Source: Local"
         case "telegram": return "Source: Telegram"
         case "direct": return "Source: Direct"
         default: return "Source: \(raw.prefix(1).uppercased())\(raw.dropFirst())"

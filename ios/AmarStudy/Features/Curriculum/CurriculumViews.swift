@@ -199,7 +199,8 @@ struct CourseDetailView: View {
             .frame(maxWidth: .infinity)
             .padding(16)
         } else {
-            LazyVStack(spacing: 12) {
+            let directTree = structure.map { OutlineTreeHelper.resolveCourseDirectTree(structure: $0) } ?? []
+            LazyVStack(spacing: 14) {
                 if structure?.hasUnassignedLessons == true {
                     Button {
                         unassignedOnly = true
@@ -230,127 +231,87 @@ struct CourseDetailView: View {
                     .buttonStyle(.plain)
                 }
 
-                ForEach(subjects) { subject in
-                    VStack(alignment: .leading, spacing: 0) {
-                        NavigationLink {
-                            SubjectChaptersView(
-                                courseId: courseId,
-                                courseTitle: course?.title ?? initialTitle,
-                                subject: subject,
-                                onPlayLesson: onPlayLesson
-                            )
-                        } label: {
-                            HStack(spacing: 12) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(AmarTheme.primary(for: scheme).opacity(0.14))
-                                        .frame(width: 42, height: 42)
-                                    Image(systemName: "book.closed.fill")
-                                        .foregroundColor(AmarTheme.primary(for: scheme))
-                                }
-                                VStack(alignment: .leading, spacing: 2) {
+                if !subjects.isEmpty {
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 12),
+                            GridItem(.flexible(), spacing: 12)
+                        ],
+                        spacing: 12
+                    ) {
+                        ForEach(subjects) { subject in
+                            let resolvedLessonCount = OutlineTreeHelper.resolveSubjectLessonCount(subject)
+                            NavigationLink {
+                                SubjectOutlineView(
+                                    courseId: courseId,
+                                    courseTitle: course?.title ?? initialTitle,
+                                    subject: subject,
+                                    nodesOverride: nil,
+                                    breadcrumbTrail: [course?.title ?? initialTitle, subject.title],
+                                    onPlayLesson: onPlayLesson
+                                )
+                            } label: {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack {
+                                        ZStack {
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .fill(AmarTheme.primary(for: scheme).opacity(0.14))
+                                                .frame(width: 40, height: 40)
+                                            Image(systemName: "book.closed.fill")
+                                                .foregroundColor(AmarTheme.primary(for: scheme))
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                    }
+
                                     Text(subject.title)
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.primary)
+                                        .lineLimit(2)
                                         .multilineTextAlignment(.leading)
-                                    let count = subject.chapters.isEmpty ? subject.chapterCount : subject.chapters.count
-                                    if let count {
-                                        Text("\(count) chapter\(count == 1 ? "" : "s")")
-                                            .font(.caption)
+
+                                    Spacer(minLength: 0)
+
+                                    if let lessonCount = resolvedLessonCount {
+                                        Text("\(lessonCount) \(lessonCount == 1 ? "class" : "classes")")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(.secondary)
+                                    } else if let chCount = subject.chapterCount {
+                                        Text("\(chCount) \(chCount == 1 ? "group" : "groups")")
+                                            .font(.caption.weight(.medium))
                                             .foregroundStyle(.secondary)
                                     }
                                 }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .foregroundStyle(.tertiary)
+                                .padding(14)
+                                .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
+                                .background(AmarTheme.surface(for: scheme))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .stroke(AmarTheme.border(for: scheme), lineWidth: 1)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
-                            .padding(12)
-                        }
-
-                        if !subject.chapters.isEmpty {
-                            Divider()
-                            VStack(spacing: 4) {
-                                ForEach(subject.chapters) { chapter in
-                                    NavigationLink {
-                                        ChapterLessonsView(
-                                            courseId: courseId,
-                                            courseTitle: course?.title ?? initialTitle,
-                                            chapter: chapter,
-                                            onPlayLesson: onPlayLesson
-                                        )
-                                    } label: {
-                                        HStack(spacing: 10) {
-                                            Image(systemName: "folder.fill")
-                                                .font(.caption)
-                                                .foregroundColor(AmarTheme.secondary(for: scheme))
-                                            Text(chapter.title)
-                                                .font(.footnote.weight(.medium))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(1)
-                                            Spacer()
-                                            if let lCount = chapter.lessonCount {
-                                                Text(lCount == 0 ? "Empty" : "\(lCount)")
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                        }
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 8)
-                                    }
-                                }
-                            }
-                            .padding(.bottom, 6)
+                            .buttonStyle(.plain)
                         }
                     }
-                    .background(AmarTheme.surface(for: scheme))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(AmarTheme.border(for: scheme), lineWidth: 1)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
 
-                if !directChapters.isEmpty {
+                if !directTree.isEmpty {
                     Text(appState.strings.chaptersTitle)
                         .font(.headline)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 4)
 
-                    ForEach(directChapters) { chapter in
-                        NavigationLink {
-                            ChapterLessonsView(
-                                courseId: courseId,
-                                courseTitle: course?.title ?? initialTitle,
-                                chapter: chapter,
-                                onPlayLesson: onPlayLesson
-                            )
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "folder.fill")
-                                    .foregroundColor(AmarTheme.secondary(for: scheme))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(chapter.title)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                    if let count = chapter.lessonCount {
-                                        Text(count == 0 ? "No lessons yet" : "\(count) lesson\(count == 1 ? "" : "s")")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .padding(12)
-                            .background(AmarTheme.surface(for: scheme))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(AmarTheme.border(for: scheme), lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
-                    }
+                    OutlineNodesListView(
+                        nodes: directTree,
+                        courseId: courseId,
+                        courseTitle: course?.title ?? initialTitle,
+                        subject: nil,
+                        breadcrumbTrail: [course?.title ?? initialTitle],
+                        onPlayLesson: onPlayLesson
+                    )
                 }
             }
         }
@@ -635,13 +596,15 @@ private struct LessonRowCardView: View {
     var body: some View {
         HStack(spacing: 10) {
             Button {
+                let savedResume = appState.continueWatching
+                    .first(where: { $0.lessonId == lesson.id })?.positionSeconds ?? 0
                 onPlayLesson(
                     PlayerLaunchPayload(
                         lessonId: lesson.id,
                         courseId: courseId,
                         lessonTitle: lesson.title,
                         courseTitle: courseTitle,
-                        resumeSeconds: 0
+                        resumeSeconds: savedResume
                     )
                 )
             } label: {
@@ -702,88 +665,197 @@ private struct LessonRowCardView: View {
     }
 }
 
-struct SubjectChaptersView: View {
+struct OutlineNodesListView: View {
+    let nodes: [SubjectTreeNode]
     let courseId: Int64
     let courseTitle: String
-    let subject: Subject
+    let subject: Subject?
+    let breadcrumbTrail: [String]
+    let onPlayLesson: (PlayerLaunchPayload) -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        LazyVStack(spacing: 10) {
+            ForEach(nodes) { node in
+                switch node {
+                case .folder(let folder):
+                    let childLessons = OutlineTreeHelper.countTreeLessons(folder.children)
+                    let groupCount = OutlineTreeHelper.countTreeGroups(folder.children)
+                    NavigationLink {
+                        SubjectOutlineView(
+                            courseId: courseId,
+                            courseTitle: courseTitle,
+                            subject: subject,
+                            nodesOverride: folder.children,
+                            breadcrumbTrail: breadcrumbTrail + [folder.title],
+                            onPlayLesson: onPlayLesson
+                        )
+                    } label: {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(AmarTheme.primary(for: scheme).opacity(0.14))
+                                    .frame(width: 42, height: 42)
+                                Image(systemName: "folder.fill")
+                                    .foregroundColor(AmarTheme.primary(for: scheme))
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(folder.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                if let childLessons {
+                                    Text("\(groupCount) \(groupCount == 1 ? "group" : "groups") • \(childLessons) \(childLessons == 1 ? "class" : "classes")")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text("\(groupCount) \(groupCount == 1 ? "group" : "groups")")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(12)
+                        .background(AmarTheme.surface(for: scheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(AmarTheme.border(for: scheme), lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                case .chapter(let chapterNode):
+                    NavigationLink {
+                        ChapterLessonsView(
+                            courseId: courseId,
+                            courseTitle: courseTitle,
+                            chapter: chapterNode.toChapter(fallbackSubjectId: subject?.id ?? 0),
+                            onPlayLesson: onPlayLesson
+                        )
+                    } label: {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(AmarTheme.secondary(for: scheme).opacity(0.14))
+                                    .frame(width: 42, height: 42)
+                                Image(systemName: "play.rectangle.on.rectangle.fill")
+                                    .foregroundColor(AmarTheme.secondary(for: scheme))
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(chapterNode.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                if let count = chapterNode.lessonCount {
+                                    Text(count == 0 ? "No lessons yet" : "\(count) \(count == 1 ? "lesson" : "lessons")")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(12)
+                        .background(AmarTheme.surface(for: scheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(AmarTheme.border(for: scheme), lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+struct SubjectOutlineView: View {
+    let courseId: Int64
+    let courseTitle: String
+    let subject: Subject?
+    let nodesOverride: [SubjectTreeNode]?
+    let breadcrumbTrail: [String]
     let onPlayLesson: (PlayerLaunchPayload) -> Void
 
     @EnvironmentObject private var appState: AppState
     @Environment(\.colorScheme) private var scheme
-    @State private var chapters: [Chapter] = []
+    @Environment(\.dismiss) private var dismiss
+    @State private var nodes: [SubjectTreeNode] = []
     @State private var resolvedTitle: String?
-    @State private var isLoading = true
+    @State private var isLoading = false
     @State private var errorMessage: String?
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 10) {
-                if isLoading && chapters.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                if !breadcrumbTrail.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            Button {
+                                dismiss()
+                            } label: {
+                                Label(
+                                    nodesOverride == nil ? appState.strings.allSubjectsTitle : (breadcrumbTrail.dropLast().last ?? appState.strings.allSubjectsTitle),
+                                    systemImage: "chevron.left"
+                                )
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(AmarTheme.surfaceVariant(for: scheme))
+                                .foregroundColor(AmarTheme.primary(for: scheme))
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Text(breadcrumbTrail.joined(separator: " / "))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+
+                if isLoading && nodes.isEmpty {
                     ShimmerPlaceholder(height: 68)
                     ShimmerPlaceholder(height: 68)
-                } else if let errorMessage, chapters.isEmpty {
+                } else if let errorMessage, nodes.isEmpty {
                     VStack(spacing: 10) {
                         Text(errorMessage).font(.footnote).foregroundStyle(.secondary)
                         Button(appState.strings.retry) { Task { await load() } }
                             .buttonStyle(.borderedProminent)
                     }
+                    .frame(maxWidth: .infinity)
                     .padding(24)
-                } else if chapters.isEmpty {
+                } else if nodes.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "folder")
                             .font(.title2)
                             .foregroundStyle(.secondary)
-                        Text("No chapters available")
-                            .font(.headline)
-                        Text("Chapters will appear here once published.")
-                            .font(.caption)
+                        Text(appState.strings.emptySubjectOutlineNotice)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                         Button(appState.strings.refreshLabel) { Task { await load() } }
                             .buttonStyle(.bordered)
                     }
+                    .frame(maxWidth: .infinity)
                     .padding(28)
                 } else {
-                    ForEach(chapters) { chapter in
-                        NavigationLink {
-                            ChapterLessonsView(
-                                courseId: courseId,
-                                courseTitle: courseTitle,
-                                chapter: chapter,
-                                onPlayLesson: onPlayLesson
-                            )
-                        } label: {
-                            HStack(spacing: 12) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(AmarTheme.secondary(for: scheme).opacity(0.14))
-                                        .frame(width: 42, height: 42)
-                                    Image(systemName: "folder.fill")
-                                        .foregroundColor(AmarTheme.secondary(for: scheme))
-                                }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(chapter.title)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                        .multilineTextAlignment(.leading)
-                                    if let count = chapter.lessonCount {
-                                        Text(count == 0 ? "No lessons yet" : "\(count) lesson\(count == 1 ? "" : "s")")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .padding(12)
-                            .background(AmarTheme.surface(for: scheme))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(AmarTheme.border(for: scheme), lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
-                    }
+                    OutlineNodesListView(
+                        nodes: nodes,
+                        courseId: courseId,
+                        courseTitle: courseTitle,
+                        subject: subject,
+                        breadcrumbTrail: breadcrumbTrail,
+                        onPlayLesson: onPlayLesson
+                    )
                 }
             }
             .padding(16)
@@ -791,7 +863,7 @@ struct SubjectChaptersView: View {
             .frame(maxWidth: .infinity)
         }
         .background(AmarTheme.background(for: scheme).ignoresSafeArea())
-        .navigationTitle(resolvedTitle ?? subject.title)
+        .navigationTitle(resolvedTitle ?? breadcrumbTrail.last ?? subject?.title ?? appState.strings.chaptersTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -804,15 +876,22 @@ struct SubjectChaptersView: View {
             }
         }
         .onAppear {
-            if chapters.isEmpty && !subject.chapters.isEmpty {
-                chapters = subject.chapters
+            if let nodesOverride {
+                nodes = OutlineTreeHelper.filterPublishedTree(nodesOverride)
+            } else if let subject {
+                nodes = OutlineTreeHelper.resolveSubjectTree(subject: subject)
             }
         }
         .refreshable { await load() }
-        .task { await load() }
+        .task {
+            if nodesOverride == nil, let subject, !subject.hasOutline && subject.chapters.isEmpty {
+                await load()
+            }
+        }
     }
 
     private func load() async {
+        guard nodesOverride == nil, let subject else { return }
         isLoading = true
         errorMessage = nil
         do {
@@ -820,17 +899,49 @@ struct SubjectChaptersView: View {
                 let structure = try await appState.api.fetchCourseStructure(courseId: courseId)
                 if let matched = structure.subjects.first(where: { $0.id == subject.id }) {
                     resolvedTitle = matched.title
-                    chapters = matched.chapters
+                    let tree = OutlineTreeHelper.resolveSubjectTree(subject: matched)
+                    if matched.hasOutline || !tree.isEmpty {
+                        nodes = tree
+                    } else {
+                        let subOutline = try await appState.api.fetchSubjectOutline(subjectId: subject.id)
+                        nodes = subOutline.hasOutline
+                            ? OutlineTreeHelper.filterPublishedTree(subOutline.outline)
+                            : OutlineTreeHelper.buildLegacyChapterTree(chapters: subOutline.chapters)
+                    }
                 } else {
-                    chapters = []
+                    let subOutline = try await appState.api.fetchSubjectOutline(subjectId: subject.id)
+                    nodes = subOutline.hasOutline
+                        ? OutlineTreeHelper.filterPublishedTree(subOutline.outline)
+                        : OutlineTreeHelper.buildLegacyChapterTree(chapters: subOutline.chapters)
                 }
             } else {
-                chapters = try await appState.api.fetchChapters(subjectId: subject.id)
+                let subOutline = try await appState.api.fetchSubjectOutline(subjectId: subject.id)
+                nodes = subOutline.hasOutline
+                    ? OutlineTreeHelper.filterPublishedTree(subOutline.outline)
+                    : OutlineTreeHelper.buildLegacyChapterTree(chapters: subOutline.chapters)
             }
         } catch {
             errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+}
+
+struct SubjectChaptersView: View {
+    let courseId: Int64
+    let courseTitle: String
+    let subject: Subject
+    let onPlayLesson: (PlayerLaunchPayload) -> Void
+
+    var body: some View {
+        SubjectOutlineView(
+            courseId: courseId,
+            courseTitle: courseTitle,
+            subject: subject,
+            nodesOverride: nil,
+            breadcrumbTrail: [courseTitle, subject.title].filter { !$0.isEmpty },
+            onPlayLesson: onPlayLesson
+        )
     }
 }
 
@@ -957,13 +1068,15 @@ struct LessonDetailView: View {
 
                 HStack(spacing: 12) {
                     Button {
+                        let savedResume = appState.continueWatching
+                            .first(where: { $0.lessonId == lessonId })?.positionSeconds ?? 0
                         onPlayLesson(
                             PlayerLaunchPayload(
                                 lessonId: lessonId,
                                 courseId: courseId,
                                 lessonTitle: lesson?.title ?? fallbackTitle,
                                 courseTitle: courseTitle,
-                                resumeSeconds: 0
+                                resumeSeconds: savedResume
                             )
                         )
                     } label: {

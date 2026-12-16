@@ -231,7 +231,7 @@ async function createDesktopRuntime(): Promise<{
 
   ipcMain.handle('catalog:getStructure', async () => {
     try {
-      const fresh = await apiClient.getCatalogStructure();
+      const fresh = await apiClient.discoverCatalog();
       prefsStore.saveCachedCatalogStructure(fresh);
       return fresh;
     } catch (err) {
@@ -255,6 +255,7 @@ async function createDesktopRuntime(): Promise<{
   ipcMain.handle('catalog:getCourseDetails', (_e, courseId: number) => apiClient.getCourseDetails(courseId));
   ipcMain.handle('catalog:getCourseSubjects', (_e, courseId: number) => apiClient.getCourseSubjects(courseId));
   ipcMain.handle('catalog:getSubjectChapters', (_e, subjectId: number) => apiClient.getSubjectChapters(subjectId));
+  ipcMain.handle('catalog:getSubjectOutline', (_e, subjectId: number) => apiClient.getSubjectOutline(subjectId));
   ipcMain.handle('catalog:getChapterLessons', (_e, chapterId: number, courseId: number) =>
     apiClient.getChapterLessons(chapterId, courseId)
   );

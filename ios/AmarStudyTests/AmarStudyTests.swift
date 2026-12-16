@@ -204,5 +204,190 @@ final class AmarStudyTests: XCTestCase {
             expiresAt: "2020-01-01T00:00:00Z"
         )
         XCTAssertTrue(expiredCourse.isExpired)
+        XCTAssertEqual(VideoSourceVisibility.displayLabel(deliverySource: "local", isAdmin: true), "Source: Local")
+        XCTAssertNil(VideoSourceVisibility.displayLabel(deliverySource: "local", isAdmin: false))
+    }
+
+    func testUdvashAndAcsRecursiveOutlineAndHierarchyParity() throws {
+        // Udvash 1st Year (90002): Physics -> অধ্যায়-১ : ভৌতজগৎ ও পরিমাপ -> [Archive, Regular Live, One Shot, Solve]
+        let udvash1Json = """
+        {
+          "success": true,
+          "course": {"id": 90002, "title": "Udvash 1st Year"},
+          "subjects": [
+            {
+              "id": 910,
+              "title": "Physics",
+              "lesson_count": 24,
+              "outline": [
+                {
+                  "kind": "folder",
+                  "title": "অধ্যায়-১ : ভৌতজগৎ ও পরিমাপ",
+                  "path": ["অধ্যায়-১ : ভৌতজগৎ ও পরিমাপ"],
+                  "published": true,
+                  "children": [
+                    {"kind": "chapter", "id": 1001, "title": "Archive", "published": true, "lesson_count": 8},
+                    {"kind": "chapter", "id": 1002, "title": "Regular Live", "published": true, "lesson_count": 6},
+                    {"kind": "chapter", "id": 1003, "title": "One Shot", "published": true, "lesson_count": 5},
+                    {"kind": "chapter", "id": 1004, "title": "Solve", "published": true, "lesson_count": 5},
+                    {"kind": "chapter", "id": 1005, "title": "Draft Hidden", "published": false, "lesson_count": 2}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let udvash1 = try JSONDecoder()
+            .decode(CourseStructureResponseDTO.self, from: udvash1Json)
+            .toDomain(fallbackCourseId: 90002)
+        let physics1 = try XCTUnwrap(udvash1.subjects.first)
+        let tree1 = OutlineTreeHelper.resolveSubjectTree(subject: physics1)
+        XCTAssertEqual(tree1.count, 1)
+        guard case .folder(let chapter1) = tree1[0] else {
+            return XCTFail("Expected named chapter folder under Physics")
+        }
+        XCTAssertEqual(chapter1.title, "অধ্যায়-১ : ভৌতজগৎ ও পরিমাপ")
+        XCTAssertEqual(chapter1.children.map(\.title), ["Archive", "Regular Live", "One Shot", "Solve"])
+
+        // Udvash 2nd Year (120016): Physics -> অধ্যায়-১ : তাপগতিবিদ্যা
+        let udvash2Json = """
+        {
+          "success": true,
+          "course": {"id": 120016, "title": "Udvash 2nd Year"},
+          "subjects": [
+            {
+              "id": 920,
+              "title": "Physics",
+              "outline": [
+                {
+                  "kind": "folder",
+                  "title": "অধ্যায়-১ : তাপগতিবিদ্যা",
+                  "path": ["অধ্যায়-১ : তাপগতিবিদ্যা"],
+                  "published": true,
+                  "children": [
+                    {"kind": "chapter", "id": 2001, "title": "Archive", "published": true, "lesson_count": 10},
+                    {"kind": "chapter", "id": 2002, "title": "Regular Live", "published": true, "lesson_count": 4}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let udvash2 = try JSONDecoder()
+            .decode(CourseStructureResponseDTO.self, from: udvash2Json)
+            .toDomain(fallbackCourseId: 120016)
+        let physics2 = try XCTUnwrap(udvash2.subjects.first)
+        let tree2 = OutlineTreeHelper.resolveSubjectTree(subject: physics2)
+        XCTAssertEqual(tree2.first?.title, "অধ্যায়-১ : তাপগতিবিদ্যা")
+        XCTAssertEqual(OutlineTreeHelper.resolveSubjectLessonCount(physics2), 14)
+
+        // GET /api/subjects/{id}/chapters top-level outline
+        let subjectChaptersJson = """
+        {
+          "success": true,
+          "outline": [
+            {
+              "kind": "folder",
+              "title": "ভেক্টর",
+              "path": ["ভেক্টর"],
+              "children": [
+                {"kind": "chapter", "id": 3001, "title": "Main Classes", "published": true, "lesson_count": 12}
+              ]
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        let subjectOutline = try JSONDecoder()
+            .decode(ChaptersResponseDTO.self, from: subjectChaptersJson)
+            .toOutlineResult(fallbackSubjectId: 120010)
+        XCTAssertTrue(subjectOutline.hasOutline)
+        XCTAssertEqual(subjectOutline.outline.first?.title, "ভেক্টর")
+    }
+
+    func testEmptyOutlineIsSourceOfTruthAndLegacyFallbackAppliesOnlyWhenOutlineAbsent() throws {
+        // Explicit empty outline: must NOT fall back to legacy chapters array
+        let emptyOutlineSubject = try JSONDecoder().decode(
+            SubjectDTO.self,
+            from: """
+            {
+              "id": 44,
+              "title": "Math",
+              "outline": [],
+              "chapters": [
+                {"id": 901, "title": "Should Not Appear", "lesson_count": 5}
+              ]
+            }
+            """.data(using: .utf8)!
+        ).toDomain(fallbackCourseId: 90002)!
+        XCTAssertTrue(emptyOutlineSubject.hasOutline)
+        XCTAssertTrue(OutlineTreeHelper.resolveSubjectTree(subject: emptyOutlineSubject).isEmpty)
+
+        // Absent outline: falls back cleanly to chapters using section_path / section_title
+        let legacySubject = try JSONDecoder().decode(
+            SubjectDTO.self,
+            from: """
+            {
+              "id": 45,
+              "title": "Chemistry",
+              "chapters": [
+                {"id": 902, "title": "Archive", "section_path": ["অধ্যায়-২"], "lesson_count": 3, "published": true},
+                {"id": 903, "title": "Solve", "section_title": "অধ্যায়-২", "lesson_count": 2, "published": true}
+              ]
+            }
+            """.data(using: .utf8)!
+        ).toDomain(fallbackCourseId: 120010)!
+        XCTAssertFalse(legacySubject.hasOutline)
+        let legacyTree = OutlineTreeHelper.resolveSubjectTree(subject: legacySubject)
+        XCTAssertEqual(legacyTree.count, 1)
+        guard case .folder(let folder) = legacyTree[0] else {
+            return XCTFail("Expected legacy folder grouping")
+        }
+        XCTAssertEqual(folder.title, "অধ্যায়-২")
+        XCTAssertEqual(folder.children.map(\.title), ["Archive", "Solve"])
+    }
+
+    func testLessonDetailNextLessonAndRetryAfterSecondsDecoding() throws {
+        let detailJson = """
+        {
+          "success": true,
+          "lesson": {
+            "id": 501,
+            "chapter_id": 1001,
+            "course_id": 90002,
+            "title": "Lecture 1"
+          },
+          "next_lesson": {
+            "id": 502,
+            "title": "Lecture 2",
+            "chapter_id": 1001,
+            "course_id": 90002
+          }
+        }
+        """.data(using: .utf8)!
+        let dto = try JSONDecoder().decode(LessonDetailResponseDTO.self, from: detailJson)
+        let lesson = try XCTUnwrap(
+            dto.lesson?.toDomain(
+                fallbackChapterId: 0,
+                fallbackCourseId: 90002,
+                nextLessonOverride: dto.nextLesson?.toDomain(fallbackCourseId: 90002)
+            )
+        )
+        XCTAssertEqual(lesson.nextLesson?.id, 502)
+        XCTAssertEqual(lesson.nextLesson?.title, "Lecture 2")
+
+        let play202Json = """
+        {
+          "status": "preparing",
+          "phase": "downloading",
+          "progress_percent": 42,
+          "retry_after_seconds": 4
+        }
+        """.data(using: .utf8)!
+        let playDto = try JSONDecoder().decode(LessonPlayResponseDTO.self, from: play202Json)
+        XCTAssertEqual(playDto.resolvedRetryAfterSeconds, 4)
     }
 }

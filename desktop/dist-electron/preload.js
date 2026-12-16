@@ -21,6 +21,7 @@ const api = {
     getCourseDetails: (courseId) => electron_1.ipcRenderer.invoke('catalog:getCourseDetails', courseId),
     getCourseSubjects: (courseId) => electron_1.ipcRenderer.invoke('catalog:getCourseSubjects', courseId),
     getSubjectChapters: (subjectId) => electron_1.ipcRenderer.invoke('catalog:getSubjectChapters', subjectId),
+    getSubjectOutline: (subjectId) => electron_1.ipcRenderer.invoke('catalog:getSubjectOutline', subjectId),
     getChapterLessons: (chapterId, courseId) => electron_1.ipcRenderer.invoke('catalog:getChapterLessons', chapterId, courseId),
     getLessonDetail: (lessonId, courseId, chapterId) => electron_1.ipcRenderer.invoke('catalog:getLessonDetail', lessonId, courseId, chapterId),
     getFavoriteCourseIds: () => electron_1.ipcRenderer.invoke('saved:getFavoriteCourseIds'),

@@ -14,6 +14,9 @@ import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.CourseRepository
 import com.example.domain.repository.CurriculumRepository
 import com.example.domain.repository.HealthRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import javax.inject.Inject
 
 class ValidateSessionUseCase @Inject constructor(
@@ -70,10 +73,47 @@ class GetEnrolledCoursesUseCase @Inject constructor(
 }
 
 class GetCatalogStructureUseCase @Inject constructor(
-    private val curriculumRepository: CurriculumRepository
+    internal val curriculumRepository: CurriculumRepository
 ) {
     suspend operator fun invoke(): AppResult<CatalogStructure> =
         curriculumRepository.getCatalogStructure()
+
+    suspend fun getCached(): CatalogStructure? =
+        curriculumRepository.getCachedCatalogStructure()
+}
+
+class DiscoverCatalogUseCase @Inject constructor(
+    private val curriculumRepository: CurriculumRepository,
+    private val courseRepository: CourseRepository
+) {
+    suspend operator fun invoke(): AppResult<CatalogStructure> = coroutineScope {
+        when (val providersResult = curriculumRepository.getProviders()) {
+            is AppResult.Success -> {
+                val providers = providersResult.data
+                val hydratedProviders = providers.map { provider ->
+                    async {
+                        when (val coursesRes = courseRepository.getProviderCourses(provider.slug)) {
+                            is AppResult.Success -> provider.copy(
+                                courses = coursesRes.data,
+                                courseCount = provider.courseCount ?: coursesRes.data.size
+                            )
+                            is AppResult.Error -> provider
+                        }
+                    }
+                }.awaitAll()
+                val structure = CatalogStructure(
+                    providers = hydratedProviders,
+                    unassignedCourses = emptyList(),
+                    isFromOfflineCache = false
+                )
+                curriculumRepository.saveCatalogStructure(structure)
+                AppResult.Success(structure)
+            }
+            is AppResult.Error -> {
+                curriculumRepository.getCatalogStructure()
+            }
+        }
+    }
 
     suspend fun getCached(): CatalogStructure? =
         curriculumRepository.getCachedCatalogStructure()

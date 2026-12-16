@@ -87,6 +87,10 @@ struct AppStrings {
     let playbackSpeed: String
     let gettingVideoReady: String
     let videoErrorTitle: String
+    let allSubjectsTitle: String
+    let classesTitle: String
+    let nextClassLabel: String
+    let emptySubjectOutlineNotice: String
 
     static func forLanguage(_ language: AppLanguage) -> AppStrings {
         switch language {
@@ -146,7 +150,11 @@ struct AppStrings {
                 screenCaptureProtected: "Screen capture protected",
                 playbackSpeed: "Playback speed",
                 gettingVideoReady: "Getting video ready",
-                videoErrorTitle: "Unable to play video"
+                videoErrorTitle: "Unable to play video",
+                allSubjectsTitle: "All Subjects",
+                classesTitle: "Classes",
+                nextClassLabel: "Next class",
+                emptySubjectOutlineNotice: "No published chapters or class groups yet."
             )
         case .bangla:
             return AppStrings(
@@ -204,7 +212,11 @@ struct AppStrings {
                 screenCaptureProtected: "স্ক্রিন ক্যাপচার সুরক্ষিত",
                 playbackSpeed: "প্লেব্যাক স্পিড",
                 gettingVideoReady: "ভিডিও প্রস্তুত করা হচ্ছে",
-                videoErrorTitle: "ভিডিও চালু করা যায়নি"
+                videoErrorTitle: "ভিডিও চালু করা যায়নি",
+                allSubjectsTitle: "সব বিষয়",
+                classesTitle: "ক্লাসসমূহ",
+                nextClassLabel: "পরবর্তী ক্লাস",
+                emptySubjectOutlineNotice: "এখনো কোনো প্রকাশিত অধ্যায় বা ক্লাস গ্রুপ নেই।"
             )
         }
     }

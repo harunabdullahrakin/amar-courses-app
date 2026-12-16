@@ -14,6 +14,7 @@ import com.example.domain.model.groupCoursesByArchiveYear
 import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.BookmarkRepository
 import com.example.domain.repository.PlaybackRepository
+import com.example.domain.usecase.DiscoverCatalogUseCase
 import com.example.domain.usecase.GetCatalogStructureUseCase
 import com.example.domain.usecase.GetEnrolledCoursesUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -61,13 +62,45 @@ data class HomeUiState(
 }
 
 @HiltViewModel
-class HomeViewModel @Inject constructor(
+class HomeViewModel private constructor(
     private val authRepository: AuthRepository,
-    private val getCatalogStructureUseCase: GetCatalogStructureUseCase,
+    private val fetchCatalog: suspend () -> AppResult<CatalogStructure>,
+    private val fetchCachedCatalog: suspend () -> CatalogStructure?,
     private val getEnrolledCoursesUseCase: GetEnrolledCoursesUseCase,
     private val playbackRepository: PlaybackRepository,
     private val bookmarkRepository: BookmarkRepository
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        authRepository: AuthRepository,
+        discoverCatalogUseCase: DiscoverCatalogUseCase,
+        getEnrolledCoursesUseCase: GetEnrolledCoursesUseCase,
+        playbackRepository: PlaybackRepository,
+        bookmarkRepository: BookmarkRepository
+    ) : this(
+        authRepository = authRepository,
+        fetchCatalog = { discoverCatalogUseCase() },
+        fetchCachedCatalog = { discoverCatalogUseCase.getCached() },
+        getEnrolledCoursesUseCase = getEnrolledCoursesUseCase,
+        playbackRepository = playbackRepository,
+        bookmarkRepository = bookmarkRepository
+    )
+
+    constructor(
+        authRepository: AuthRepository,
+        getCatalogStructureUseCase: GetCatalogStructureUseCase,
+        getEnrolledCoursesUseCase: GetEnrolledCoursesUseCase,
+        playbackRepository: PlaybackRepository,
+        bookmarkRepository: BookmarkRepository
+    ) : this(
+        authRepository = authRepository,
+        fetchCatalog = { getCatalogStructureUseCase() },
+        fetchCachedCatalog = { getCatalogStructureUseCase.getCached() },
+        getEnrolledCoursesUseCase = getEnrolledCoursesUseCase,
+        playbackRepository = playbackRepository,
+        bookmarkRepository = bookmarkRepository
+    )
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -128,7 +161,7 @@ class HomeViewModel @Inject constructor(
         loadJob = viewModelScope.launch {
             var preloadedFromCache = false
             if (_uiState.value.featuredCourses.isEmpty() && _uiState.value.providers.isEmpty()) {
-                val cached = getCatalogStructureUseCase.getCached()
+                val cached = fetchCachedCatalog()
                 if (cached != null) {
                     preloadedFromCache = true
                     _uiState.update {
@@ -154,7 +187,7 @@ class HomeViewModel @Inject constructor(
                 )
             }
 
-            val catalogDeferred = async { getCatalogStructureUseCase() }
+            val catalogDeferred = async { fetchCatalog() }
             val hasSession = authRepository.hasStoredSession()
             val enrolledDeferred = if (hasSession) async { getEnrolledCoursesUseCase() } else null
             val continueWatchingDeferred = if (hasSession) async { playbackRepository.fetchContinueWatching() } else null
@@ -195,7 +228,7 @@ class HomeViewModel @Inject constructor(
                 }
                 is AppResult.Error -> {
                     val cachedFallback = if (_uiState.value.featuredCourses.isEmpty() && _uiState.value.providers.isEmpty()) {
-                        getCatalogStructureUseCase.getCached()
+                        fetchCachedCatalog()
                     } else {
                         null
                     }

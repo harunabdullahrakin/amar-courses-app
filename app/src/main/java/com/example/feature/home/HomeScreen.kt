@@ -532,11 +532,7 @@ fun HomeScreen(
                     }
                 }
                 else -> {
-                    val activeFeatured = uiState.activeFeaturedCourses
-                    val archivedByYear = uiState.archivedFeaturedCoursesByYear
-                    val primaryList = if (activeFeatured.isNotEmpty()) activeFeatured else uiState.filteredFeaturedCourses
-
-                    items(primaryList.take(8), key = { "featured_${it.id}" }) { course ->
+                    items(uiState.filteredFeaturedCourses.take(12), key = { "featured_${it.id}" }) { course ->
                         CompactFeaturedCourseCard(
                             course = course,
                             isBookmarked = course.id in bookmarkedIds,
@@ -545,42 +541,6 @@ fun HomeScreen(
                             onBookmarkToggle = { viewModel.toggleBookmark(course.id) },
                             modifier = Modifier.padding(horizontal = 20.dp)
                         )
-                    }
-
-                    if (activeFeatured.isNotEmpty() && archivedByYear.isNotEmpty()) {
-                        item(key = "home_archive_header") {
-                            SectionHeader(
-                                title = strings.archiveByYearTitle,
-                                actionText = strings.seeAll,
-                                onActionClick = onSeeAllCourses,
-                                modifier = Modifier
-                                    .padding(horizontal = 20.dp)
-                                    .testTag("home_archive_section_header")
-                            )
-                        }
-                        archivedByYear.forEach { (yearLabel, groupCourses) ->
-                            item(key = "home_archive_year_$yearLabel") {
-                                Text(
-                                    text = yearLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .padding(horizontal = 20.dp)
-                                        .testTag("home_archive_year_header_$yearLabel")
-                                )
-                            }
-                            items(groupCourses.take(4), key = { "home_archived_${it.id}" }) { course ->
-                                CompactFeaturedCourseCard(
-                                    course = course,
-                                    isBookmarked = course.id in bookmarkedIds,
-                                    language = language,
-                                    onClick = { onCourseClick(course.id) },
-                                    onBookmarkToggle = { viewModel.toggleBookmark(course.id) },
-                                    modifier = Modifier.padding(horizontal = 20.dp)
-                                )
-                            }
-                        }
                     }
                 }
             }

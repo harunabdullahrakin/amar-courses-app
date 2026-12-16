@@ -195,9 +195,9 @@ class ApiDtosAndRetrofitTest {
         assertTrue(emptySubjects is AppResult.Success)
         assertTrue((emptySubjects as AppResult.Success).data.isEmpty())
 
-        // Populated hierarchy sorted by order_index
+        // Populated hierarchy preserves exact API order
         val subjects = (repo.getCourseSubjects(11L) as AppResult.Success).data
-        assertEquals(listOf(200L, 201L), subjects.map { it.id })
+        assertEquals(listOf(201L, 200L), subjects.map { it.id })
 
         val chapters = (repo.getSubjectChapters(200L) as AppResult.Success).data
         assertEquals(300L, chapters.single().id)

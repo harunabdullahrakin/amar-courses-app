@@ -22,6 +22,7 @@ import type {
   ServerHealthStatus,
   StructuredTutorAnswer,
   Subject,
+  SubjectOutlineResult,
   TutorPromptMode,
   UserPreferences,
   VideoLesson,
@@ -54,6 +55,7 @@ export interface AmarStudyDesktopApi {
   getCourseDetails: (courseId: number) => Promise<Course>;
   getCourseSubjects: (courseId: number) => Promise<Subject[]>;
   getSubjectChapters: (subjectId: number) => Promise<Chapter[]>;
+  getSubjectOutline: (subjectId: number) => Promise<SubjectOutlineResult>;
   getChapterLessons: (chapterId: number, courseId: number) => Promise<VideoLesson[]>;
   getLessonDetail: (lessonId: number, courseId: number, chapterId: number) => Promise<VideoLesson>;
 

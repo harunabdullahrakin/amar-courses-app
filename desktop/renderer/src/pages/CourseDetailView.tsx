@@ -1,32 +1,46 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   Bookmark,
   BookmarkCheck,
   CheckCircle2,
   ChevronRight,
   Download,
   FileText,
+  Folder,
   Heart,
+  Layers,
   Play,
   RefreshCw,
   ShieldCheck,
   X
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  countTreeGroups,
+  countTreeLessons,
+  resolveCourseDirectTree,
+  resolveSubjectLessonCount,
+  resolveSubjectTree
+} from '../../../electron/outlineTree';
 import type {
-  Chapter,
   Course,
+  CourseStructure,
   EnrolledCourse,
   OfflineDownloadItem,
   OfflineEligibility,
   StudyDocument,
   Subject,
+  SubjectTreeNode,
   VideoLesson
 } from '../../../electron/types';
 import { getBridge } from '../bridge';
 import type { DesktopStrings } from '../i18n/strings';
 import { formatCoursePrice, formatDurationMs, isEnrollmentExpired } from './utils';
+
+type FolderNode = Extract<SubjectTreeNode, { kind: 'folder' }>;
+type ChapterGroupNode = Extract<SubjectTreeNode, { kind: 'chapter' }>;
 
 interface CourseDetailViewProps {
   courseId: number;
@@ -62,13 +76,13 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
   onEnqueueDownload
 }) => {
   const [course, setCourse] = useState<Course | null>(fallbackCourse);
-  const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [directChapters, setDirectChapters] = useState<Chapter[]>([]);
-  const [hasUnassignedLessons, setHasUnassignedLessons] = useState(false);
-  const [unassignedLessonsCount, setUnassignedLessonsCount] = useState<number | null>(null);
+  const [structure, setStructure] = useState<CourseStructure | null>(null);
   const [selectedSubject, setSelectedSubject] = useState<Subject | null>(null);
-  const [chapters, setChapters] = useState<Chapter[]>([]);
-  const [selectedChapter, setSelectedChapter] = useState<Chapter | null>(null);
+  const [folderStack, setFolderStack] = useState<FolderNode[]>([]);
+  const [selectedGroup, setSelectedGroup] = useState<ChapterGroupNode | null>(null);
+  const [loadingOutline, setLoadingOutline] = useState(false);
+  const [loadingLessons, setLoadingLessons] = useState(false);
+
   const [lessons, setLessons] = useState<VideoLesson[]>([]);
   const [allLessons, setAllLessons] = useState<VideoLesson[]>([]);
   const [allLessonsHasMore, setAllLessonsHasMore] = useState(false);
@@ -91,14 +105,11 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     setError(null);
     setAccessExpired(false);
     try {
-      const structure = await getBridge().getCourseStructure(courseId);
+      const nextStructure = await getBridge().getCourseStructure(courseId);
       const resolvedCourse =
-        structure.course ?? fallbackCourse ?? (await getBridge().getCourseDetails(courseId).catch(() => null));
+        nextStructure.course ?? fallbackCourse ?? (await getBridge().getCourseDetails(courseId).catch(() => null));
       setCourse(resolvedCourse);
-      setSubjects(structure.subjects);
-      setDirectChapters(structure.directChapters);
-      setHasUnassignedLessons(structure.hasUnassignedLessons);
-      setUnassignedLessonsCount(structure.unassignedLessonsCount);
+      setStructure(nextStructure);
 
       if (enrolledExpired) {
         setAccessExpired(true);
@@ -106,34 +117,11 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
         return;
       }
 
-      if (structure.subjects.length > 0) {
-        const firstSubj = structure.subjects[0];
-        setSelectedSubject(firstSubj);
-        const chaps =
-          firstSubj.chapters && firstSubj.chapters.length > 0
-            ? firstSubj.chapters
-            : await getBridge().getSubjectChapters(firstSubj.id);
-        setChapters(chaps);
-        if (chaps.length > 0) {
-          setSelectedChapter(chaps[0]);
-          const less = await getBridge().getChapterLessons(chaps[0].id, courseId);
-          setLessons(less);
-        } else {
-          setSelectedChapter(null);
-          setLessons([]);
-        }
-      } else if (structure.directChapters.length > 0) {
-        setSelectedSubject(null);
-        setChapters(structure.directChapters);
-        setSelectedChapter(structure.directChapters[0]);
-        const less = await getBridge().getChapterLessons(structure.directChapters[0].id, courseId);
-        setLessons(less);
-      } else {
-        setSelectedSubject(null);
-        setChapters([]);
-        setSelectedChapter(null);
-        setLessons([]);
-      }
+      // Preserve current drill-down selection if reloading in place and items still exist
+      setSelectedSubject((prevSubj) => {
+        if (!prevSubj) return null;
+        return nextStructure.subjects.find((s) => s.id === prevSubj.id) ?? null;
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load course structure.';
       const statusCode = (err as { statusCode?: number } | null)?.statusCode;
@@ -176,7 +164,8 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
 
   useEffect(() => {
     setSelectedSubject(null);
-    setSelectedChapter(null);
+    setFolderStack([]);
+    setSelectedGroup(null);
     setLessons([]);
     setAllLessons([]);
     setSelectedLesson(null);
@@ -190,26 +179,96 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
     }
   }, [activeTab, unassignedOnly, accessExpired, loadAllLessonsPage]);
 
+  const subjects = structure?.subjects ?? [];
+  const hasUnassignedLessons = structure?.hasUnassignedLessons ?? false;
+  const unassignedLessonsCount = structure?.unassignedLessonsCount ?? null;
+
+  const rootTreeNodes = useMemo<SubjectTreeNode[]>(() => {
+    if (selectedSubject) {
+      return resolveSubjectTree(selectedSubject, false);
+    }
+    if (subjects.length === 0 && structure) {
+      return resolveCourseDirectTree(structure, false);
+    }
+    return [];
+  }, [selectedSubject, subjects.length, structure]);
+
+  const currentNodes = useMemo<SubjectTreeNode[]>(() => {
+    if (folderStack.length === 0) return rootTreeNodes;
+    return folderStack[folderStack.length - 1].children;
+  }, [folderStack, rootTreeNodes]);
+
   const handleSelectSubject = async (subj: Subject) => {
     setSelectedSubject(subj);
-    setSelectedChapter(null);
+    setFolderStack([]);
+    setSelectedGroup(null);
     setLessons([]);
     setSelectedLesson(null);
-    const chaps =
-      subj.chapters && subj.chapters.length > 0 ? subj.chapters : await getBridge().getSubjectChapters(subj.id);
-    setChapters(chaps);
-    if (chaps.length > 0) {
-      setSelectedChapter(chaps[0]);
-      const less = await getBridge().getChapterLessons(chaps[0].id, courseId);
-      setLessons(less);
+
+    if (!subj.hasOutline && (!subj.chapters || subj.chapters.length === 0)) {
+      setLoadingOutline(true);
+      try {
+        const result = await getBridge().getSubjectOutline(subj.id);
+        const updatedSubj: Subject = {
+          ...subj,
+          hasOutline: result.hasOutline,
+          outline: result.hasOutline ? result.outline : undefined,
+          chapters: result.chapters
+        };
+        setSelectedSubject(updatedSubj);
+        setStructure((prev) =>
+          prev
+            ? {
+                ...prev,
+                subjects: prev.subjects.map((s) => (s.id === subj.id ? updatedSubj : s))
+              }
+            : prev
+        );
+      } catch {
+        // Keep existing subject object
+      } finally {
+        setLoadingOutline(false);
+      }
     }
   };
 
-  const handleSelectChapter = async (chap: Chapter) => {
-    setSelectedChapter(chap);
+  const handleOpenFolder = (folder: FolderNode) => {
+    setSelectedGroup(null);
+    setLessons([]);
     setSelectedLesson(null);
-    const less = await getBridge().getChapterLessons(chap.id, courseId);
-    setLessons(less);
+    setFolderStack((prev) => [...prev, folder]);
+  };
+
+  const handleSelectGroup = async (group: ChapterGroupNode) => {
+    setSelectedGroup(group);
+    setSelectedLesson(null);
+    setLessons([]);
+    setLoadingLessons(true);
+    try {
+      const loaded = await getBridge().getChapterLessons(group.id, courseId);
+      setLessons(loaded);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load chapter lessons.');
+    } finally {
+      setLoadingLessons(false);
+    }
+  };
+
+  const handleStepBackHierarchy = () => {
+    if (selectedGroup) {
+      setSelectedGroup(null);
+      setLessons([]);
+      setSelectedLesson(null);
+      return;
+    }
+    if (folderStack.length > 0) {
+      setFolderStack((prev) => prev.slice(0, -1));
+      return;
+    }
+    if (selectedSubject) {
+      setSelectedSubject(null);
+      setFolderStack([]);
+    }
   };
 
   const handleInspectLesson = async (lesson: VideoLesson) => {
@@ -330,6 +389,13 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
       </div>
     );
   };
+
+  const showingInsideHierarchy = selectedSubject !== null || (subjects.length === 0 && structure !== null);
+  const backLevelLabel = selectedGroup
+    ? folderStack[folderStack.length - 1]?.title || selectedSubject?.title || strings.allSubjectsLabel
+    : folderStack.length > 0
+      ? folderStack[folderStack.length - 2]?.title || selectedSubject?.title || strings.allSubjectsLabel
+      : strings.allSubjectsLabel;
 
   return (
     <div className="page-container">
@@ -513,9 +579,9 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
           )}
 
           {activeTab === 'subjects' && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(240px, 320px) 1fr', gap: 16 }}>
-              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                {hasUnassignedLessons && (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {hasUnassignedLessons && !showingInsideHierarchy && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                   <button
                     type="button"
                     className="btn btn-secondary"
@@ -527,66 +593,258 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                     {strings.directLessonsOnly}
                     {unassignedLessonsCount !== null ? ` (${unassignedLessonsCount})` : ''}
                   </button>
-                )}
+                </div>
+              )}
 
-                {subjects.length > 0 && (
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 8 }}>
-                      SUBJECTS
+              {!showingInsideHierarchy ? (
+                subjects.length === 0 ? (
+                  <div style={{ color: 'var(--text-muted)' }}>No subjects published in this course yet.</div>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <h2 style={{ margin: 0, fontSize: 18 }}>{strings.allSubjectsLabel}</h2>
+                      <span className="pill">{subjects.length} Subjects</span>
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {subjects.map((subj) => (
+                    <div className="subject-grid">
+                      {subjects.map((subj) => {
+                        const subjLessons = resolveSubjectLessonCount(subj);
+                        return (
+                          <button
+                            key={subj.id}
+                            type="button"
+                            className="outline-card"
+                            onClick={() => void handleSelectSubject(subj)}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                              <div
+                                style={{
+                                  width: 42,
+                                  height: 42,
+                                  borderRadius: 12,
+                                  background: 'var(--primary-soft)',
+                                  color: 'var(--primary)',
+                                  display: 'grid',
+                                  placeItems: 'center',
+                                  flexShrink: 0
+                                }}
+                              >
+                                <BookOpen size={20} />
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontWeight: 700, fontSize: 15.5, lineHeight: 1.35 }}>
+                                  {subj.title}
+                                </div>
+                                {subj.description && (
+                                  <div
+                                    style={{
+                                      fontSize: 12.5,
+                                      color: 'var(--text-muted)',
+                                      marginTop: 2,
+                                      whiteSpace: 'nowrap',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis'
+                                    }}
+                                  >
+                                    {subj.description}
+                                  </div>
+                                )}
+                                <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+                                  <span className="pill pill-primary">{subjLessons} Lessons</span>
+                                  {subj.chapterCount !== null && subj.chapterCount > 0 && (
+                                    <span className="pill">{subj.chapterCount} Groups</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            <ChevronRight size={18} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )
+              ) : (
+                <>
+                  {/* Hierarchy Breadcrumb & Back Navigation */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {(selectedSubject !== null || folderStack.length > 0 || selectedGroup !== null) && (
                         <button
-                          key={subj.id}
                           type="button"
-                          className={`nav-item ${selectedSubject?.id === subj.id ? 'active' : ''}`}
-                          onClick={() => void handleSelectSubject(subj)}
+                          className="btn btn-outline"
+                          onClick={handleStepBackHierarchy}
                         >
-                          {subj.title}
+                          <ArrowLeft size={15} /> Back to {backLevelLabel}
                         </button>
-                      ))}
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', fontSize: 13 }}>
+                      {subjects.length > 0 && (
+                        <button
+                          type="button"
+                          className="chip"
+                          onClick={() => {
+                            setSelectedSubject(null);
+                            setFolderStack([]);
+                            setSelectedGroup(null);
+                            setLessons([]);
+                          }}
+                        >
+                          {strings.allSubjectsLabel}
+                        </button>
+                      )}
+                      {selectedSubject && (
+                        <>
+                          {subjects.length > 0 && <ChevronRight size={14} style={{ color: 'var(--text-muted)' }} />}
+                          <button
+                            type="button"
+                            className={`chip ${folderStack.length === 0 && !selectedGroup ? 'selected' : ''}`}
+                            onClick={() => {
+                              setFolderStack([]);
+                              setSelectedGroup(null);
+                              setLessons([]);
+                            }}
+                          >
+                            {selectedSubject.title}
+                          </button>
+                        </>
+                      )}
+                      {folderStack.map((folder, idx) => {
+                        const isLeafBreadcrumb = idx === folderStack.length - 1 && !selectedGroup;
+                        return (
+                          <React.Fragment key={`${folder.title}-${idx}`}>
+                            <ChevronRight size={14} style={{ color: 'var(--text-muted)' }} />
+                            <button
+                              type="button"
+                              className={`chip ${isLeafBreadcrumb ? 'selected' : ''}`}
+                              onClick={() => {
+                                setSelectedGroup(null);
+                                setLessons([]);
+                                setFolderStack((prev) => prev.slice(0, idx + 1));
+                              }}
+                            >
+                              {folder.title}
+                            </button>
+                          </React.Fragment>
+                        );
+                      })}
+                      {selectedGroup && (
+                        <>
+                          <ChevronRight size={14} style={{ color: 'var(--text-muted)' }} />
+                          <span className="chip selected">{selectedGroup.title}</span>
+                        </>
+                      )}
                     </div>
                   </div>
-                )}
 
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 8 }}>
-                    {selectedSubject ? 'CHAPTERS' : directChapters.length > 0 ? 'DIRECT CHAPTERS' : 'CHAPTERS'}
-                  </div>
-                  {chapters.length === 0 ? (
-                    <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>No chapters in this subject yet.</div>
+                  {selectedGroup ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                        <h2 style={{ margin: 0, fontSize: 18 }}>{selectedGroup.title}</h2>
+                        <span className="pill pill-primary">
+                          {loadingLessons ? 'Loading...' : `${lessons.length} ${strings.classesLabel}`}
+                        </span>
+                      </div>
+                      {loadingLessons ? (
+                        <div className="card-subtle" style={{ color: 'var(--text-muted)' }}>Loading lessons...</div>
+                      ) : lessons.length === 0 ? (
+                        <div className="card-subtle" style={{ color: 'var(--text-muted)' }}>{strings.emptyChapterNotice}</div>
+                      ) : (
+                        lessons.map((lesson) => renderLessonRow(lesson, course.title))
+                      )}
+                    </div>
+                  ) : loadingOutline ? (
+                    <div className="card-subtle" style={{ color: 'var(--text-muted)' }}>Loading chapters &amp; groups...</div>
+                  ) : currentNodes.length === 0 ? (
+                    <div className="card-subtle" style={{ color: 'var(--text-muted)' }}>
+                      {strings.emptySubjectOutlineNotice}
+                    </div>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {chapters.map((chap) => (
-                        <button
-                          key={chap.id}
-                          type="button"
-                          className={`nav-item ${selectedChapter?.id === chap.id ? 'active' : ''}`}
-                          onClick={() => void handleSelectChapter(chap)}
-                        >
-                          <span>{chap.title}</span>
-                          {chap.lessonCount === 0 && (
-                            <span style={{ marginLeft: 'auto', fontSize: 11, opacity: 0.7 }}>Empty</span>
-                          )}
-                        </button>
-                      ))}
+                    <div className="subject-grid">
+                      {currentNodes.map((node, idx) => {
+                        if (node.kind === 'folder') {
+                          const childGroups = countTreeGroups(node.children, false);
+                          const childLessons = countTreeLessons(node.children, false);
+                          return (
+                            <button
+                              key={`folder-${node.title}-${idx}`}
+                              type="button"
+                              className="outline-card"
+                              onClick={() => handleOpenFolder(node)}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                                <div
+                                  style={{
+                                    width: 40,
+                                    height: 40,
+                                    borderRadius: 11,
+                                    background: 'var(--primary-soft)',
+                                    color: 'var(--primary)',
+                                    display: 'grid',
+                                    placeItems: 'center',
+                                    flexShrink: 0
+                                  }}
+                                >
+                                  <Folder size={19} />
+                                </div>
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ fontWeight: 700, fontSize: 15, lineHeight: 1.35 }}>{node.title}</div>
+                                  <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                                    {childGroups > 0 && <span className="pill">{childGroups} Groups</span>}
+                                    {childLessons > 0 && <span className="pill pill-primary">{childLessons} Lessons</span>}
+                                  </div>
+                                </div>
+                              </div>
+                              <ChevronRight size={18} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                            </button>
+                          );
+                        }
+
+                        return (
+                          <button
+                            key={`chapter-${node.id}-${idx}`}
+                            type="button"
+                            className="outline-card"
+                            onClick={() => void handleSelectGroup(node)}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                              <div
+                                style={{
+                                  width: 40,
+                                  height: 40,
+                                  borderRadius: 11,
+                                  background: 'var(--secondary-soft)',
+                                  color: 'var(--secondary)',
+                                  display: 'grid',
+                                  placeItems: 'center',
+                                  flexShrink: 0
+                                }}
+                              >
+                                <Layers size={19} />
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontWeight: 700, fontSize: 15, lineHeight: 1.35 }}>{node.title}</div>
+                                {node.description && (
+                                  <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                                    {node.description}
+                                  </div>
+                                )}
+                                <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                                  {node.lessonCount !== null && (
+                                    <span className="pill pill-primary">{node.lessonCount} Lessons</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            <ChevronRight size={18} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
-                </div>
-              </div>
-
-              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h3 style={{ margin: 0 }}>{selectedChapter?.title || selectedSubject?.title || 'Lessons'}</h3>
-                  <span className="pill">{lessons.length} Lessons</span>
-                </div>
-
-                {lessons.length === 0 ? (
-                  <div style={{ color: 'var(--text-muted)' }}>{strings.emptyChapterNotice}</div>
-                ) : (
-                  lessons.map((lesson) => renderLessonRow(lesson, course.title))
-                )}
-              </div>
+                </>
+              )}
             </div>
           )}
         </>

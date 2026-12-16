@@ -139,8 +139,28 @@ data class Subject(
     val chapterCount: Int? = null,
     val lessonCount: Int? = null,
     val isPreview: Boolean = false,
-    val chapters: List<Chapter> = emptyList()
-)
+    val chapters: List<Chapter> = emptyList(),
+    val outline: List<SubjectTreeNode> = emptyList(),
+    val hasOutline: Boolean = false
+) {
+    fun resolvedContentTree(includeUnpublished: Boolean = false): List<SubjectTreeNode> {
+        val rawTree = if (hasOutline) outline else buildSubjectContentTree(chapters)
+        return filterSubjectTree(rawTree, includeUnpublished = includeUnpublished)
+    }
+
+    val resolvedLessonCount: Int?
+        get() = lessonCount ?: if (hasOutline) {
+            val publishedTree = filterSubjectTree(outline, includeUnpublished = false)
+            val counts = collectOutlineLessonCounts(publishedTree)
+            if (counts.isNotEmpty()) counts.sum() else if (publishedTree.isEmpty()) 0 else null
+        } else {
+            chapters
+                .filter { it.published }
+                .mapNotNull { it.lessonCount }
+                .takeIf { it.isNotEmpty() }
+                ?.sum()
+        }
+}
 
 data class Chapter(
     val id: Long,
@@ -149,8 +169,145 @@ data class Chapter(
     val description: String = "",
     val orderIndex: Int = 0,
     val lessonCount: Int? = null,
-    val isPreview: Boolean = false
-)
+    val isPreview: Boolean = false,
+    val sectionPath: List<String> = emptyList(),
+    val sectionTitle: String? = null,
+    val published: Boolean = true
+) {
+    val resolvedSectionPath: List<String>
+        get() = sectionPath
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .ifEmpty {
+                listOfNotNull(sectionTitle?.trim()?.takeIf { it.isNotEmpty() })
+            }
+}
+
+sealed interface SubjectTreeNode {
+    val published: Boolean
+
+    data class Folder(
+        val name: String,
+        val pathKey: String,
+        val children: List<SubjectTreeNode>,
+        val totalChapterCount: Int,
+        val totalLessonCount: Int?,
+        val path: List<String> = emptyList(),
+        override val published: Boolean = true
+    ) : SubjectTreeNode
+
+    data class ChapterItem(
+        val chapter: Chapter,
+        override val published: Boolean = chapter.published
+    ) : SubjectTreeNode
+}
+
+fun filterSubjectTree(
+    nodes: List<SubjectTreeNode>,
+    includeUnpublished: Boolean = false
+): List<SubjectTreeNode> {
+    if (nodes.isEmpty()) return emptyList()
+    val filtered = mutableListOf<SubjectTreeNode>()
+    for (node in nodes) {
+        when (node) {
+            is SubjectTreeNode.Folder -> {
+                if (!includeUnpublished && !node.published) continue
+                val filteredChildren = filterSubjectTree(node.children, includeUnpublished)
+                val chapterCount = countSubjectTreeChapters(filteredChildren)
+                val lessonCounts = collectOutlineLessonCounts(filteredChildren)
+                // If folder had children before filtering and all were unpublished, skip empty shell.
+                if (!includeUnpublished && node.children.isNotEmpty() && filteredChildren.isEmpty()) {
+                    continue
+                }
+                filtered += node.copy(
+                    children = filteredChildren,
+                    totalChapterCount = chapterCount,
+                    totalLessonCount = lessonCounts.takeIf { it.isNotEmpty() }?.sum()
+                )
+            }
+            is SubjectTreeNode.ChapterItem -> {
+                if (includeUnpublished || (node.published && node.chapter.published)) {
+                    filtered += node
+                }
+            }
+        }
+    }
+    return filtered
+}
+
+fun countSubjectTreeChapters(nodes: List<SubjectTreeNode>): Int = nodes.sumOf { node ->
+    when (node) {
+        is SubjectTreeNode.Folder -> node.totalChapterCount
+        is SubjectTreeNode.ChapterItem -> 1
+    }
+}
+
+fun collectOutlineLessonCounts(nodes: List<SubjectTreeNode>): List<Int> = nodes.flatMap { node ->
+    when (node) {
+        is SubjectTreeNode.Folder -> collectOutlineLessonCounts(node.children)
+        is SubjectTreeNode.ChapterItem -> listOfNotNull(node.chapter.lessonCount)
+    }
+}
+
+private class MutableSubjectFolder(
+    val name: String,
+    val pathKey: String
+) {
+    val children = mutableListOf<Any>() // Either MutableSubjectFolder or Chapter
+    private val subFoldersByName = LinkedHashMap<String, MutableSubjectFolder>()
+
+    fun getOrCreateFolder(segment: String): MutableSubjectFolder {
+        return subFoldersByName.getOrPut(segment) {
+            MutableSubjectFolder(
+                name = segment,
+                pathKey = if (pathKey.isEmpty()) segment else "$pathKey/$segment"
+            ).also { children += it }
+        }
+    }
+
+    fun addChapter(chapter: Chapter) {
+        children += chapter
+    }
+
+    fun buildChildren(): List<SubjectTreeNode> = children.map { entry ->
+        when (entry) {
+            is MutableSubjectFolder -> entry.toImmutable()
+            is Chapter -> SubjectTreeNode.ChapterItem(entry)
+            else -> error("Unexpected tree entry")
+        }
+    }
+
+    fun toImmutable(): SubjectTreeNode.Folder {
+        val builtChildren = buildChildren()
+        val chaptersCount = countSubjectTreeChapters(builtChildren)
+        val lessonCounts = collectOutlineLessonCounts(builtChildren)
+        return SubjectTreeNode.Folder(
+            name = name,
+            pathKey = pathKey,
+            children = builtChildren,
+            totalChapterCount = chaptersCount,
+            totalLessonCount = lessonCounts.takeIf { it.isNotEmpty() }?.sum()
+        )
+    }
+}
+
+fun buildSubjectContentTree(chapters: List<Chapter>): List<SubjectTreeNode> {
+    if (chapters.isEmpty()) return emptyList()
+    val root = MutableSubjectFolder(name = "", pathKey = "")
+    for (chapter in chapters) {
+        val segments = chapter.resolvedSectionPath
+        if (segments.isEmpty()) {
+            root.addChapter(chapter)
+        } else {
+            var current = root
+            for (segment in segments) {
+                current = current.getOrCreateFolder(segment)
+            }
+            current.addChapter(chapter)
+        }
+    }
+    return root.buildChildren()
+}
 
 data class StudyDocument(
     val id: String,
@@ -169,6 +326,13 @@ enum class DocumentType {
     PDF_DOCUMENT
 }
 
+data class NextLessonRef(
+    val id: Long,
+    val title: String? = null,
+    val courseId: Long? = null,
+    val chapterId: Long? = null
+)
+
 data class VideoLesson(
     val id: Long,
     val chapterId: Long,
@@ -185,7 +349,8 @@ data class VideoLesson(
     val previewKey: String? = null,
     val subjectId: Long? = null,
     val subjectTitle: String? = null,
-    val chapterTitle: String? = null
+    val chapterTitle: String? = null,
+    val nextLesson: NextLessonRef? = null
 ) {
     val isPlayableVideo: Boolean
         get() = lessonType.equals("video", ignoreCase = true) || hasVideo
@@ -220,9 +385,17 @@ data class CourseStructure(
     val course: Course? = null,
     val subjects: List<Subject> = emptyList(),
     val directChapters: List<Chapter> = emptyList(),
+    val directOutline: List<SubjectTreeNode> = emptyList(),
+    val hasDirectOutline: Boolean = false,
     val unassignedLessonsCount: Int? = null,
     val hasUnassignedLessons: Boolean = false,
     val allLessonsCount: Int? = null
+)
+
+data class SubjectOutlineResult(
+    val tree: List<SubjectTreeNode> = emptyList(),
+    val chapters: List<Chapter> = emptyList(),
+    val hasOutline: Boolean = false
 )
 
 data class CourseLessonsPage(

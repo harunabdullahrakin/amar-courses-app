@@ -38,6 +38,7 @@ export interface AmarStudyDesktopBridge {
   getCourseDetails: (courseId: number) => Promise<import('./types').Course>;
   getCourseSubjects: (courseId: number) => Promise<import('./types').Subject[]>;
   getSubjectChapters: (subjectId: number) => Promise<import('./types').Chapter[]>;
+  getSubjectOutline: (subjectId: number) => Promise<import('./types').SubjectOutlineResult>;
   getChapterLessons: (chapterId: number, courseId: number) => Promise<import('./types').VideoLesson[]>;
   getLessonDetail: (lessonId: number, courseId: number, chapterId: number) => Promise<import('./types').VideoLesson>;
 
@@ -132,6 +133,7 @@ const api: AmarStudyDesktopBridge = {
   getCourseDetails: (courseId) => ipcRenderer.invoke('catalog:getCourseDetails', courseId),
   getCourseSubjects: (courseId) => ipcRenderer.invoke('catalog:getCourseSubjects', courseId),
   getSubjectChapters: (subjectId) => ipcRenderer.invoke('catalog:getSubjectChapters', subjectId),
+  getSubjectOutline: (subjectId) => ipcRenderer.invoke('catalog:getSubjectOutline', subjectId),
   getChapterLessons: (chapterId, courseId) => ipcRenderer.invoke('catalog:getChapterLessons', chapterId, courseId),
   getLessonDetail: (lessonId, courseId, chapterId) =>
     ipcRenderer.invoke('catalog:getLessonDetail', lessonId, courseId, chapterId),

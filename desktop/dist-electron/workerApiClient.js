@@ -13,6 +13,7 @@ exports.compareSemver = compareSemver;
 exports.sha256Buffer = sha256Buffer;
 const node_crypto_1 = __importDefault(require("node:crypto"));
 const node_url_1 = require("node:url");
+const outlineTree_1 = require("./outlineTree");
 class WorkerApiError extends Error {
     statusCode;
     constructor(message, statusCode) {
@@ -145,6 +146,42 @@ class WorkerApiClient {
             isFromOfflineCache: false
         };
     }
+    /**
+     * Unified catalog discovery matching https://app.scholar.zone.id:
+     * GET /api/providers -> GET /api/providers/{slug}/courses on the same code path
+     * for all providers (including Archive), preserving exact API order & labels.
+     */
+    async discoverCatalog() {
+        try {
+            const providerList = await this.getProviders();
+            if (providerList.length > 0) {
+                const hydrated = await Promise.all(providerList.map(async (provider) => {
+                    const fetchedCourses = await this.getProviderCourses(provider.slug).catch(() => provider.courses ?? []);
+                    const resolvedCourses = fetchedCourses.length > 0 || !provider.courses?.length
+                        ? fetchedCourses.map((c) => ({
+                            ...c,
+                            providerId: c.providerId ?? provider.id,
+                            providerSlug: c.providerSlug ?? provider.slug
+                        }))
+                        : provider.courses;
+                    return {
+                        ...provider,
+                        courses: resolvedCourses,
+                        courseCount: provider.courseCount ?? resolvedCourses.length
+                    };
+                }));
+                return {
+                    providers: hydrated,
+                    unassignedCourses: [],
+                    isFromOfflineCache: false
+                };
+            }
+        }
+        catch {
+            // Fall back to /api/catalog/structure if /api/providers fails
+        }
+        return this.getCatalogStructure();
+    }
     async getCourseStructure(courseId) {
         const data = await this.workerJson(`/api/courses/${courseId}/structure`, {}, true);
         const rawCourse = asRecord(data.course);
@@ -152,6 +189,10 @@ class WorkerApiClient {
         const subjects = rawSubjects.map((item, idx) => mapSubject(asRecord(item) ?? {}, courseId, idx));
         const rawDirectChapters = Array.isArray(data.chapters) ? data.chapters : [];
         const directChapters = rawDirectChapters.map((item, idx) => mapChapter(asRecord(item) ?? {}, 0, idx));
+        const hasDirectOutline = Array.isArray(data.outline);
+        const directOutline = hasDirectOutline
+            ? data.outline.map((item, idx) => mapOutlineNode(asRecord(item) ?? {}, 0, idx))
+            : undefined;
         const unassignedCount = asNumber(data.unassigned_lessons_count) ?? asNumber(data.direct_lessons_count);
         const hasUnassigned = typeof data.has_unassigned_lessons === 'boolean'
             ? data.has_unassigned_lessons
@@ -161,6 +202,8 @@ class WorkerApiClient {
             course: rawCourse ? mapCourse(rawCourse) : null,
             subjects,
             directChapters,
+            hasDirectOutline,
+            directOutline,
             hasUnassignedLessons: hasUnassigned,
             unassignedLessonsCount: unassignedCount,
             allLessonsCount
@@ -244,6 +287,16 @@ class WorkerApiClient {
         const list = Array.isArray(data.chapters) ? data.chapters : [];
         return list.map((item, idx) => mapChapter(asRecord(item) ?? {}, subjectId, idx));
     }
+    async getSubjectOutline(subjectId) {
+        const data = await this.workerJson(`/api/subjects/${subjectId}/chapters`, {}, true);
+        const hasOutline = Array.isArray(data.outline);
+        const outline = hasOutline
+            ? data.outline.map((item, idx) => mapOutlineNode(asRecord(item) ?? {}, subjectId, idx))
+            : [];
+        const list = Array.isArray(data.chapters) ? data.chapters : [];
+        const chapters = list.map((item, idx) => mapChapter(asRecord(item) ?? {}, subjectId, idx));
+        return { hasOutline, outline, chapters };
+    }
     async getChapterLessons(chapterId, courseId) {
         const data = await this.workerJson(`/api/chapters/${chapterId}/lessons`, {}, true);
         const list = Array.isArray(data.lessons) ? data.lessons : [];
@@ -251,11 +304,12 @@ class WorkerApiClient {
     }
     async getLessonDetail(lessonId, courseId, chapterId) {
         const data = await this.workerJson(`/api/lessons/${lessonId}`, {}, true);
-        const row = asRecord(data.lesson);
+        const row = asRecord(data.lesson) ?? (asPositiveInt(data.id) ? data : null);
         if (!row)
             throw new WorkerApiError('Lesson details were unavailable.', 404);
         const extraDocs = Array.isArray(data.documents) ? data.documents : undefined;
-        return mapLesson(row, courseId, chapterId, 0, extraDocs);
+        const rawNextLesson = asRecord(data.next_lesson) ?? asRecord(row.next_lesson);
+        return mapLesson(row, courseId, chapterId, 0, extraDocs, rawNextLesson);
     }
     async getLessonBookmarks() {
         const data = await this.workerJson('/api/bookmarks', {}, true);
@@ -1058,6 +1112,9 @@ function mapUser(raw) {
 function mapProvider(row, idx) {
     const id = asNumber(row.id) ?? idx + 1;
     const name = asNonEmptyString(row.name) ?? asNonEmptyString(row.title) ?? `Provider #${id}`;
+    const banglaName = asNonEmptyString(row.bangla_name) ??
+        asNonEmptyString(row.name_bn) ??
+        asNonEmptyString(row.title_bn);
     const slug = asNonEmptyString(row.slug) ??
         (name
             .toLowerCase()
@@ -1069,6 +1126,7 @@ function mapProvider(row, idx) {
         id,
         slug,
         name,
+        banglaName,
         description: asNonEmptyString(row.description) ?? '',
         logoUrl: asNonEmptyString(row.logo_url),
         courseCount: asNumber(row.course_count) ?? (rawCourses.length > 0 ? rawCourses.length : null),
@@ -1093,10 +1151,54 @@ function mapCourse(row, fallbackProviderId = null, fallbackProviderSlug = null) 
         unassignedLessonsCount: asNumber(row.unassigned_lessons_count)
     };
 }
+function toOrderedStringArray(v) {
+    if (!Array.isArray(v))
+        return [];
+    return v
+        .filter((x) => typeof x === 'string')
+        .map((x) => x.trim())
+        .filter(Boolean);
+}
+function mapOutlineNode(row, fallbackSubjectId, idx) {
+    const kindRaw = asNonEmptyString(row.kind)?.toLowerCase();
+    const isFolder = kindRaw === 'folder' || (kindRaw !== 'chapter' && Array.isArray(row.children));
+    const published = row.published !== false && row.is_published !== false;
+    if (isFolder) {
+        const rawChildren = Array.isArray(row.children) ? row.children : [];
+        const children = rawChildren.map((c, cIdx) => mapOutlineNode(asRecord(c) ?? {}, fallbackSubjectId, cIdx));
+        return {
+            kind: 'folder',
+            title: asNonEmptyString(row.title) ?? asNonEmptyString(row.name) ?? `Folder ${idx + 1}`,
+            path: toOrderedStringArray(row.path),
+            published,
+            children
+        };
+    }
+    return {
+        kind: 'chapter',
+        id: asPositiveInt(row.id) ?? asPositiveInt(row.chapter_id) ?? idx + 1,
+        title: asNonEmptyString(row.title) ?? asNonEmptyString(row.name) ?? `Chapter ${idx + 1}`,
+        description: asNonEmptyString(row.description) ?? '',
+        lessonCount: asNumber(row.lesson_count),
+        published
+    };
+}
 function mapSubject(row, fallbackCourseId, idx) {
     const id = asNumber(row.id) ?? idx + 1;
     const rawChapters = Array.isArray(row.chapters) ? row.chapters : [];
     const chapters = rawChapters.map((c, cIdx) => mapChapter(asRecord(c) ?? {}, id, cIdx));
+    const hasOutline = Array.isArray(row.outline);
+    const outline = hasOutline
+        ? row.outline.map((n, nIdx) => mapOutlineNode(asRecord(n) ?? {}, id, nIdx))
+        : undefined;
+    const explicitLessonCount = asNumber(row.lesson_count);
+    const derivedLessonCount = explicitLessonCount !== null
+        ? explicitLessonCount
+        : outline && outline.length > 0
+            ? (0, outlineTree_1.countTreeLessons)(outline, false)
+            : chapters.length > 0
+                ? chapters.reduce((sum, ch) => sum + (ch.published !== false ? Math.max(0, ch.lessonCount ?? 0) : 0), 0)
+                : null;
     return {
         id,
         courseId: asNumber(row.course_id) ?? fallbackCourseId,
@@ -1104,21 +1206,40 @@ function mapSubject(row, fallbackCourseId, idx) {
         description: asNonEmptyString(row.description) ?? '',
         orderIndex: asNumber(row.order_index) ?? asNumber(row.sort_order) ?? asNumber(row.position) ?? idx,
         chapterCount: asNumber(row.chapter_count) ?? (rawChapters.length > 0 ? rawChapters.length : null),
-        lessonCount: asNumber(row.lesson_count),
+        lessonCount: derivedLessonCount,
+        hasOutline,
+        outline,
         chapters
     };
 }
 function mapChapter(row, fallbackSubjectId, idx) {
+    const sectionPath = Array.isArray(row.section_path) ? toOrderedStringArray(row.section_path) : undefined;
     return {
         id: asNumber(row.id) ?? idx + 1,
         subjectId: asNumber(row.subject_id) ?? fallbackSubjectId,
         title: asNonEmptyString(row.title) ?? asNonEmptyString(row.name) ?? `Chapter ${idx + 1}`,
         description: asNonEmptyString(row.description) ?? '',
         orderIndex: asNumber(row.order_index) ?? asNumber(row.sort_order) ?? asNumber(row.position) ?? idx,
-        lessonCount: asNumber(row.lesson_count)
+        lessonCount: asNumber(row.lesson_count),
+        published: row.published !== false && row.is_published !== false,
+        sectionPath,
+        sectionTitle: asNonEmptyString(row.section_title)
     };
 }
-function mapLesson(row, fallbackCourseId, fallbackChapterId, index, extraDocs) {
+function mapNextLessonRef(rawNext) {
+    if (!rawNext)
+        return null;
+    const id = asPositiveInt(rawNext.id) ?? asPositiveInt(rawNext.lesson_id);
+    if (!id)
+        return null;
+    return {
+        id,
+        title: asNonEmptyString(rawNext.title) ?? asNonEmptyString(rawNext.name) ?? `Lesson #${id}`,
+        chapterId: asPositiveInt(rawNext.chapter_id),
+        courseId: asPositiveInt(rawNext.course_id)
+    };
+}
+function mapLesson(row, fallbackCourseId, fallbackChapterId, index, extraDocs, rawNextLesson) {
     const rawDocs = Array.isArray(row.documents) ? row.documents : extraDocs ?? [];
     const documents = rawDocs.map((d, docIdx) => {
         const doc = asRecord(d) ?? {};
@@ -1152,6 +1273,7 @@ function mapLesson(row, fallbackCourseId, fallbackChapterId, index, extraDocs) {
     const lessonType = (asNonEmptyString(row.lesson_type) ?? 'video').toLowerCase();
     const hasVideo = typeof row.has_video === 'boolean' ? row.has_video : lessonType !== 'document' && lessonType !== 'pdf';
     const resolvedChapterId = asNumber(row.chapter_id) ?? fallbackChapterId;
+    const resolvedNext = mapNextLessonRef(rawNextLesson ?? asRecord(row.next_lesson));
     return {
         id: asNumber(row.id) ?? index + 1,
         chapterId: resolvedChapterId,
@@ -1167,7 +1289,8 @@ function mapLesson(row, fallbackCourseId, fallbackChapterId, index, extraDocs) {
         subjectId: asNumber(row.subject_id),
         subjectTitle: asNonEmptyString(row.subject_title),
         chapterTitle: asNonEmptyString(row.chapter_title),
-        isUnassignedToChapter: resolvedChapterId <= 0
+        isUnassignedToChapter: resolvedChapterId <= 0,
+        nextLesson: resolvedNext
     };
 }
 function parseTutorJson(raw) {

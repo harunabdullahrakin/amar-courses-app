@@ -2,17 +2,20 @@ package com.example.feature.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.common.AppResult
 import com.example.core.network.MediaAuthHeaderStore
 import com.example.core.network.MediaOkHttpClient
 import com.example.core.offline.EncryptedChunkDataSource
 import com.example.core.offline.OfflineDownloadManager
 import com.example.data.model.parseYouTubeEmbedVideo
 import com.example.domain.model.LessonMaterialsResult
+import com.example.domain.model.NextLessonRef
 import com.example.domain.model.PlaybackAuthorizationResult
 import com.example.domain.model.PlaybackMedia
 import com.example.domain.model.User
 import com.example.domain.model.WatchProgress
 import com.example.domain.repository.AuthRepository
+import com.example.domain.repository.CurriculumRepository
 import com.example.domain.repository.LessonMaterialsRepository
 import com.example.domain.repository.PlaybackRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -72,6 +75,9 @@ data class VideoPlayerUiState(
     val isCloudBackupComplete: Boolean = false,
     val isRenewingAuth: Boolean = false,
     val media: PlaybackMedia? = null,
+    val lessonTitle: String = "",
+    val courseTitle: String = "",
+    val nextLesson: NextLessonRef? = null,
     val resumePositionMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
     val isBuffering: Boolean = true,
@@ -112,7 +118,8 @@ class VideoPlayerViewModel internal constructor(
     private val uploadStatusDelayProvider: suspend (Long) -> Unit = { millis -> delay(millis) },
     private val authRepository: AuthRepository? = null,
     val offlineDownloadManager: OfflineDownloadManager? = null,
-    private val lessonMaterialsRepository: LessonMaterialsRepository? = null
+    private val lessonMaterialsRepository: LessonMaterialsRepository? = null,
+    private val curriculumRepository: CurriculumRepository? = null
 ) : ViewModel() {
 
     @Inject
@@ -122,7 +129,8 @@ class VideoPlayerViewModel internal constructor(
         @MediaOkHttpClient mediaOkHttpClient: OkHttpClient,
         authRepository: AuthRepository,
         offlineDownloadManager: OfflineDownloadManager,
-        lessonMaterialsRepository: LessonMaterialsRepository
+        lessonMaterialsRepository: LessonMaterialsRepository,
+        curriculumRepository: CurriculumRepository
     ) : this(
         playbackRepository = playbackRepository,
         mediaAuthHeaderStore = mediaAuthHeaderStore,
@@ -133,7 +141,8 @@ class VideoPlayerViewModel internal constructor(
         uploadStatusDelayProvider = { millis -> delay(millis) },
         authRepository = authRepository,
         offlineDownloadManager = offlineDownloadManager,
-        lessonMaterialsRepository = lessonMaterialsRepository
+        lessonMaterialsRepository = lessonMaterialsRepository,
+        curriculumRepository = curriculumRepository
     )
 
     private val _uiState = MutableStateFlow(VideoPlayerUiState())
@@ -176,6 +185,7 @@ class VideoPlayerViewModel internal constructor(
 
     private var authorizationJob: Job? = null
     private var materialsJob: Job? = null
+    private var lessonDetailJob: Job? = null
     private var proactiveRefreshJob: Job? = null
     private var uploadStatusJob: Job? = null
     private var authorizationGeneration: Int = 0
@@ -237,6 +247,10 @@ class VideoPlayerViewModel internal constructor(
 
         _uiState.update {
             it.copy(
+                lessonTitle = lessonTitle,
+                courseTitle = courseTitle,
+                nextLesson = null,
+                hasEnded = false,
                 youtubeEmbedVideoId = null,
                 isUsingYouTubeEmbed = false,
                 youtubeEmbedFailed = false,
@@ -318,6 +332,9 @@ class VideoPlayerViewModel internal constructor(
                     )
                 }
             }
+            if (!offlineOnly) {
+                fetchLessonDetailAlongsidePlay(lessonId = resolvedLessonId, courseId = courseId)
+            }
             return
         }
 
@@ -330,14 +347,61 @@ class VideoPlayerViewModel internal constructor(
             return
         }
 
-        // Launch POST /api/lessons/{lessonId}/play immediately, and fetch GET /api/lessons/{lessonId}/materials
-        // concurrently so loading materials never delays video preparation.
+        // Launch POST /api/lessons/{lessonId}/play immediately, and fetch materials & lesson detail
+        // concurrently so next_lesson resolution never delays video preparation.
         authorizeRealLesson(
             lessonId = resolvedLessonId,
             preservePositionMs = null,
             isRenewal = false
         )
         fetchMaterialsAlongsidePlay(lessonId = resolvedLessonId)
+        fetchLessonDetailAlongsidePlay(lessonId = resolvedLessonId, courseId = courseId)
+    }
+
+    private fun fetchLessonDetailAlongsidePlay(lessonId: Long, courseId: Long) {
+        val repo = curriculumRepository ?: return
+        lessonDetailJob?.cancel()
+        lessonDetailJob = viewModelScope.launch {
+            val result = repo.getLessonDetail(
+                lessonId = lessonId,
+                fallbackCourseId = courseId
+            )
+            if (activeLessonId != lessonId) return@launch
+            if (result is AppResult.Success) {
+                val fetchedTitle = result.data.title.trim()
+                val next = result.data.nextLesson?.takeIf { it.id > 0L && it.id != lessonId }
+                if (fetchedTitle.isNotEmpty()) {
+                    activeLessonTitle = fetchedTitle
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        lessonTitle = fetchedTitle.ifEmpty { state.lessonTitle },
+                        nextLesson = next
+                    )
+                }
+            }
+        }
+    }
+
+    fun openNextLesson() {
+        val state = _uiState.value
+        val next = state.nextLesson?.takeIf { it.id > 0L } ?: return
+        val positionToSave = resolvePreservedPositionMs()
+        if (positionToSave > 0L || state.hasEnded) {
+            recordWatchProgress(
+                positionMs = if (state.hasEnded && state.durationMs > 0L) state.durationMs else positionToSave,
+                durationMs = state.durationMs,
+                forceSync = true,
+                completedOverride = state.hasEnded
+            )
+        }
+        loadMedia(
+            lessonId = next.id,
+            courseId = next.courseId ?: activeCourseId,
+            lessonTitle = next.title?.trim()?.takeIf { it.isNotEmpty() } ?: "Next class",
+            courseTitle = activeCourseTitle,
+            offlineOnly = false
+        )
     }
 
     /**
@@ -1030,6 +1094,8 @@ class VideoPlayerViewModel internal constructor(
         authorizationJob = null
         materialsJob?.cancel()
         materialsJob = null
+        lessonDetailJob?.cancel()
+        lessonDetailJob = null
         proactiveRefreshJob?.cancel()
         proactiveRefreshJob = null
         uploadStatusJob?.cancel()

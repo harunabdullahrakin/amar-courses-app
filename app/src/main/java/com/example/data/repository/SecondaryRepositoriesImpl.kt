@@ -35,8 +35,10 @@ import com.example.domain.model.PlaybackAuthorizationResult
 import com.example.domain.model.PlaybackMedia
 import com.example.domain.model.ProviderCategory
 import com.example.domain.model.Subject
+import com.example.domain.model.SubjectOutlineResult
 import com.example.domain.model.VideoLesson
 import com.example.domain.model.WatchProgress
+import com.example.domain.model.buildSubjectContentTree
 import com.example.domain.repository.BookmarkRepository
 import com.example.domain.repository.CurriculumRepository
 import com.example.domain.repository.LessonBookmarkRepository
@@ -94,6 +96,10 @@ class LiveCurriculumRepositoryImpl internal constructor(
     override suspend fun getCachedCatalogStructure(): CatalogStructure? =
         localCatalogCache.read()
 
+    override suspend fun saveCatalogStructure(structure: CatalogStructure) {
+        localCatalogCache.save(structure)
+    }
+
     override suspend fun getCourseStructure(courseId: Long): AppResult<CourseStructure> {
         return when (val result = safeApiCall { apiService.getCourseStructure(courseId) }) {
             is AppResult.Success -> AppResult.Success(result.data.toDomain(fallbackCourseId = courseId))
@@ -142,7 +148,6 @@ class LiveCurriculumRepositoryImpl internal constructor(
             is AppResult.Success -> {
                 val list = result.data.subjects.orEmpty()
                     .map { it.toDomain(fallbackCourseId = courseId) }
-                    .sortedBy { it.orderIndex }
                 AppResult.Success(list)
             }
             is AppResult.Error -> result
@@ -154,8 +159,34 @@ class LiveCurriculumRepositoryImpl internal constructor(
             is AppResult.Success -> {
                 val list = result.data.chapters.orEmpty()
                     .map { it.toDomain(fallbackSubjectId = subjectId) }
-                    .sortedBy { it.orderIndex }
                 AppResult.Success(list)
+            }
+            is AppResult.Error -> result
+        }
+    }
+
+    override suspend fun getSubjectOutline(subjectId: Long): AppResult<SubjectOutlineResult> {
+        return when (val result = safeApiCall { apiService.getSubjectChapters(subjectId) }) {
+            is AppResult.Success -> {
+                val payload = result.data
+                val hasOutlineField = payload.outline != null
+                val outlineTree = payload.outline.orEmpty().mapIndexedNotNull { idx, node ->
+                    node.toDomain(fallbackSubjectId = subjectId, parentPathKey = "", index = idx)
+                }
+                val chaptersList = payload.chapters.orEmpty()
+                    .map { it.toDomain(fallbackSubjectId = subjectId) }
+                val resolvedTree = if (hasOutlineField) {
+                    outlineTree
+                } else {
+                    buildSubjectContentTree(chaptersList)
+                }
+                AppResult.Success(
+                    SubjectOutlineResult(
+                        tree = resolvedTree,
+                        chapters = chaptersList,
+                        hasOutline = hasOutlineField
+                    )
+                )
             }
             is AppResult.Error -> result
         }
@@ -185,7 +216,8 @@ class LiveCurriculumRepositoryImpl internal constructor(
                         dto.toDomain(
                             fallbackCourseId = fallbackCourseId,
                             fallbackChapterId = fallbackChapterId,
-                            extraDocuments = result.data.documents
+                            extraDocuments = result.data.documents,
+                            overrideNextLesson = result.data.nextLesson
                         )
                     )
                 } else {
