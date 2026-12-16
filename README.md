@@ -6,7 +6,7 @@
 
 Every push to `main` builds Android (`amar-courses-staging.apk`), native SwiftUI iOS (`amarstudy-staging-ios.ipa`), Windows x64 (`amarstudy-desktop-windows-x64-*.exe`), and Linux x64 (`amarstudy-desktop-linux-x64-*.AppImage` and `.deb`) and publishes them together under [GitHub Releases](https://github.com/harunabdullahrakin/amar-courses-app/releases).
 
-- **Android:** Install `amar-courses-staging.apk`. It uses the separate `com.aistudio.amarcourses.xmkqvr.staging` package and can coexist with production AmarStudy.
+- **Android:** Install `amar-courses-staging.apk` (package ID `com.amarstudy.harunabdullah`, app name `AmarStudy`).
 - **iOS:** Install `amarstudy-staging-ios.ipa` via AltStore, SideStore, TrollStore, Sideloadly, or Xcode signing. To open locally in Xcode on macOS, run `cd ios && xcodegen generate && open AmarStudy.xcodeproj`.
 - **Desktop (Windows x64 & Linux x64):** Built from `desktop/` using Electron + React + TypeScript. Run locally with `npm --prefix desktop install && npm --prefix desktop test && npm --prefix desktop run build`. See [`docs/DESKTOP_FEATURE_PARITY.md`](docs/DESKTOP_FEATURE_PARITY.md) for feature parity and Google Desktop OAuth PKCE setup (`GOOGLE_DESKTOP_CLIENT_ID`).
 

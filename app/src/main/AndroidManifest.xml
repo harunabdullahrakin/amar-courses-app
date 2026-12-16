@@ -18,14 +18,14 @@
         android:label="${appLabel}"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MyApplication"
+        android:theme="@style/Theme.AmarStudy"
         android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
             android:label="${appLabel}"
-            android:theme="@style/Theme.MyApplication">
+            android:theme="@style/Theme.AmarStudy">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

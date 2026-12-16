@@ -25,11 +25,11 @@ settings:
   configs:
     Debug:
       AMAR_USE_STAGING_WORKER: "YES"
-      PRODUCT_BUNDLE_IDENTIFIER: com.aistudio.amarcourses.xmkqvr.staging
-      AMAR_DISPLAY_NAME: "AmarStudy Staging"
+      PRODUCT_BUNDLE_IDENTIFIER: com.amarstudy.harunabdullah
+      AMAR_DISPLAY_NAME: "AmarStudy"
     Release:
       AMAR_USE_STAGING_WORKER: "NO"
-      PRODUCT_BUNDLE_IDENTIFIER: com.aistudio.amarcourses.xmkqvr
+      PRODUCT_BUNDLE_IDENTIFIER: com.amarstudy.harunabdullah
       AMAR_DISPLAY_NAME: "AmarStudy"
 
 targets:

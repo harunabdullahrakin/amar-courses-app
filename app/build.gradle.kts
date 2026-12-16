@@ -22,7 +22,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.amarcourses.xmkqvr"
+    applicationId = "com.amarstudy.harunabdullah"
     minSdk = 26
     targetSdk = 36
     versionCode = 1
@@ -65,9 +65,7 @@ android {
       buildConfigField("boolean", "USE_STAGING_WORKER", useStagingWorker.get().toString())
       if (stagingBuildNumber.isPresent) {
         require(useStagingWorker.get()) { "GitHub staging APKs must use the staging Worker" }
-        applicationIdSuffix = ".staging"
         versionNameSuffix = "-staging.${stagingBuildNumber.get()}"
-        manifestPlaceholders["appLabel"] = "AmarStudy Staging"
       }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

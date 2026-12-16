@@ -4,7 +4,7 @@ import Security
 final class KeychainStorage {
     static let shared = KeychainStorage()
 
-    private let service = "com.aistudio.amarcourses.xmkqvr.session"
+    private let service = "com.amarstudy.harunabdullah.session"
     private let account = "amarstudy_auth_session_v1"
 
     private init() {}

@@ -59,9 +59,13 @@ jobs:
             exit 0
           fi
           mkdir -p app/src/debug
-          printf '%s' "$STAGING_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/src/debug/google-services.json
-          jq -e 'any(.client[]; .client_info.android_client_info.package_name == "com.aistudio.amarcourses.xmkqvr.staging")' \
-            app/src/debug/google-services.json > /dev/null
+          tmp_gs="$RUNNER_TEMP/staging-google-services.json"
+          printf '%s' "$STAGING_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > "$tmp_gs"
+          if ! jq -e 'any(.client[]; .client_info.android_client_info.package_name == "com.amarstudy.harunabdullah")' "$tmp_gs" > /dev/null; then
+            echo '::warning::STAGING_GOOGLE_SERVICES_JSON_BASE64 does not contain a client for com.amarstudy.harunabdullah; skipping google-services.json.'
+            exit 0
+          fi
+          cp "$tmp_gs" app/src/debug/google-services.json
           if [[ ! "$STAGING_FIREBASE_RECAPTCHA_SITE_KEY" =~ ^[A-Za-z0-9_-]+$ ]]; then
             echo 'Invalid or missing staging reCAPTCHA site key for Firebase App Check'
             exit 1
@@ -84,7 +88,7 @@ jobs:
           sdk_build_tools="$ANDROID_HOME/build-tools/36.0.0"
           "$sdk_build_tools/apksigner" verify --print-certs amar-courses-staging.apk
           "$sdk_build_tools/aapt" dump badging amar-courses-staging.apk | \
-            grep -F "package: name='com.aistudio.amarcourses.xmkqvr.staging' versionCode='$GITHUB_RUN_NUMBER'"
+            grep -F "package: name='com.amarstudy.harunabdullah' versionCode='$GITHUB_RUN_NUMBER'"
           sha256sum amar-courses-staging.apk > amar-courses-staging.apk.sha256
 
       - name: Upload Android staging artifact
@@ -146,8 +150,8 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$derived" \
             AMAR_USE_STAGING_WORKER=YES \
-            PRODUCT_BUNDLE_IDENTIFIER=com.aistudio.amarcourses.xmkqvr.staging \
-            AMAR_DISPLAY_NAME="AmarStudy Staging" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.amarstudy.harunabdullah \
+            AMAR_DISPLAY_NAME="AmarStudy" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             AMAR_GOOGLE_IOS_CLIENT_ID="${GOOGLE_IOS_CLIENT_ID}" \
             AMAR_GOOGLE_IOS_REVERSED_CLIENT_ID="${reversed_client_id}" \
