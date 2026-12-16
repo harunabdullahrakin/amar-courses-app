@@ -612,6 +612,12 @@ fun SubjectDetailsScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        item(key = "chapters_step_header") {
+                            SectionHeader(
+                                title = "Step 2 • Select a Chapter",
+                                modifier = Modifier.testTag("chapters_step_header")
+                            )
+                        }
                         items(state.chapters, key = { it.id }) { chapter ->
                             ChapterCard(
                                 chapter = chapter,
@@ -792,7 +798,10 @@ fun ChapterDetailsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         item(key = "lessons_header") {
-                            SectionHeader(title = "Lessons")
+                            SectionHeader(
+                                title = "Step 3 • Classes (${state.lessons.size})",
+                                modifier = Modifier.testTag("lessons_step_header")
+                            )
                         }
                         if (bookmarkError != null) {
                             item(key = "bookmark_error_banner") {

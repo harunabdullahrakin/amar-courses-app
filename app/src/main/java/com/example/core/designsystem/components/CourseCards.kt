@@ -116,6 +116,24 @@ fun PublicCourseCard(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
+                course.archiveYearLabel?.let { yearLabel ->
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(12.dp)
+                            .testTag("course_archive_badge_${course.id}"),
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
+                    ) {
+                        Text(
+                            text = yearLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -237,6 +255,25 @@ fun CompactFeaturedCourseCard(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
+                course.archiveYearLabel?.let { yearLabel ->
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .testTag("featured_archive_badge_${course.id}"),
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
+                    ) {
+                        Text(
+                            text = yearLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
 
             Column(
@@ -289,8 +326,6 @@ fun CompactFeaturedCourseCard(
                     IconButton(
                         onClick = onBookmarkToggle,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(40.dp)
                             .testTag("bookmark_course_${course.id}")
                     ) {
                         Icon(
@@ -383,6 +418,25 @@ fun EnrolledCourseCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = if (isExpired) MaterialTheme.colorScheme.onErrorContainer else Color.White
+                        )
+                    }
+                }
+                course.archiveYearLabel?.let { yearLabel ->
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .testTag("enrolled_archive_badge_${course.id}"),
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
+                    ) {
+                        Text(
+                            text = yearLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }

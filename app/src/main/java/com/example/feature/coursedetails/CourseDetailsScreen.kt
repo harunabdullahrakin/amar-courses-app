@@ -461,14 +461,22 @@ fun CourseDetailsScreen(
                                             }
                                         }
 
+                                        if (uiState.subjects.isNotEmpty()) {
+                                            item(key = "subjects_step_header") {
+                                                SectionHeader(
+                                                    title = if (isBangla) "ধাপ ১ • বিষয় নির্বাচন করুন" else "Step 1 • Select a Subject",
+                                                    modifier = Modifier
+                                                        .padding(horizontal = 20.dp)
+                                                        .testTag("subjects_step_header")
+                                                )
+                                            }
+                                        }
+
                                         items(uiState.subjects, key = { "subject_${it.id}" }) { subject ->
                                             SubjectCard(
                                                 subject = subject,
                                                 onClick = {
                                                     onSubjectClick(course.id, subject.id, subject.title, course.title)
-                                                },
-                                                onChapterClick = { chapter ->
-                                                    onChapterClick(course.id, subject.id, chapter.id, chapter.title, course.title)
                                                 },
                                                 modifier = Modifier.padding(horizontal = 20.dp)
                                             )

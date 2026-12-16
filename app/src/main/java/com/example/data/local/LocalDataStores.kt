@@ -273,7 +273,10 @@ private data class CachedCourseRecord(
     val thumbnailUrl: String? = null,
     val pricePaisa: Long = 0L,
     val providerId: Long? = null,
-    val providerSlug: String? = null
+    val providerSlug: String? = null,
+    val academicYear: String? = null,
+    val category: String? = null,
+    val isArchivedFlag: Boolean = false
 )
 
 @Serializable
@@ -382,7 +385,10 @@ class CatalogCacheDataStore @Inject constructor(
         thumbnailUrl = thumbnailUrl,
         pricePaisa = pricePaisa,
         providerId = providerId,
-        providerSlug = providerSlug
+        providerSlug = providerSlug,
+        academicYear = academicYear,
+        category = category,
+        isArchivedFlag = isArchivedFlag
     )
 
     private fun Course.toRecord(): CachedCourseRecord = CachedCourseRecord(
@@ -392,7 +398,10 @@ class CatalogCacheDataStore @Inject constructor(
         thumbnailUrl = thumbnailUrl,
         pricePaisa = pricePaisa,
         providerId = providerId,
-        providerSlug = providerSlug
+        providerSlug = providerSlug,
+        academicYear = academicYear,
+        category = category,
+        isArchivedFlag = isArchivedFlag
     )
 
     private companion object {

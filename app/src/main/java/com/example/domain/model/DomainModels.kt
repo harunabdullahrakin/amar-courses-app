@@ -27,16 +27,87 @@ data class Course(
     val thumbnailUrl: String?,
     val pricePaisa: Long,
     val providerId: Long? = null,
-    val providerSlug: String? = null
-)
+    val providerSlug: String? = null,
+    val academicYear: String? = null,
+    val category: String? = null,
+    val isArchivedFlag: Boolean = false
+) {
+    val isArchived: Boolean
+        get() = isArchivedFlag ||
+            category?.contains("archive", ignoreCase = true) == true ||
+            title.contains("archive", ignoreCase = true)
+
+    val archiveYear: String?
+        get() {
+            if (!isArchived) return null
+            return extractFourDigitYear(academicYear)
+                ?: extractFourDigitYear(title)
+                ?: extractFourDigitYear(category)
+        }
+
+    val archiveYearLabel: String?
+        get() {
+            if (!isArchived) return null
+            return archiveYear?.let { "$it Archive" } ?: "Archive"
+        }
+}
 
 data class EnrolledCourse(
     val id: Long,
     val title: String,
     val description: String,
     val thumbnailUrl: String?,
-    val expiresAt: String?
-)
+    val expiresAt: String?,
+    val academicYear: String? = null,
+    val category: String? = null,
+    val isArchivedFlag: Boolean = false
+) {
+    val isArchived: Boolean
+        get() = isArchivedFlag ||
+            category?.contains("archive", ignoreCase = true) == true ||
+            title.contains("archive", ignoreCase = true)
+
+    val archiveYear: String?
+        get() {
+            if (!isArchived) return null
+            return extractFourDigitYear(academicYear)
+                ?: extractFourDigitYear(title)
+                ?: extractFourDigitYear(category)
+        }
+
+    val archiveYearLabel: String?
+        get() {
+            if (!isArchived) return null
+            return archiveYear?.let { "$it Archive" } ?: "Archive"
+        }
+}
+
+private val FOUR_DIGIT_YEAR_REGEX = Regex("\\b(20\\d{2})\\b")
+
+internal fun extractFourDigitYear(raw: String?): String? =
+    raw?.let { FOUR_DIGIT_YEAR_REGEX.find(it)?.groupValues?.getOrNull(1) }
+
+fun sortArchiveYearLabels(labels: Iterable<String>): List<String> =
+    labels.distinct().sortedWith(
+        compareByDescending<String> { extractFourDigitYear(it)?.toIntOrNull() ?: Int.MIN_VALUE }
+            .thenBy { it }
+    )
+
+fun groupCoursesByArchiveYear(courses: List<Course>): List<Pair<String, List<Course>>> {
+    if (courses.isEmpty()) return emptyList()
+    val grouped = courses.groupBy { it.archiveYearLabel ?: "Archive" }
+    return sortArchiveYearLabels(grouped.keys).map { label ->
+        label to grouped.getValue(label)
+    }
+}
+
+fun groupEnrolledCoursesByArchiveYear(courses: List<EnrolledCourse>): List<Pair<String, List<EnrolledCourse>>> {
+    if (courses.isEmpty()) return emptyList()
+    val grouped = courses.groupBy { it.archiveYearLabel ?: "Archive" }
+    return sortArchiveYearLabels(grouped.keys).map { label ->
+        label to grouped.getValue(label)
+    }
+}
 
 data class HealthStatus(
     val isHealthy: Boolean,

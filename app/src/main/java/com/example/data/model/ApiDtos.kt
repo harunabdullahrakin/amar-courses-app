@@ -103,7 +103,10 @@ data class CourseDto(
     @Json(name = "sort_order") val sortOrder: Int? = null,
     @Json(name = "order_index") val orderIndex: Int? = null,
     @Json(name = "academic_year") val academicYear: String? = null,
+    @Json(name = "archive_year") val archiveYear: String? = null,
+    @Json(name = "year") val year: String? = null,
     @Json(name = "category") val category: String? = null,
+    @Json(name = "is_archived") val isArchived: FlexBool? = null,
     @Json(name = "unassigned_lessons_count") val unassignedLessonsCount: Int? = null
 )
 
@@ -127,7 +130,12 @@ data class EnrolledCourseDto(
     @Json(name = "title") val title: String? = null,
     @Json(name = "description") val description: String? = null,
     @Json(name = "thumbnail_url") val thumbnailUrl: String? = null,
-    @Json(name = "expires_at") val expiresAt: String? = null
+    @Json(name = "expires_at") val expiresAt: String? = null,
+    @Json(name = "academic_year") val academicYear: String? = null,
+    @Json(name = "archive_year") val archiveYear: String? = null,
+    @Json(name = "year") val year: String? = null,
+    @Json(name = "category") val category: String? = null,
+    @Json(name = "is_archived") val isArchived: FlexBool? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -447,7 +455,10 @@ fun CourseDto.toDomain(
     thumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() },
     pricePaisa = pricePaisa ?: 0L,
     providerId = providerId ?: fallbackProviderId,
-    providerSlug = providerSlug?.takeIf { it.isNotBlank() } ?: fallbackProviderSlug
+    providerSlug = providerSlug?.takeIf { it.isNotBlank() } ?: fallbackProviderSlug,
+    academicYear = listOf(academicYear, archiveYear, year).firstOrNull { !it.isNullOrBlank() }?.trim(),
+    category = category?.trim()?.takeIf { it.isNotEmpty() },
+    isArchivedFlag = isArchived?.value == true || !archiveYear.isNullOrBlank()
 )
 
 fun CatalogStructureResponseDto.toDomain(): CatalogStructure {
@@ -503,7 +514,10 @@ fun EnrolledCourseDto.toDomain(): EnrolledCourse = EnrolledCourse(
     title = title?.takeIf { it.isNotBlank() } ?: "Untitled Course",
     description = description.orEmpty(),
     thumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() },
-    expiresAt = expiresAt?.takeIf { it.isNotBlank() }
+    expiresAt = expiresAt?.takeIf { it.isNotBlank() },
+    academicYear = listOf(academicYear, archiveYear, year).firstOrNull { !it.isNullOrBlank() }?.trim(),
+    category = category?.trim()?.takeIf { it.isNotEmpty() },
+    isArchivedFlag = isArchived?.value == true || !archiveYear.isNullOrBlank()
 )
 
 fun SubjectDto.toDomain(fallbackCourseId: Long): Subject {

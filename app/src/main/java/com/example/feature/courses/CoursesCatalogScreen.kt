@@ -43,6 +43,7 @@ import com.example.core.designsystem.components.EmptyStateView
 import com.example.core.designsystem.components.ErrorStateView
 import com.example.core.designsystem.components.PreviewBanner
 import com.example.core.designsystem.components.PublicCourseCard
+import com.example.core.designsystem.components.SectionHeader
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.CatalogStructure
 
@@ -60,6 +61,9 @@ fun CoursesCatalogScreen(
     val bookmarkedIds by viewModel.bookmarkedIds.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
     val visibleCourses = uiState.visibleCourses(bookmarkedIds)
+    val archiveYears = uiState.availableArchiveYears(bookmarkedIds)
+    val activeCourses = uiState.activeVisibleCourses(bookmarkedIds)
+    val archivedGroups = uiState.archivedVisibleCoursesByYear(bookmarkedIds)
     val isBangla = language == AppLanguage.BANGLA
 
     LaunchedEffect(providerSlug) {
@@ -213,6 +217,37 @@ fun CoursesCatalogScreen(
                                 )
                             }
                         }
+                        if (archiveYears.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item(key = "year_all") {
+                                    FilterChip(
+                                        selected = uiState.selectedArchiveYear == null,
+                                        onClick = { viewModel.selectArchiveYear(null) },
+                                        label = { Text(strings.allYearsLabel) },
+                                        modifier = Modifier.testTag("catalog_year_chip_all")
+                                    )
+                                }
+                                item(key = "year_active") {
+                                    FilterChip(
+                                        selected = uiState.selectedArchiveYear == CoursesCatalogUiState.ARCHIVE_SCOPE_ACTIVE_ONLY,
+                                        onClick = {
+                                            viewModel.selectArchiveYear(CoursesCatalogUiState.ARCHIVE_SCOPE_ACTIVE_ONLY)
+                                        },
+                                        label = { Text(strings.activeCoursesLabel) },
+                                        modifier = Modifier.testTag("catalog_year_chip_active")
+                                    )
+                                }
+                                items(archiveYears.size, key = { idx -> "year_${archiveYears[idx]}" }) { idx ->
+                                    val yearLabel = archiveYears[idx]
+                                    FilterChip(
+                                        selected = uiState.selectedArchiveYear == yearLabel,
+                                        onClick = { viewModel.selectArchiveYear(yearLabel) },
+                                        label = { Text(yearLabel) },
+                                        modifier = Modifier.testTag("catalog_year_chip_$yearLabel")
+                                    )
+                                }
+                            }
+                        }
                         if (!uiState.isLoading && uiState.courses.isNotEmpty()) {
                             val count = visibleCourses.size
                             Text(
@@ -249,7 +284,9 @@ fun CoursesCatalogScreen(
                     }
                     visibleCourses.isEmpty() -> {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            val filtersActive = uiState.query.isNotBlank() || uiState.filter != CourseFilter.ALL
+                            val filtersActive = uiState.query.isNotBlank() ||
+                                uiState.filter != CourseFilter.ALL ||
+                                uiState.selectedArchiveYear != null
                             EmptyStateView(
                                 icon = Icons.AutoMirrored.Rounded.MenuBook,
                                 title = strings.noCoursesFound,
@@ -266,14 +303,42 @@ fun CoursesCatalogScreen(
                         }
                     }
                     else -> {
-                        items(visibleCourses, key = { it.id }) { course ->
-                            PublicCourseCard(
-                                course = course,
-                                isBookmarked = course.id in bookmarkedIds,
-                                language = language,
-                                onClick = { onCourseClick(course.id) },
-                                onBookmarkToggle = { viewModel.toggleBookmark(course.id) }
-                            )
+                        if (activeCourses.isNotEmpty()) {
+                            if (archivedGroups.isNotEmpty()) {
+                                item(key = "catalog_active_header", span = { GridItemSpan(maxLineSpan) }) {
+                                    SectionHeader(
+                                        title = strings.activeCoursesLabel,
+                                        modifier = Modifier.testTag("catalog_active_header")
+                                    )
+                                }
+                            }
+                            items(activeCourses, key = { it.id }) { course ->
+                                PublicCourseCard(
+                                    course = course,
+                                    isBookmarked = course.id in bookmarkedIds,
+                                    language = language,
+                                    onClick = { onCourseClick(course.id) },
+                                    onBookmarkToggle = { viewModel.toggleBookmark(course.id) }
+                                )
+                            }
+                        }
+
+                        archivedGroups.forEach { (yearLabel, groupCourses) ->
+                            item(key = "archive_header_$yearLabel", span = { GridItemSpan(maxLineSpan) }) {
+                                SectionHeader(
+                                    title = yearLabel,
+                                    modifier = Modifier.testTag("archive_year_header_$yearLabel")
+                                )
+                            }
+                            items(groupCourses, key = { it.id }) { course ->
+                                PublicCourseCard(
+                                    course = course,
+                                    isBookmarked = course.id in bookmarkedIds,
+                                    language = language,
+                                    onClick = { onCourseClick(course.id) },
+                                    onBookmarkToggle = { viewModel.toggleBookmark(course.id) }
+                                )
+                            }
                         }
                     }
                 }

@@ -10,6 +10,7 @@ import com.example.domain.model.EnrolledCourse
 import com.example.domain.model.ProviderCategory
 import com.example.domain.model.User
 import com.example.domain.model.WatchProgress
+import com.example.domain.model.groupCoursesByArchiveYear
 import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.BookmarkRepository
 import com.example.domain.repository.PlaybackRepository
@@ -51,6 +52,12 @@ data class HomeUiState(
                     it.description.contains(q, ignoreCase = true)
             }
         }
+
+    val activeFeaturedCourses: List<Course>
+        get() = filteredFeaturedCourses.filter { !it.isArchived }
+
+    val archivedFeaturedCoursesByYear: List<Pair<String, List<Course>>>
+        get() = groupCoursesByArchiveYear(filteredFeaturedCourses.filter { it.isArchived })
 }
 
 @HiltViewModel

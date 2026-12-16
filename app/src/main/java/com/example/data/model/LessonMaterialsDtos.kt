@@ -76,6 +76,15 @@ private val ALLOWED_YOUTUBE_HOSTS = setOf(
     "www.youtube-nocookie.com"
 )
 
+private val YOUTUBE_VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+private val EMBED_PATH_PREFIXES = setOf("embed", "shorts", "live")
+
+data class YouTubeEmbedVideo(
+    val videoId: String,
+    val sourceUrl: String,
+    val embedUrl: String
+)
+
 fun isValidHttpsYouTubeUrl(rawUrl: String): Boolean {
     val trimmed = rawUrl.trim()
     if (trimmed.isEmpty()) return false
@@ -84,4 +93,35 @@ fun isValidHttpsYouTubeUrl(rawUrl: String): Boolean {
     if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
     val host = parsed.host.lowercase(Locale.US)
     return host in ALLOWED_YOUTUBE_HOSTS
+}
+
+fun isValidYouTubeVideoId(videoId: String?): Boolean =
+    !videoId.isNullOrBlank() && YOUTUBE_VIDEO_ID_REGEX.matches(videoId.trim())
+
+fun extractValidYouTubeVideoId(rawUrl: String): String? {
+    val trimmed = rawUrl.trim()
+    if (!isValidHttpsYouTubeUrl(trimmed)) return null
+    val parsed = trimmed.toHttpUrlOrNull() ?: return null
+    val host = parsed.host.lowercase(Locale.US)
+    val segments = parsed.pathSegments.filter { it.isNotEmpty() }
+
+    val candidate = when {
+        host == "youtu.be" || host == "www.youtu.be" -> segments.firstOrNull()
+        segments.isEmpty() -> parsed.queryParameter("v")
+        segments.first().equals("watch", ignoreCase = true) -> parsed.queryParameter("v")
+        segments.size >= 2 && segments.first().lowercase(Locale.US) in EMBED_PATH_PREFIXES ->
+            segments[1]
+        else -> null
+    }?.trim()
+
+    return candidate?.takeIf { isValidYouTubeVideoId(it) }
+}
+
+fun parseYouTubeEmbedVideo(rawUrl: String): YouTubeEmbedVideo? {
+    val videoId = extractValidYouTubeVideoId(rawUrl) ?: return null
+    return YouTubeEmbedVideo(
+        videoId = videoId,
+        sourceUrl = rawUrl.trim(),
+        embedUrl = "https://www.youtube.com/embed/$videoId?playsinline=1&rel=0&enablejsapi=1"
+    )
 }

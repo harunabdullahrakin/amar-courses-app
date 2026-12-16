@@ -29,10 +29,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -204,11 +207,15 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Keyed on both streamUrl AND authorizationGeneration so:
+    // Keyed on streamUrl, authorizationGeneration, AND isUsingYouTubeEmbed so:
+    // - While Admin YouTube embed is active, Media3 does not play in the background.
     // - Proactive token refresh / same-URL source switch (unchanged generation) NEVER interrupts ExoPlayer.
-    // - Reactive 401 token renewal or URL change (bumped generation) atomically prepares at preserved position.
-    LaunchedEffect(exoPlayer, media?.streamUrl, media?.authorizationGeneration) {
-        if (media != null) {
+    // - Switching to AmarStudy or reactive 401 token renewal prepares cleanly at preserved position.
+    LaunchedEffect(exoPlayer, media?.streamUrl, media?.authorizationGeneration, uiState.isUsingYouTubeEmbed) {
+        if (uiState.isUsingYouTubeEmbed) {
+            exoPlayer.playWhenReady = false
+            exoPlayer.pause()
+        } else if (media != null) {
             val targetStartPos = uiState.resumePositionMs.coerceAtLeast(0L)
             val shouldPlay = !userPaused
             viewModel.setPlayWhenReady(shouldPlay)
@@ -447,9 +454,119 @@ fun VideoPlayerScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         val isCompactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
-        val useFullViewport = uiState.isFullscreen || isCompactLandscape
+        val useFullViewport = (uiState.isFullscreen || isCompactLandscape) && !uiState.isUsingYouTubeEmbed
+        val activeYouTubeVideoId = uiState.youtubeEmbedVideoId
 
-        if (useFullViewport) {
+        if (uiState.isUsingYouTubeEmbed && uiState.isAdmin && activeYouTubeVideoId != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                // Dedicated AmarStudy navigation header outside the 16:9 YouTube embed so official YouTube
+                // controls, branding, and attribution remain completely visible and unobstructed.
+                Surface(
+                    color = Color.Black,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        IconButton(
+                            onClick = handleBack,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("player_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Navigate back",
+                                tint = Color.White
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = lessonTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = courseTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .background(Color.Black)
+                ) {
+                    AdminYouTubeEmbedSurface(
+                        videoId = activeYouTubeVideoId,
+                        onEmbedError = viewModel::onYouTubeEmbedError,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 680.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        AmarStudyCopyStatusCard(
+                            uiState = uiState,
+                            onPlayInAmarStudy = viewModel::switchToAmarStudyPlayer
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = lessonTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = courseTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        VideoPlayerMetadataBadges(
+                            media = media,
+                            isPreparing = uiState.isPreparing,
+                            isAdmin = uiState.isAdmin,
+                            screenCaptureProtectedLabel = strings.screenCaptureProtected,
+                            isUsingYouTubeEmbed = true,
+                            youtubeAdminLabel = strings.youtubeAdminBadge
+                        )
+                    }
+                }
+            }
+        } else if (useFullViewport) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -650,7 +767,9 @@ internal fun VideoPlayerMetadataBadges(
     isPreparing: Boolean,
     isAdmin: Boolean,
     screenCaptureProtectedLabel: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isUsingYouTubeEmbed: Boolean = false,
+    youtubeAdminLabel: String = "YouTube (Admin)"
 ) {
     Row(
         modifier = modifier
@@ -659,12 +778,39 @@ internal fun VideoPlayerMetadataBadges(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (isUsingYouTubeEmbed && isAdmin) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.testTag("player_youtube_admin_badge")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OndemandVideo,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        text = youtubeAdminLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+        }
+
         Surface(
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.primaryContainer
         ) {
             Text(
                 text = when {
+                    isUsingYouTubeEmbed && isAdmin -> "Official Embed"
                     EncryptedChunkDataSource.isOfflineUri(media?.streamUrl) -> "Offline Encrypted"
                     media?.isSamplePreview == true -> "Sample Preview"
                     media?.isHls == true -> "HLS Adaptive"

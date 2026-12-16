@@ -26,6 +26,8 @@ import com.example.core.designsystem.components.CourseCardSkeleton
 import com.example.core.designsystem.components.EmptyStateView
 import com.example.core.designsystem.components.EnrolledCourseCard
 import com.example.core.designsystem.components.ErrorStateView
+import com.example.core.designsystem.components.SectionHeader
+import com.example.domain.model.groupEnrolledCoursesByArchiveYear
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,11 +109,46 @@ fun MyCoursesScreen(
                     }
                 }
                 else -> {
-                    items(uiState.courses, key = { it.id }) { enrolled ->
-                        EnrolledCourseCard(
-                            course = enrolled,
-                            onClick = { onCourseClick(enrolled.id) }
-                        )
+                    val activeCourses = uiState.courses.filter { !it.isArchived }
+                    val archivedGroups = groupEnrolledCoursesByArchiveYear(uiState.courses.filter { it.isArchived })
+
+                    if (archivedGroups.isEmpty()) {
+                        items(uiState.courses, key = { it.id }) { enrolled ->
+                            EnrolledCourseCard(
+                                course = enrolled,
+                                onClick = { onCourseClick(enrolled.id) }
+                            )
+                        }
+                    } else {
+                        if (activeCourses.isNotEmpty()) {
+                            item(key = "my_courses_active_header") {
+                                SectionHeader(
+                                    title = strings.activeCoursesLabel,
+                                    modifier = Modifier.testTag("my_courses_active_header")
+                                )
+                            }
+                            items(activeCourses, key = { it.id }) { enrolled ->
+                                EnrolledCourseCard(
+                                    course = enrolled,
+                                    onClick = { onCourseClick(enrolled.id) }
+                                )
+                            }
+                        }
+
+                        archivedGroups.forEach { (yearLabel, groupCourses) ->
+                            item(key = "my_courses_archive_header_$yearLabel") {
+                                SectionHeader(
+                                    title = yearLabel,
+                                    modifier = Modifier.testTag("my_courses_archive_header_$yearLabel")
+                                )
+                            }
+                            items(groupCourses, key = { it.id }) { enrolled ->
+                                EnrolledCourseCard(
+                                    course = enrolled,
+                                    onClick = { onCourseClick(enrolled.id) }
+                                )
+                            }
+                        }
                     }
                 }
             }

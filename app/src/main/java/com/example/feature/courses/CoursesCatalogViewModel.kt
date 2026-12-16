@@ -7,6 +7,8 @@ import com.example.core.common.ErrorKind
 import com.example.domain.model.CatalogStructure
 import com.example.domain.model.Course
 import com.example.domain.model.ProviderCategory
+import com.example.domain.model.groupCoursesByArchiveYear
+import com.example.domain.model.sortArchiveYearLabels
 import com.example.domain.repository.BookmarkRepository
 import com.example.domain.usecase.GetCatalogStructureUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -27,6 +29,7 @@ data class CoursesCatalogUiState(
     val isRefreshing: Boolean = false,
     val query: String = "",
     val filter: CourseFilter = CourseFilter.ALL,
+    val selectedArchiveYear: String? = null,
     val providers: List<ProviderCategory> = emptyList(),
     val selectedProviderSlug: String? = null,
     val unassignedCourses: List<Course> = emptyList(),
@@ -35,7 +38,7 @@ data class CoursesCatalogUiState(
     val errorMessage: String? = null,
     val errorKind: ErrorKind = ErrorKind.UNKNOWN
 ) {
-    fun visibleCourses(savedIds: Set<Long>): List<Course> {
+    private fun baseFilteredCourses(savedIds: Set<Long>): List<Course> {
         val queryTerms = query.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
         return courses.filter { course ->
             val matchesFilter = when (filter) {
@@ -47,6 +50,30 @@ data class CoursesCatalogUiState(
                 course.title.contains(term, ignoreCase = true) || course.description.contains(term, ignoreCase = true)
             }
         }
+    }
+
+    fun availableArchiveYears(savedIds: Set<Long>): List<String> =
+        sortArchiveYearLabels(
+            baseFilteredCourses(savedIds).mapNotNull { it.archiveYearLabel }
+        )
+
+    fun visibleCourses(savedIds: Set<Long>): List<Course> {
+        val base = baseFilteredCourses(savedIds)
+        val scope = selectedArchiveYear ?: return base
+        return when (scope) {
+            ARCHIVE_SCOPE_ACTIVE_ONLY -> base.filter { !it.isArchived }
+            else -> base.filter { it.archiveYearLabel == scope }
+        }
+    }
+
+    fun activeVisibleCourses(savedIds: Set<Long>): List<Course> =
+        visibleCourses(savedIds).filter { !it.isArchived }
+
+    fun archivedVisibleCoursesByYear(savedIds: Set<Long>): List<Pair<String, List<Course>>> =
+        groupCoursesByArchiveYear(visibleCourses(savedIds).filter { it.isArchived })
+
+    companion object {
+        const val ARCHIVE_SCOPE_ACTIVE_ONLY = "__active__"
     }
 }
 
@@ -78,7 +105,8 @@ class CoursesCatalogViewModel @Inject constructor(
                     selectedProviderSlug = providerSlug,
                     courses = existingCourses,
                     query = "",
-                    filter = CourseFilter.ALL
+                    filter = CourseFilter.ALL,
+                    selectedArchiveYear = null
                 )
             }
             loadCourses(isRefresh = existingCourses.isNotEmpty())
@@ -94,7 +122,8 @@ class CoursesCatalogViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     selectedProviderSlug = providerSlug,
-                    courses = cachedOrLoaded
+                    courses = cachedOrLoaded,
+                    selectedArchiveYear = null
                 )
             }
         } else {
@@ -112,8 +141,12 @@ class CoursesCatalogViewModel @Inject constructor(
         _uiState.update { it.copy(filter = filter) }
     }
 
+    fun selectArchiveYear(yearLabel: String?) {
+        _uiState.update { it.copy(selectedArchiveYear = yearLabel) }
+    }
+
     fun resetFilters() {
-        _uiState.update { it.copy(query = "", filter = CourseFilter.ALL) }
+        _uiState.update { it.copy(query = "", filter = CourseFilter.ALL, selectedArchiveYear = null) }
     }
 
     fun toggleBookmark(courseId: Long) {

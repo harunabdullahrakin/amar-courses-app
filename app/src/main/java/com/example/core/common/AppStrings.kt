@@ -106,7 +106,16 @@ data class AppStrings(
     val accessExpiredTitle: String,
     val accessExpiredHint: String,
     val unassignedCoursesTitle: String,
-    val loadMore: String
+    val loadMore: String,
+    val amarStudyCopyPreparing: String,
+    val amarStudyCopyStreamable: String,
+    val amarStudyCopyReady: String,
+    val amarStudyCopyUnavailable: String,
+    val playInAmarStudy: String,
+    val youtubeAdminBadge: String,
+    val activeCoursesLabel: String,
+    val archiveByYearTitle: String,
+    val allYearsLabel: String
 )
 
 val EnglishStrings = AppStrings(
@@ -212,7 +221,16 @@ val EnglishStrings = AppStrings(
     accessExpiredTitle = "Course access expired",
     accessExpiredHint = "Your enrollment for this course has expired or is inactive. Refresh or contact support to renew access.",
     unassignedCoursesTitle = "Other Courses",
-    loadMore = "Load more"
+    loadMore = "Load more",
+    amarStudyCopyPreparing = "AmarStudy copy is preparing…",
+    amarStudyCopyStreamable = "AmarStudy copy is streamable (Telegram backup in progress…)",
+    amarStudyCopyReady = "AmarStudy copy is ready",
+    amarStudyCopyUnavailable = "AmarStudy copy is unavailable right now",
+    playInAmarStudy = "Play in AmarStudy",
+    youtubeAdminBadge = "YouTube (Admin)",
+    activeCoursesLabel = "Active courses",
+    archiveByYearTitle = "Year Archive",
+    allYearsLabel = "All years"
 )
 
 val BanglaStrings = AppStrings(
@@ -318,7 +336,16 @@ val BanglaStrings = AppStrings(
     accessExpiredTitle = "কোর্সের মেয়াদ শেষ হয়েছে",
     accessExpiredHint = "এই কোর্সে আপনার অ্যাক্সেসের মেয়াদ শেষ হয়েছে বা নিষ্ক্রিয় রয়েছে।",
     unassignedCoursesTitle = "অন্যান্য কোর্স",
-    loadMore = "আরও দেখুন"
+    loadMore = "আরও দেখুন",
+    amarStudyCopyPreparing = "AmarStudy কপি প্রস্তুত হচ্ছে…",
+    amarStudyCopyStreamable = "AmarStudy কপি স্ট্রিমের জন্য প্রস্তুত (ব্যাকগ্রাউন্ড কপি চলছে…)",
+    amarStudyCopyReady = "AmarStudy কপি প্রস্তুত",
+    amarStudyCopyUnavailable = "AmarStudy কপি এই মুহূর্তে উপলব্ধ নয়",
+    playInAmarStudy = "Play in AmarStudy",
+    youtubeAdminBadge = "YouTube (Admin)",
+    activeCoursesLabel = "চলমান কোর্স",
+    archiveByYearTitle = "ইয়ার আর্কাইভ",
+    allYearsLabel = "সব বছর"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

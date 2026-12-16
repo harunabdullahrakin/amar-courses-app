@@ -6,10 +6,14 @@ import com.example.core.network.MediaAuthHeaderStore
 import com.example.core.network.MediaOkHttpClient
 import com.example.core.offline.EncryptedChunkDataSource
 import com.example.core.offline.OfflineDownloadManager
+import com.example.data.model.parseYouTubeEmbedVideo
+import com.example.domain.model.LessonMaterialsResult
 import com.example.domain.model.PlaybackAuthorizationResult
 import com.example.domain.model.PlaybackMedia
+import com.example.domain.model.User
 import com.example.domain.model.WatchProgress
 import com.example.domain.repository.AuthRepository
+import com.example.domain.repository.LessonMaterialsRepository
 import com.example.domain.repository.PlaybackRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -18,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -47,6 +52,14 @@ enum class BackgroundTransferStage {
     COMPLETE
 }
 
+enum class TelegramCopyStatus {
+    IDLE,
+    PREPARING,
+    STREAMABLE,
+    READY,
+    FAILED
+}
+
 data class VideoPlayerUiState(
     val isLoadingMedia: Boolean = true,
     val isPreparing: Boolean = false,
@@ -71,6 +84,12 @@ data class VideoPlayerUiState(
     val isFullscreen: Boolean = false,
     val isAdmin: Boolean = false,
     val isOfflinePlayback: Boolean = false,
+    val youtubeEmbedVideoId: String? = null,
+    val isUsingYouTubeEmbed: Boolean = false,
+    val youtubeEmbedFailed: Boolean = false,
+    val telegramCopyStatus: TelegramCopyStatus = TelegramCopyStatus.IDLE,
+    val telegramCopyMessage: String? = null,
+    val telegramCopyProgressPercent: Int? = null,
     val playbackError: String? = null,
     val errorCategory: PlaybackErrorCategory = PlaybackErrorCategory.NONE
 ) {
@@ -92,7 +111,8 @@ class VideoPlayerViewModel internal constructor(
     private val proactiveRefreshDelayProvider: suspend (Long) -> Unit = { millis -> delay(millis) },
     private val uploadStatusDelayProvider: suspend (Long) -> Unit = { millis -> delay(millis) },
     private val authRepository: AuthRepository? = null,
-    val offlineDownloadManager: OfflineDownloadManager? = null
+    val offlineDownloadManager: OfflineDownloadManager? = null,
+    private val lessonMaterialsRepository: LessonMaterialsRepository? = null
 ) : ViewModel() {
 
     @Inject
@@ -101,7 +121,8 @@ class VideoPlayerViewModel internal constructor(
         mediaAuthHeaderStore: MediaAuthHeaderStore,
         @MediaOkHttpClient mediaOkHttpClient: OkHttpClient,
         authRepository: AuthRepository,
-        offlineDownloadManager: OfflineDownloadManager
+        offlineDownloadManager: OfflineDownloadManager,
+        lessonMaterialsRepository: LessonMaterialsRepository
     ) : this(
         playbackRepository = playbackRepository,
         mediaAuthHeaderStore = mediaAuthHeaderStore,
@@ -111,17 +132,36 @@ class VideoPlayerViewModel internal constructor(
         proactiveRefreshDelayProvider = { millis -> delay(millis) },
         uploadStatusDelayProvider = { millis -> delay(millis) },
         authRepository = authRepository,
-        offlineDownloadManager = offlineDownloadManager
+        offlineDownloadManager = offlineDownloadManager,
+        lessonMaterialsRepository = lessonMaterialsRepository
     )
 
     private val _uiState = MutableStateFlow(VideoPlayerUiState())
     val uiState: StateFlow<VideoPlayerUiState> = _uiState.asStateFlow()
 
+    private var latestUser: User? = null
+    private var trackedAccountId: String? = null
+    private var initializedAccountTracking: Boolean = false
+
     init {
         authRepository?.let { repo ->
             viewModelScope.launch {
                 repo.currentUser.collect { user ->
-                    _uiState.update { it.copy(isAdmin = user?.isAdmin == true) }
+                    val nextAccountId = user?.id?.trim()?.takeIf { it.isNotEmpty() }
+                    val wasAdmin = latestUser?.isAdmin == true
+                    val isAdminNow = user?.isAdmin == true
+                    latestUser = user
+
+                    if (!initializedAccountTracking) {
+                        initializedAccountTracking = true
+                        trackedAccountId = nextAccountId
+                        _uiState.update { it.copy(isAdmin = isAdminNow) }
+                    } else if (user == null || trackedAccountId != nextAccountId || (wasAdmin && !isAdminNow)) {
+                        trackedAccountId = nextAccountId
+                        clearAdminYouTubeAndResetOnAccountChange(isAdminNow = isAdminNow, signedOut = user == null)
+                    } else {
+                        _uiState.update { it.copy(isAdmin = isAdminNow) }
+                    }
                 }
             }
         }
@@ -135,10 +175,15 @@ class VideoPlayerViewModel internal constructor(
     private var activeCourseTitle: String = ""
 
     private var authorizationJob: Job? = null
+    private var materialsJob: Job? = null
     private var proactiveRefreshJob: Job? = null
     private var uploadStatusJob: Job? = null
     private var authorizationGeneration: Int = 0
     private var media401RenewalAttempts: Int = 0
+    private var adminSwitchedToAmarStudy: Boolean = false
+    private var youtubeEmbedFailedForLesson: Boolean = false
+    private var pendingAmarStudyError: String? = null
+    private var pendingAmarStudyErrorCategory: PlaybackErrorCategory = PlaybackErrorCategory.NONE
 
     // Progress sync throttling state
     private var lastLocalSavedSeconds: Long = -1L
@@ -167,7 +212,7 @@ class VideoPlayerViewModel internal constructor(
 
         if (activeLessonId == resolvedLessonId &&
             activePreviewKey == resolvedPreviewKey && activeOfflineOnly == offlineOnly &&
-            (_uiState.value.media != null || _uiState.value.isPreparing)
+            (_uiState.value.media != null || _uiState.value.isPreparing || _uiState.value.isUsingYouTubeEmbed)
         ) {
             return
         }
@@ -180,11 +225,28 @@ class VideoPlayerViewModel internal constructor(
         activeLessonTitle = lessonTitle
         activeCourseTitle = courseTitle
         media401RenewalAttempts = 0
+        adminSwitchedToAmarStudy = false
+        youtubeEmbedFailedForLesson = false
+        pendingAmarStudyError = null
+        pendingAmarStudyErrorCategory = PlaybackErrorCategory.NONE
         lastLocalSavedSeconds = -1L
         lastLocalSaveWallClockMs = 0L
         lastSyncedSeconds = -1L
         lastSyncWallClockMs = 0L
         lastSyncedCompleted = false
+
+        _uiState.update {
+            it.copy(
+                youtubeEmbedVideoId = null,
+                isUsingYouTubeEmbed = false,
+                youtubeEmbedFailed = false,
+                telegramCopyStatus = TelegramCopyStatus.IDLE,
+                telegramCopyMessage = null,
+                telegramCopyProgressPercent = null,
+                media = null,
+                isOfflinePlayback = false
+            )
+        }
 
         if (resolvedPreviewKey != null) {
             // Explicitly labeled sample preview stream — never used for real lessons.
@@ -267,11 +329,75 @@ class VideoPlayerViewModel internal constructor(
             }
             return
         }
+
+        // Launch POST /api/lessons/{lessonId}/play immediately, and fetch GET /api/lessons/{lessonId}/materials
+        // concurrently so loading materials never delays video preparation.
         authorizeRealLesson(
             lessonId = resolvedLessonId,
             preservePositionMs = null,
             isRenewal = false
         )
+        fetchMaterialsAlongsidePlay(lessonId = resolvedLessonId)
+    }
+
+    /**
+     * Fetches lesson materials alongside POST /api/lessons/{lessonId}/play.
+     * Only admins consume validated HTTPS YouTube embed links; students and non-admins
+     * never receive, store, or activate YouTube links or embeds.
+     */
+    private fun fetchMaterialsAlongsidePlay(lessonId: Long) {
+        val repo = lessonMaterialsRepository ?: return
+        materialsJob?.cancel()
+        materialsJob = viewModelScope.launch {
+            val user = latestUser ?: authRepository?.currentUser?.firstOrNull()
+            val isAdminNow = user?.isAdmin == true
+            val accountId = user?.id?.trim()?.takeIf { it.isNotEmpty() }
+            repo.setActiveAccount(accountId)
+
+            val result = repo.getLessonMaterials(
+                lessonId = lessonId,
+                isAdminUser = isAdminNow
+            )
+
+            val userAfter = latestUser ?: authRepository?.currentUser?.firstOrNull()
+            val adminStillValid = userAfter?.isAdmin == true &&
+                userAfter.id.trim() == (accountId ?: "")
+
+            if (activeLessonId != lessonId || activeOfflineOnly || !adminStillValid ||
+                adminSwitchedToAmarStudy || youtubeEmbedFailedForLesson
+            ) {
+                return@launch
+            }
+
+            if (result is LessonMaterialsResult.SessionExpired) {
+                clearAdminYouTubeAndResetOnAccountChange(isAdminNow = false, signedOut = true)
+                return@launch
+            }
+
+            if (result !is LessonMaterialsResult.Success) return@launch
+
+            val validEmbed = result.materials.youtubeLinks
+                .firstNotNullOfOrNull { link -> parseYouTubeEmbedVideo(link) }
+                ?: return@launch
+
+            _uiState.update { state ->
+                if (state.errorCategory == PlaybackErrorCategory.ACCESS_DENIED ||
+                    state.errorCategory == PlaybackErrorCategory.SESSION_EXPIRED
+                ) {
+                    state
+                } else {
+                    state.copy(
+                        isLoadingMedia = false,
+                        isBuffering = false,
+                        youtubeEmbedVideoId = validEmbed.videoId,
+                        isUsingYouTubeEmbed = true,
+                        youtubeEmbedFailed = false,
+                        playbackError = null,
+                        errorCategory = PlaybackErrorCategory.NONE
+                    )
+                }
+            }
+        }
     }
 
     /**
@@ -332,7 +458,10 @@ class VideoPlayerViewModel internal constructor(
                         )
                         val shouldShowTransferBadge = isStreamable &&
                             (workerMediaId != null || initialStage != BackgroundTransferStage.NONE)
+                        pendingAmarStudyError = null
+                        pendingAmarStudyErrorCategory = PlaybackErrorCategory.NONE
                         _uiState.update {
+                            val usingYouTube = it.isUsingYouTubeEmbed
                             it.copy(
                                 isLoadingMedia = false,
                                 isPreparing = false,
@@ -342,14 +471,17 @@ class VideoPlayerViewModel internal constructor(
                                 backgroundTransferStage = initialStage,
                                 backgroundDownloadProgressPercent = result.media.downloadProgressPercent,
                                 cloudBackupProgressPercent = result.media.uploadProgressPercent,
-                                isCloudBackupComplete = false,
+                                isCloudBackupComplete = !isStreamable,
                                 isRenewingAuth = false,
                                 isOfflinePlayback = false,
                                 media = result.media,
                                 resumePositionMs = savedPosition,
                                 currentPositionMs = savedPosition,
                                 bufferedPositionMs = 0L,
-                                isBuffering = true,
+                                isBuffering = !usingYouTube,
+                                telegramCopyStatus = if (isStreamable) TelegramCopyStatus.STREAMABLE else TelegramCopyStatus.READY,
+                                telegramCopyMessage = null,
+                                telegramCopyProgressPercent = if (isStreamable) result.media.uploadProgressPercent else 100,
                                 playbackError = null,
                                 errorCategory = PlaybackErrorCategory.NONE
                             )
@@ -367,15 +499,21 @@ class VideoPlayerViewModel internal constructor(
                     is PlaybackAuthorizationResult.Preparing -> {
                         pollCount++
                         if (pollCount > MAX_PREPARE_POLLS) {
+                            val timeoutMessage = "Video preparation is taking longer than expected. Tap Retry to check again."
+                            pendingAmarStudyError = timeoutMessage
+                            pendingAmarStudyErrorCategory = PlaybackErrorCategory.PREPARING_TIMEOUT
                             _uiState.update {
+                                val usingYouTube = it.isUsingYouTubeEmbed
                                 it.copy(
                                     isLoadingMedia = false,
                                     isPreparing = false,
                                     isRenewingAuth = false,
                                     preparingMessage = null,
                                     preparingProgressPercent = null,
-                                    playbackError = "Video preparation is taking longer than expected. Tap Retry to check again.",
-                                    errorCategory = PlaybackErrorCategory.PREPARING_TIMEOUT
+                                    telegramCopyStatus = TelegramCopyStatus.FAILED,
+                                    telegramCopyMessage = timeoutMessage,
+                                    playbackError = if (usingYouTube) null else timeoutMessage,
+                                    errorCategory = if (usingYouTube) PlaybackErrorCategory.NONE else PlaybackErrorCategory.PREPARING_TIMEOUT
                                 )
                             }
                             return@launch
@@ -387,6 +525,9 @@ class VideoPlayerViewModel internal constructor(
                                 isRenewingAuth = false,
                                 preparingMessage = result.message,
                                 preparingProgressPercent = result.progressPercent,
+                                telegramCopyStatus = TelegramCopyStatus.PREPARING,
+                                telegramCopyMessage = result.message,
+                                telegramCopyProgressPercent = result.progressPercent,
                                 playbackError = null,
                                 errorCategory = PlaybackErrorCategory.NONE
                             )
@@ -399,82 +540,57 @@ class VideoPlayerViewModel internal constructor(
                     }
 
                     is PlaybackAuthorizationResult.Failed -> {
-                        _uiState.update {
-                            it.copy(
-                                isLoadingMedia = false,
-                                isPreparing = false,
-                                isRenewingAuth = false,
-                                media = null,
-                                playbackError = result.message,
-                                errorCategory = PlaybackErrorCategory.FAILED
-                            )
-                        }
+                        updateAmarStudyAuthorizationFailure(
+                            message = result.message,
+                            category = PlaybackErrorCategory.FAILED
+                        )
                         return@launch
                     }
 
                     is PlaybackAuthorizationResult.MediaNotLinked -> {
-                        _uiState.update {
-                            it.copy(
-                                isLoadingMedia = false,
-                                isPreparing = false,
-                                isRenewingAuth = false,
-                                media = null,
-                                playbackError = result.message,
-                                errorCategory = PlaybackErrorCategory.MEDIA_NOT_LINKED
-                            )
-                        }
+                        updateAmarStudyAuthorizationFailure(
+                            message = result.message,
+                            category = PlaybackErrorCategory.MEDIA_NOT_LINKED
+                        )
                         return@launch
                     }
 
                     is PlaybackAuthorizationResult.PendingIntegration -> {
                         // Never silently substitute a sample stream for a real lesson!
-                        _uiState.update {
-                            it.copy(
-                                isLoadingMedia = false,
-                                isPreparing = false,
-                                isRenewingAuth = false,
-                                media = null,
-                                playbackError = result.message,
-                                errorCategory = PlaybackErrorCategory.PENDING_INTEGRATION
-                            )
-                        }
+                        updateAmarStudyAuthorizationFailure(
+                            message = result.message,
+                            category = PlaybackErrorCategory.PENDING_INTEGRATION
+                        )
                         return@launch
                     }
 
                     is PlaybackAuthorizationResult.MediaSourceUnavailable -> {
-                        _uiState.update {
-                            it.copy(
-                                isLoadingMedia = false,
-                                isPreparing = false,
-                                isRenewingAuth = false,
-                                media = null,
-                                playbackError = result.message,
-                                errorCategory = PlaybackErrorCategory.MEDIA_SOURCE_UNAVAILABLE
-                            )
-                        }
+                        updateAmarStudyAuthorizationFailure(
+                            message = result.message,
+                            category = PlaybackErrorCategory.MEDIA_SOURCE_UNAVAILABLE
+                        )
                         return@launch
                     }
 
                     is PlaybackAuthorizationResult.Unavailable -> {
-                        _uiState.update {
-                            it.copy(
-                                isLoadingMedia = false,
-                                isPreparing = false,
-                                isRenewingAuth = false,
-                                media = null,
-                                playbackError = result.message,
-                                errorCategory = PlaybackErrorCategory.UNAVAILABLE
-                            )
-                        }
+                        updateAmarStudyAuthorizationFailure(
+                            message = result.message,
+                            category = PlaybackErrorCategory.UNAVAILABLE
+                        )
                         return@launch
                     }
 
                     is PlaybackAuthorizationResult.AccessDenied -> {
+                        // Immediately revoke YouTube embed and stop polling on 403 loss of access.
+                        stopPolling()
                         _uiState.update {
                             it.copy(
                                 isLoadingMedia = false,
                                 isPreparing = false,
                                 isRenewingAuth = false,
+                                youtubeEmbedVideoId = null,
+                                isUsingYouTubeEmbed = false,
+                                telegramCopyStatus = TelegramCopyStatus.FAILED,
                                 playbackError = result.message,
                                 errorCategory = PlaybackErrorCategory.ACCESS_DENIED
                             )
@@ -483,11 +599,16 @@ class VideoPlayerViewModel internal constructor(
                     }
 
                     is PlaybackAuthorizationResult.SessionExpired -> {
+                        // Immediately revoke YouTube embed and stop polling on 401 session expiration.
+                        stopPolling()
                         _uiState.update {
                             it.copy(
                                 isLoadingMedia = false,
                                 isPreparing = false,
                                 isRenewingAuth = false,
+                                youtubeEmbedVideoId = null,
+                                isUsingYouTubeEmbed = false,
+                                telegramCopyStatus = TelegramCopyStatus.FAILED,
                                 playbackError = result.message,
                                 errorCategory = PlaybackErrorCategory.SESSION_EXPIRED
                             )
@@ -496,18 +617,104 @@ class VideoPlayerViewModel internal constructor(
                     }
 
                     is PlaybackAuthorizationResult.NetworkError -> {
-                        _uiState.update {
-                            it.copy(
-                                isLoadingMedia = false,
-                                isPreparing = false,
-                                isRenewingAuth = false,
-                                playbackError = result.message,
-                                errorCategory = PlaybackErrorCategory.NETWORK_OR_STREAM
-                            )
-                        }
+                        updateAmarStudyAuthorizationFailure(
+                            message = result.message,
+                            category = PlaybackErrorCategory.NETWORK_OR_STREAM
+                        )
                         return@launch
                     }
                 }
+            }
+        }
+    }
+
+    private fun updateAmarStudyAuthorizationFailure(
+        message: String,
+        category: PlaybackErrorCategory
+    ) {
+        pendingAmarStudyError = message
+        pendingAmarStudyErrorCategory = category
+        _uiState.update { state ->
+            val usingYouTube = state.isUsingYouTubeEmbed
+            state.copy(
+                isLoadingMedia = false,
+                isPreparing = false,
+                isRenewingAuth = false,
+                media = null,
+                telegramCopyStatus = TelegramCopyStatus.FAILED,
+                telegramCopyMessage = message,
+                playbackError = if (usingYouTube) null else message,
+                errorCategory = if (usingYouTube) PlaybackErrorCategory.NONE else category
+            )
+        }
+    }
+
+    fun switchToAmarStudyPlayer() {
+        adminSwitchedToAmarStudy = true
+        val lessonId = activeLessonId
+        _uiState.update { state ->
+            val fallbackError = if (state.media == null && !state.isPreparing) pendingAmarStudyError else null
+            val fallbackCategory = if (fallbackError != null) pendingAmarStudyErrorCategory else PlaybackErrorCategory.NONE
+            state.copy(
+                youtubeEmbedVideoId = null,
+                isUsingYouTubeEmbed = false,
+                isLoadingMedia = state.media == null && !state.isPreparing && fallbackError == null,
+                isBuffering = state.media != null,
+                playbackError = fallbackError,
+                errorCategory = fallbackCategory
+            )
+        }
+        val current = _uiState.value
+        if (lessonId != null && current.media == null && !current.isPreparing && current.playbackError == null) {
+            authorizeRealLesson(lessonId = lessonId, preservePositionMs = null, isRenewal = false)
+        }
+    }
+
+    fun onYouTubeEmbedError(@Suppress("UNUSED_PARAMETER") reason: String? = null) {
+        if (!_uiState.value.isUsingYouTubeEmbed && _uiState.value.youtubeEmbedVideoId == null) return
+        youtubeEmbedFailedForLesson = true
+        val lessonId = activeLessonId
+        _uiState.update { state ->
+            val fallbackError = if (state.media == null && !state.isPreparing) pendingAmarStudyError else null
+            val fallbackCategory = if (fallbackError != null) pendingAmarStudyErrorCategory else PlaybackErrorCategory.NONE
+            state.copy(
+                youtubeEmbedVideoId = null,
+                isUsingYouTubeEmbed = false,
+                youtubeEmbedFailed = true,
+                isLoadingMedia = state.media == null && !state.isPreparing && fallbackError == null,
+                isBuffering = state.media != null,
+                playbackError = fallbackError,
+                errorCategory = fallbackCategory
+            )
+        }
+        val current = _uiState.value
+        if (lessonId != null && current.media == null && !current.isPreparing && authorizationJob?.isActive != true) {
+            authorizeRealLesson(lessonId = lessonId, preservePositionMs = null, isRenewal = false)
+        }
+    }
+
+    private fun clearAdminYouTubeAndResetOnAccountChange(isAdminNow: Boolean, signedOut: Boolean) {
+        stopPolling()
+        adminSwitchedToAmarStudy = false
+        youtubeEmbedFailedForLesson = false
+        pendingAmarStudyError = null
+        pendingAmarStudyErrorCategory = PlaybackErrorCategory.NONE
+        _uiState.update { state ->
+            if (signedOut) {
+                VideoPlayerUiState(
+                    isLoadingMedia = false,
+                    isAdmin = false,
+                    playbackSpeed = state.playbackSpeed,
+                    playbackError = "Signed out. Please sign in to watch this lesson.",
+                    errorCategory = PlaybackErrorCategory.SESSION_EXPIRED
+                )
+            } else {
+                state.copy(
+                    isAdmin = isAdminNow,
+                    youtubeEmbedVideoId = null,
+                    isUsingYouTubeEmbed = false,
+                    youtubeEmbedFailed = false
+                )
             }
         }
     }
@@ -754,7 +961,10 @@ class VideoPlayerViewModel internal constructor(
                                 backgroundTransferStage = BackgroundTransferStage.COMPLETE,
                                 backgroundDownloadProgressPercent = 100,
                                 cloudBackupProgressPercent = 100,
-                                isCloudBackupComplete = true
+                                isCloudBackupComplete = true,
+                                telegramCopyStatus = TelegramCopyStatus.READY,
+                                telegramCopyMessage = null,
+                                telegramCopyProgressPercent = 100
                             )
                         }
                         return@launch
@@ -818,10 +1028,22 @@ class VideoPlayerViewModel internal constructor(
     fun stopPolling() {
         authorizationJob?.cancel()
         authorizationJob = null
+        materialsJob?.cancel()
+        materialsJob = null
         proactiveRefreshJob?.cancel()
         proactiveRefreshJob = null
         uploadStatusJob?.cancel()
         uploadStatusJob = null
+        _uiState.update { state ->
+            if (state.youtubeEmbedVideoId != null || state.isUsingYouTubeEmbed) {
+                state.copy(
+                    youtubeEmbedVideoId = null,
+                    isUsingYouTubeEmbed = false
+                )
+            } else {
+                state
+            }
+        }
     }
 
     fun onUserSeek(targetPositionMs: Long, durationMs: Long) {
