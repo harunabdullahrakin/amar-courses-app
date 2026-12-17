@@ -171,12 +171,6 @@ struct LoginView: View {
                     }
                 }
 
-                if APIConfig.useStagingWorker {
-                    Label("Staging Environment", systemImage: "hammer.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
-                }
             }
             .padding(20)
             .frame(maxWidth: 520)

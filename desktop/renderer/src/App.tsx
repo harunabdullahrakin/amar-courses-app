@@ -370,9 +370,6 @@ export const App: React.FC = () => {
           <img src="./assets/logo.png" alt="AmarStudy Logo" />
           <div className="sidebar-label">
             <div className="brand-title">{strings.appName}</div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              {config?.isStaging ? 'Staging' : 'Production'}
-            </div>
           </div>
         </div>
 

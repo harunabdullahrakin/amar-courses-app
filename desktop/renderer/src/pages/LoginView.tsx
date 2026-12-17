@@ -95,7 +95,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         >
           <div>
             <span className="pill pill-primary">
-              <ShieldCheck size={14} /> {config?.isStaging ? 'Staging Worker Connected' : 'Production Worker'}
+              <ShieldCheck size={14} /> AmarStudy
             </span>
             <h2 style={{ margin: '12px 0 6px', fontSize: 22 }}>Welcome back</h2>
             <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 14, lineHeight: 1.5 }}>

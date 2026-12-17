@@ -37,7 +37,7 @@ struct CourseDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
+        ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 18) {
                 CourseThumbnailView(urlString: course?.thumbnailUrl, height: 196)
 
@@ -101,7 +101,7 @@ struct CourseDetailView: View {
                     if let exp = enrollment?.expiresAt, !exp.isEmpty {
                         Text("Access until \(exp.prefix(10))")
                             .font(.caption)
-                            .foregroundStyle(isAccessExpired ? AmarTheme.roseError : .secondary)
+                            .foregroundColor(isAccessExpired ? AmarTheme.roseError : Color.secondary)
                     }
                 }
 
@@ -137,7 +137,7 @@ struct CourseDetailView: View {
                 .accessibilityLabel(appState.strings.refreshLabel)
             }
         }
-        .onChange(of: selectedTab) { _, newTab in
+        .onChange(of: selectedTab) { newTab in
             if newTab == 1 && !allLessonsLoadedOnce && !isLoadingAllLessons {
                 Task { await loadAllLessons(reset: true) }
             }
@@ -1054,7 +1054,7 @@ struct LessonDetailView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        ScrollView {
+        ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(lesson?.title ?? fallbackTitle)

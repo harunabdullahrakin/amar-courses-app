@@ -125,15 +125,6 @@ struct ProfileView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
-                    if APIConfig.useStagingWorker {
-                        Text("Staging Worker Build")
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(AmarTheme.primary(for: scheme).opacity(0.15))
-                            .foregroundColor(AmarTheme.primary(for: scheme))
-                            .clipShape(Capsule())
-                    }
                     Spacer()
                 }
                 .padding(.top, 28)
