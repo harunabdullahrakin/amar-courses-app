@@ -81,10 +81,36 @@ final class AmarTutorViewModel: ObservableObject {
         if let (data, type) = videoData {
             attachment = ["mime_type": type, "data": data.base64EncodedString()]
         } else if let imageData {
-            attachment = ["mime_type": "image/jpeg", "data": imageData.base64EncodedString()]
+            guard let image = UIImage(data: imageData), image.size.width > 0, image.size.height > 0 else {
+                throw TutorImageError.unreadable
+            }
+            let scale = min(1, 2560 / max(image.size.width, image.size.height))
+            let size = CGSize(width: max(1, (image.size.width * scale).rounded()),
+                              height: max(1, (image.size.height * scale).rounded()))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let jpeg = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.9) { context in
+                UIColor.white.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                image.draw(in: CGRect(origin: .zero, size: size))
+            }
+            guard jpeg.count <= 8 * 1024 * 1024 else { throw TutorImageError.tooLarge }
+            attachment = ["mime_type": "image/jpeg", "data": jpeg.base64EncodedString()]
         }
         statusStage = "Waiting for Amar Tutor"
         return try await APIClient.shared.askTutor(prompt: fullPrompt, history: Array(history), attachment: attachment)
+    }
+}
+
+private enum TutorImageError: LocalizedError {
+    case unreadable, tooLarge
+
+    var errorDescription: String? {
+        switch self {
+        case .unreadable: return "This image could not be opened. Try a different image."
+        case .tooLarge: return "Choose a smaller image."
+        }
     }
 }
 

@@ -17,6 +17,33 @@ interface TutorTurn {
   answer: StructuredTutorAnswer;
 }
 
+async function prepareTutorUpload(file: File): Promise<Blob> {
+  const maxBytes = 8 * 1024 * 1024;
+  if (file.size > maxBytes) throw new Error('Choose a file up to 8 MB.');
+  if (file.type !== 'image/png' && (file.type || !/\.png$/i.test(file.name))) return file;
+  let image: ImageBitmap | undefined;
+  try {
+    image = await createImageBitmap(file);
+    const scale = Math.min(1, 2560 / Math.max(image.width, image.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext('2d', { alpha: false });
+    if (!context) throw new Error('Image canvas unavailable');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const jpeg = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', .9));
+    if (!jpeg || jpeg.type !== 'image/jpeg') throw new Error('Image encoding unavailable');
+    if (jpeg.size > maxBytes) throw new Error('Encoded image exceeds upload limit');
+    return jpeg;
+  } catch {
+    throw new Error('This PNG could not be prepared. Try a different or smaller image.');
+  } finally {
+    image?.close();
+  }
+}
+
 export const AiTutorView: React.FC<AiTutorViewProps> = ({ strings, aiTutorConfigured, courses }) => {
   const [mode, setMode] = useState<TutorPromptMode>('AUTO');
   const [selectedCourseTitle, setSelectedCourseTitle] = useState<string>('');
@@ -38,14 +65,14 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({ strings, aiTutorConfig
       ]);
       let media;
       if (attachment) {
-        if (attachment.size > 8 * 1024 * 1024) throw new Error('Choose a file up to 8 MB.');
+        const upload = await prepareTutorUpload(attachment);
         const data = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result).split(',')[1]);
           reader.onerror = () => reject(new Error('The attachment could not be read.'));
-          reader.readAsDataURL(attachment);
+          reader.readAsDataURL(upload);
         });
-        media = { mime_type: attachment.type, data };
+        media = { mime_type: upload.type, data };
       }
       const answer = await getBridge().askAiTutor({
         question: clean,
