@@ -11,6 +11,7 @@ import com.example.core.network.ApiOkHttpClient
 import com.example.data.model.LessonMaterialsResponseDto
 import com.example.data.model.isValidHttpsYouTubeUrl
 import com.example.data.model.toDomain
+import com.example.data.model.approvedEmbedVideoId
 import com.example.data.remote.AmarCoursesApiService
 import com.example.domain.model.DownloadedSheetFile
 import com.example.domain.model.LessonMaterialDocument
@@ -152,6 +153,18 @@ class WorkerLessonMaterialsRepository internal constructor(
     private fun cancelActiveDownloadsLocked() {
         activeDownloadJobs.values.forEach { it.cancel() }
         activeDownloadJobs.clear()
+    }
+
+    override suspend fun getYouTubeVideoId(lessonId: Long): String? {
+        if (lessonId <= 0L) return null
+        return try {
+            val response = apiService.getYouTubePlayback(lessonId)
+            if (response.isSuccessful) approvedEmbedVideoId(response.body()?.embedUrl) else null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
     }
 
     override suspend fun getLessonMaterials(

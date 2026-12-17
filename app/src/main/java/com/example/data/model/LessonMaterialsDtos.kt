@@ -21,10 +21,18 @@ data class LessonMaterialsResponseDto(
     @Json(name = "success") val success: Boolean? = null,
     @Json(name = "documents") val documents: List<LessonMaterialDocumentDto>? = null,
     @Json(name = "youtube_links") val youtubeLinks: List<String>? = null,
+    @Json(name = "youtube_available") val youtubeAvailable: Boolean = false,
     @Json(name = "code") val code: String? = null,
     @Json(name = "error") val error: String? = null,
     @Json(name = "message") val message: String? = null
 )
+
+@JsonClass(generateAdapter = true)
+data class YouTubePlaybackDto(@Json(name = "embed_url") val embedUrl: String? = null)
+
+internal fun approvedEmbedVideoId(url: String?): String? =
+    url?.takeIf { Regex("https://www[.]youtube-nocookie[.]com/embed/[A-Za-z0-9_-]{11}").matches(it) }
+        ?.substringAfterLast('/')
 
 fun LessonMaterialDocumentDto.toDomainOrNull(
     lessonId: Long,
@@ -61,7 +69,8 @@ fun LessonMaterialsResponseDto.toDomain(
     }
     return LessonMaterials(
         documents = docs,
-        youtubeLinks = safeYoutubeLinks
+        youtubeLinks = safeYoutubeLinks,
+        youtubeAvailable = youtubeAvailable
     )
 }
 

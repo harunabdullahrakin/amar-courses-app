@@ -364,6 +364,7 @@ class AdminYouTubePlaybackTest {
     fun studentNeverSeesOrActivatesYouTube_evenIfMalformedApiReturnsLinks() = runTest(testDispatcher) {
         val headers = MediaAuthHeaderStore()
         val studentUser = MutableStateFlow<User?>(User("stu-1", "Student", "stu@amarstudy.com", "student"))
+        var serverTwoAvailable = false
         var materialsAdminArg: Boolean? = null
 
         val playbackRepo = ScriptedPlaybackRepository(
@@ -390,7 +391,7 @@ class AdminYouTubePlaybackTest {
                 // Simulate a misbehaving source trying to slip YouTube links through: ViewModel & Repo must ignore!
                 LessonMaterialsResult.Success(
                     LessonMaterials(
-                        youtubeLinks = if (isAdmin) listOf("https://www.youtube.com/watch?v=dQw4w9WgXcQ") else emptyList()
+                        youtubeAvailable = serverTwoAvailable
                     )
                 )
             }
@@ -427,6 +428,24 @@ class AdminYouTubePlaybackTest {
         composeTestRule.onAllNodesWithTag("player_youtube_admin_badge").assertCountEquals(0)
         composeTestRule.onAllNodesWithTag("play_in_amarstudy_button").assertCountEquals(0)
         composeTestRule.onAllNodesWithText("YouTube (Admin)").assertCountEquals(0)
+        serverTwoAvailable = true
+        vm.loadMedia(902L, 1L, "Next lesson", "HSC Chem")
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isAdmin)
+        assertTrue(vm.uiState.value.isUsingYouTubeEmbed)
+        assertEquals("dQw4w9WgXcQ", vm.uiState.value.youtubeEmbedVideoId)
+        assertNotNull(vm.uiState.value.media)
+
+        vm.onYouTubePosition(17_000L, 54_000L, false)
+        vm.switchToAmarStudyPlayer()
+        assertFalse(vm.uiState.value.isUsingYouTubeEmbed)
+        assertEquals(17_000L, vm.uiState.value.resumePositionMs)
+
+        vm.switchToYouTubePlayer(26_000L)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isUsingYouTubeEmbed)
+        assertEquals(26_000L, vm.uiState.value.resumePositionMs)
     }
 
     @Test
@@ -630,6 +649,7 @@ class AdminYouTubePlaybackTest {
         private val downloads = MutableStateFlow<Map<String, SheetDownloadState>>(emptyMap())
         override val sheetDownloads: StateFlow<Map<String, SheetDownloadState>> = downloads.asStateFlow()
         override suspend fun setActiveAccount(userId: String?) = Unit
+        override suspend fun getYouTubeVideoId(lessonId: Long) = "dQw4w9WgXcQ"
         override suspend fun getLessonMaterials(lessonId: Long, isAdminUser: Boolean) = onFetch(lessonId, isAdminUser)
         override suspend fun downloadLectureSheet(document: LessonMaterialDocument): Result<DownloadedSheetFile> =
             Result.failure(IllegalStateException("Unused"))

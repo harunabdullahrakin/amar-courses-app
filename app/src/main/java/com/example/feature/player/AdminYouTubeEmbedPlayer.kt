@@ -61,13 +61,16 @@ import com.example.data.model.isValidYouTubeVideoId
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun AdminYouTubeEmbedSurface(
+internal fun YouTubeEmbedSurface(
     videoId: String,
     onEmbedError: (String?) -> Unit,
+    startPositionMs: Long,
+    onPosition: (Long, Long, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val currentOnEmbedError by rememberUpdatedState(onEmbedError)
+    val currentOnPosition by rememberUpdatedState(onPosition)
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     if (!isValidYouTubeVideoId(videoId)) {
@@ -102,7 +105,22 @@ internal fun AdminYouTubeEmbedSurface(
     }
 
     DisposableEffect(webView) {
+        val readinessTimeout = Runnable { currentOnEmbedError("YouTube player did not load.") }
+        mainHandler.postDelayed(readinessTimeout, 15_000L)
         val jsBridge = object {
+            @JavascriptInterface
+            fun onReady() {
+                mainHandler.removeCallbacks(readinessTimeout)
+            }
+
+            @JavascriptInterface
+            fun onPosition(seconds: Double, duration: Double, ended: Boolean) {
+                if (!seconds.isFinite() || !duration.isFinite() || seconds < 0 || duration <= 0) return
+                mainHandler.post {
+                    currentOnPosition((seconds.coerceAtMost(duration) * 1000).toLong(), (duration * 1000).toLong(), ended)
+                }
+            }
+
             @JavascriptInterface
             fun onPlayerError(code: Int) {
                 mainHandler.post {
@@ -167,6 +185,7 @@ internal fun AdminYouTubeEmbedSurface(
         }
 
         onDispose {
+            mainHandler.removeCallbacks(readinessTimeout)
             mainHandler.removeCallbacksAndMessages(null)
             runCatching {
                 webView.stopLoading()
@@ -184,7 +203,7 @@ internal fun AdminYouTubeEmbedSurface(
         val originBaseUrl = "https://${ApiConstants.WORKER_HOST}/"
         webView.loadDataWithBaseURL(
             originBaseUrl,
-            buildOfficialYouTubeEmbedHtml(videoId = videoId, origin = "https://${ApiConstants.WORKER_HOST}"),
+            buildOfficialYouTubeEmbedHtml(videoId, "https://${ApiConstants.WORKER_HOST}", startPositionMs),
             "text/html",
             "utf-8",
             null
@@ -297,7 +316,7 @@ internal fun AmarStudyCopyStatusCard(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = strings.playInAmarStudy,
+                    text = "Server 1 · AmarStudy",
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -305,7 +324,8 @@ internal fun AmarStudyCopyStatusCard(
     }
 }
 
-private fun buildOfficialYouTubeEmbedHtml(videoId: String, origin: String): String {
+private fun buildOfficialYouTubeEmbedHtml(videoId: String, origin: String, startPositionMs: Long): String {
+    val start = startPositionMs.coerceAtLeast(0L) / 1000L
     val safeVideoId = videoId.trim()
     val safeOrigin = Uri.encode(origin)
     // Official YouTube IFrame embed keeping official YouTube controls, branding, and attribution visible.
@@ -333,17 +353,38 @@ private fun buildOfficialYouTubeEmbedHtml(videoId: String, origin: String): Stri
         <body>
           <iframe
             id="yt-player"
-            src="https://www.youtube.com/embed/$safeVideoId?playsinline=1&rel=0&enablejsapi=1&origin=$safeOrigin"
+            src="https://www.youtube-nocookie.com/embed/$safeVideoId?playsinline=1&rel=0&enablejsapi=1&origin=$safeOrigin&start=$start"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
             allowfullscreen
             referrerpolicy="strict-origin-when-cross-origin">
           </iframe>
           <script src="https://www.youtube.com/iframe_api"></script>
           <script>
+            function reportPosition(player, ended) {
+              if (window.$JS_BRIDGE_NAME) {
+                window.$JS_BRIDGE_NAME.onPosition(player.getCurrentTime(), player.getDuration(), ended);
+              }
+            }
             function onYouTubeIframeAPIReady() {
               try {
                 new YT.Player('yt-player', {
                   events: {
+                    onReady: function(event) {
+                      window.$JS_BRIDGE_NAME?.onReady();
+                      const observer = new IntersectionObserver(function(entries) {
+                        if (entries[0].intersectionRatio > 0.5) {
+                          observer.disconnect();
+                          event.target.playVideo();
+                        }
+                      }, { threshold: [0.51] });
+                      observer.observe(document.getElementById('yt-player'));
+                      setInterval(function() {
+                        if (event.target.getPlayerState() === 1) reportPosition(event.target, false);
+                      }, 1000);
+                    },
+                    onStateChange: function(event) {
+                      if (event.data === 0 || event.data === 2) reportPosition(event.target, event.data === 0);
+                    },
                     onError: function(event) {
                       if (window.$JS_BRIDGE_NAME && window.$JS_BRIDGE_NAME.onPlayerError) {
                         window.$JS_BRIDGE_NAME.onPlayerError(event && typeof event.data === 'number' ? event.data : -1);

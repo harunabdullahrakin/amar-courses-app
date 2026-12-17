@@ -14,6 +14,7 @@ import com.example.data.model.GoogleAuthRequestDto
 import com.example.data.model.GoogleAuthResponseDto
 import com.example.data.model.LessonDetailResponseDto
 import com.example.data.model.LessonMaterialsResponseDto
+import com.example.data.model.YouTubePlaybackDto
 import com.example.data.model.LessonPlayResponseDto
 import com.example.data.model.LessonsResponseDto
 import com.example.data.model.LogoutResponseDto
@@ -113,6 +114,9 @@ interface AmarCoursesApiService {
     suspend fun getLessonMaterials(
         @Path("lessonId") lessonId: Long
     ): Response<LessonMaterialsResponseDto>
+
+    @GET("api/lessons/{lessonId}/youtube")
+    suspend fun getYouTubePlayback(@Path("lessonId") lessonId: Long): Response<YouTubePlaybackDto>
 
     @GET("api/bookmarks")
     suspend fun getLessonBookmarks(): BookmarksResponseDto

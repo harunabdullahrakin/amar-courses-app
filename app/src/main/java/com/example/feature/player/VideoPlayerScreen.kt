@@ -43,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -221,13 +222,14 @@ fun VideoPlayerScreen(
     }
 
     // Keyed on streamUrl, authorizationGeneration, AND isUsingYouTubeEmbed so:
-    // - While Admin YouTube embed is active, Media3 does not play in the background.
+    // - While the YouTube embed is active, Media3 does not play in the background.
     // - Proactive token refresh / same-URL source switch (unchanged generation) NEVER interrupts ExoPlayer.
     // - Switching to AmarStudy or reactive 401 token renewal prepares cleanly at preserved position.
-    LaunchedEffect(exoPlayer, media?.streamUrl, media?.authorizationGeneration, uiState.isUsingYouTubeEmbed) {
-        if (uiState.isUsingYouTubeEmbed) {
+    LaunchedEffect(exoPlayer, media?.streamUrl, media?.authorizationGeneration, uiState.isUsingYouTubeEmbed, uiState.isCheckingPlaybackServers) {
+        if (uiState.isUsingYouTubeEmbed || uiState.isCheckingPlaybackServers) {
             exoPlayer.playWhenReady = false
             exoPlayer.pause()
+            if (uiState.isUsingYouTubeEmbed) exoPlayer.clearMediaItems()
         } else if (media != null) {
             val targetStartPos = uiState.resumePositionMs.coerceAtLeast(0L)
             val shouldPlay = !userPaused
@@ -282,7 +284,7 @@ fun VideoPlayerScreen(
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 pushPlayerSnapshot()
-                if (!playWhenReady) {
+                if (!playWhenReady && !viewModel.uiState.value.isUsingYouTubeEmbed) {
                     controlsVisible = true
                     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val dur = exoPlayer.duration.coerceAtLeast(0L)
@@ -296,7 +298,7 @@ fun VideoPlayerScreen(
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 pushPlayerSnapshot()
-                if (!isPlaying && !exoPlayer.playWhenReady) {
+                if (!isPlaying && !exoPlayer.playWhenReady && !viewModel.uiState.value.isUsingYouTubeEmbed) {
                     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val dur = exoPlayer.duration.coerceAtLeast(0L)
                     viewModel.recordWatchProgress(
@@ -316,6 +318,7 @@ fun VideoPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (viewModel.uiState.value.isUsingYouTubeEmbed) return
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val dur = exoPlayer.duration.coerceAtLeast(0L)
                 viewModel.recordWatchProgress(
@@ -333,9 +336,10 @@ fun VideoPlayerScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
+            val state = viewModel.uiState.value
             viewModel.recordWatchProgress(
-                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
-                durationMs = exoPlayer.duration.coerceAtLeast(0L),
+                positionMs = if (state.isUsingYouTubeEmbed) state.currentPositionMs else exoPlayer.currentPosition.coerceAtLeast(0L),
+                durationMs = if (state.isUsingYouTubeEmbed) state.durationMs else exoPlayer.duration.coerceAtLeast(0L),
                 forceSync = true
             )
             exoPlayer.removeListener(listener)
@@ -363,7 +367,7 @@ fun VideoPlayerScreen(
                 playWhenReady = exoPlayer.playWhenReady,
                 hasEnded = nowState == Player.STATE_ENDED
             )
-            if (nowPlaying && pos > 0L) {
+            if (nowPlaying && pos > 0L && !viewModel.uiState.value.isUsingYouTubeEmbed) {
                 viewModel.recordWatchProgress(
                     positionMs = pos,
                     durationMs = dur,
@@ -484,7 +488,7 @@ fun VideoPlayerScreen(
         val useFullViewport = (uiState.isFullscreen || isCompactLandscape) && !uiState.isUsingYouTubeEmbed
         val activeYouTubeVideoId = uiState.youtubeEmbedVideoId
 
-        if (uiState.isUsingYouTubeEmbed && uiState.isAdmin && activeYouTubeVideoId != null) {
+        if (uiState.isUsingYouTubeEmbed && activeYouTubeVideoId != null) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -541,7 +545,9 @@ fun VideoPlayerScreen(
                         .aspectRatio(16f / 9f)
                         .background(Color.Black)
                 ) {
-                    AdminYouTubeEmbedSurface(
+                    YouTubeEmbedSurface(
+                        startPositionMs = uiState.resumePositionMs,
+                        onPosition = viewModel::onYouTubePosition,
                         videoId = activeYouTubeVideoId,
                         onEmbedError = viewModel::onYouTubeEmbedError,
                         modifier = Modifier.fillMaxSize()
@@ -588,7 +594,7 @@ fun VideoPlayerScreen(
                             isAdmin = uiState.isAdmin,
                             screenCaptureProtectedLabel = strings.screenCaptureProtected,
                             isUsingYouTubeEmbed = true,
-                            youtubeAdminLabel = strings.youtubeAdminBadge
+                            youtubeAdminLabel = "Server 2 · YouTube"
                         )
 
                         uiState.nextLesson?.let { next ->
@@ -717,6 +723,12 @@ fun VideoPlayerScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+
+                        if (uiState.youtubeAvailable && !uiState.isOfflinePlayback) {
+                            TextButton(onClick = { viewModel.switchToYouTubePlayer(exoPlayer.currentPosition) }) {
+                                Text("Server 2 · YouTube")
+                            }
                         }
 
                         // Stream format, admin-only delivery source, and screen capture security badges
@@ -879,7 +891,7 @@ internal fun VideoPlayerMetadataBadges(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (isUsingYouTubeEmbed && isAdmin) {
+        if (isUsingYouTubeEmbed) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -911,7 +923,7 @@ internal fun VideoPlayerMetadataBadges(
         ) {
             Text(
                 text = when {
-                    isUsingYouTubeEmbed && isAdmin -> "Official Embed"
+                    isUsingYouTubeEmbed -> "Official Embed"
                     EncryptedChunkDataSource.isOfflineUri(media?.streamUrl) -> "Offline Encrypted"
                     media?.isSamplePreview == true -> "Sample Preview"
                     media?.isHls == true -> "HLS Adaptive"

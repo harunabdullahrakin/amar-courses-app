@@ -169,6 +169,7 @@ interface McqRepository {
 }
 
 interface LessonMaterialsRepository {
+    suspend fun getYouTubeVideoId(lessonId: Long): String? = null
     val sheetDownloads: StateFlow<Map<String, SheetDownloadState>>
     suspend fun getLessonMaterials(
         lessonId: Long,

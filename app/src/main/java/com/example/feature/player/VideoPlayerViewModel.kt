@@ -90,6 +90,8 @@ data class VideoPlayerUiState(
     val isFullscreen: Boolean = false,
     val isAdmin: Boolean = false,
     val isOfflinePlayback: Boolean = false,
+    val isCheckingPlaybackServers: Boolean = false,
+    val youtubeAvailable: Boolean = false,
     val youtubeEmbedVideoId: String? = null,
     val isUsingYouTubeEmbed: Boolean = false,
     val youtubeEmbedFailed: Boolean = false,
@@ -190,7 +192,7 @@ class VideoPlayerViewModel internal constructor(
     private var uploadStatusJob: Job? = null
     private var authorizationGeneration: Int = 0
     private var media401RenewalAttempts: Int = 0
-    private var adminSwitchedToAmarStudy: Boolean = false
+    private var manuallySelectedAmarStudy: Boolean = false
     private var youtubeEmbedFailedForLesson: Boolean = false
     private var pendingAmarStudyError: String? = null
     private var pendingAmarStudyErrorCategory: PlaybackErrorCategory = PlaybackErrorCategory.NONE
@@ -235,7 +237,7 @@ class VideoPlayerViewModel internal constructor(
         activeLessonTitle = lessonTitle
         activeCourseTitle = courseTitle
         media401RenewalAttempts = 0
-        adminSwitchedToAmarStudy = false
+        manuallySelectedAmarStudy = false
         youtubeEmbedFailedForLesson = false
         pendingAmarStudyError = null
         pendingAmarStudyErrorCategory = PlaybackErrorCategory.NONE
@@ -251,6 +253,7 @@ class VideoPlayerViewModel internal constructor(
                 courseTitle = courseTitle,
                 nextLesson = null,
                 hasEnded = false,
+                youtubeAvailable = false,
                 youtubeEmbedVideoId = null,
                 isUsingYouTubeEmbed = false,
                 youtubeEmbedFailed = false,
@@ -406,60 +409,71 @@ class VideoPlayerViewModel internal constructor(
 
     /**
      * Fetches lesson materials alongside POST /api/lessons/{lessonId}/play.
-     * Only admins consume validated HTTPS YouTube embed links; students and non-admins
-     * never receive, store, or activate YouTube links or embeds.
+     * The Worker authorizes the official embed independently from AmarStudy playback.
      */
-    private fun fetchMaterialsAlongsidePlay(lessonId: Long) {
+    private fun fetchMaterialsAlongsidePlay(lessonId: Long, manual: Boolean = false) {
         val repo = lessonMaterialsRepository ?: return
         materialsJob?.cancel()
+        if (!manual) _uiState.update { it.copy(isCheckingPlaybackServers = true) }
         materialsJob = viewModelScope.launch {
-            val user = latestUser ?: authRepository?.currentUser?.firstOrNull()
-            val isAdminNow = user?.isAdmin == true
-            val accountId = user?.id?.trim()?.takeIf { it.isNotEmpty() }
-            repo.setActiveAccount(accountId)
+            try {
+                val user = latestUser ?: authRepository?.currentUser?.firstOrNull()
+                val isAdminNow = user?.isAdmin == true
+                val accountId = user?.id?.trim()?.takeIf { it.isNotEmpty() }
+                repo.setActiveAccount(accountId)
 
-            val result = repo.getLessonMaterials(
-                lessonId = lessonId,
-                isAdminUser = isAdminNow
-            )
+                val result = repo.getLessonMaterials(
+                    lessonId = lessonId,
+                    isAdminUser = isAdminNow
+                )
 
-            val userAfter = latestUser ?: authRepository?.currentUser?.firstOrNull()
-            val adminStillValid = userAfter?.isAdmin == true &&
-                userAfter.id.trim() == (accountId ?: "")
+                val userAfter = latestUser ?: authRepository?.currentUser?.firstOrNull()
+                val sameAccount = accountId != null && userAfter?.id?.trim() == accountId
 
-            if (activeLessonId != lessonId || activeOfflineOnly || !adminStillValid ||
-                adminSwitchedToAmarStudy || youtubeEmbedFailedForLesson
-            ) {
-                return@launch
-            }
-
-            if (result is LessonMaterialsResult.SessionExpired) {
-                clearAdminYouTubeAndResetOnAccountChange(isAdminNow = false, signedOut = true)
-                return@launch
-            }
-
-            if (result !is LessonMaterialsResult.Success) return@launch
-
-            val validEmbed = result.materials.youtubeLinks
-                .firstNotNullOfOrNull { link -> parseYouTubeEmbedVideo(link) }
-                ?: return@launch
-
-            _uiState.update { state ->
-                if (state.errorCategory == PlaybackErrorCategory.ACCESS_DENIED ||
-                    state.errorCategory == PlaybackErrorCategory.SESSION_EXPIRED
+                if (activeLessonId != lessonId || activeOfflineOnly || !sameAccount ||
+                    (!manual && (manuallySelectedAmarStudy || youtubeEmbedFailedForLesson))
                 ) {
-                    state
-                } else {
-                    state.copy(
-                        isLoadingMedia = false,
-                        isBuffering = false,
-                        youtubeEmbedVideoId = validEmbed.videoId,
-                        isUsingYouTubeEmbed = true,
-                        youtubeEmbedFailed = false,
-                        playbackError = null,
-                        errorCategory = PlaybackErrorCategory.NONE
-                    )
+                    return@launch
                 }
+
+                if (result is LessonMaterialsResult.SessionExpired) {
+                    clearAdminYouTubeAndResetOnAccountChange(isAdminNow = false, signedOut = true)
+                    return@launch
+                }
+
+                if (result !is LessonMaterialsResult.Success) return@launch
+
+                val serverAvailable = result.materials.youtubeAvailable
+                val videoId = if (serverAvailable) repo.getYouTubeVideoId(lessonId) else if (isAdminNow) {
+                    result.materials.youtubeLinks.firstNotNullOfOrNull { parseYouTubeEmbedVideo(it)?.videoId }
+                } else null
+                if (activeLessonId != lessonId || activeOfflineOnly) return@launch
+                if (videoId == null) {
+                    _uiState.update { it.copy(youtubeAvailable = serverAvailable) }
+                    return@launch
+                }
+
+                _uiState.update { state ->
+                    if (state.errorCategory == PlaybackErrorCategory.ACCESS_DENIED ||
+                        state.errorCategory == PlaybackErrorCategory.SESSION_EXPIRED
+                    ) {
+                        state
+                    } else {
+                        state.copy(
+                            isLoadingMedia = false,
+                            isBuffering = false,
+                            youtubeAvailable = true,
+                            youtubeEmbedVideoId = videoId,
+                            resumePositionMs = state.currentPositionMs.takeIf { it > 0L } ?: state.resumePositionMs,
+                            isUsingYouTubeEmbed = true,
+                            youtubeEmbedFailed = false,
+                            playbackError = null,
+                            errorCategory = PlaybackErrorCategory.NONE
+                        )
+                    }
+                }
+            } finally {
+                if (!manual && activeLessonId == lessonId) _uiState.update { it.copy(isCheckingPlaybackServers = false) }
             }
         }
     }
@@ -539,8 +553,8 @@ class VideoPlayerViewModel internal constructor(
                                 isRenewingAuth = false,
                                 isOfflinePlayback = false,
                                 media = result.media,
-                                resumePositionMs = savedPosition,
-                                currentPositionMs = savedPosition,
+                                resumePositionMs = if (usingYouTube || manuallySelectedAmarStudy) it.resumePositionMs else savedPosition,
+                                currentPositionMs = if (usingYouTube || manuallySelectedAmarStudy) it.currentPositionMs else savedPosition,
                                 bufferedPositionMs = 0L,
                                 isBuffering = !usingYouTube,
                                 telegramCopyStatus = if (isStreamable) TelegramCopyStatus.STREAMABLE else TelegramCopyStatus.READY,
@@ -652,6 +666,7 @@ class VideoPlayerViewModel internal constructor(
                                 isLoadingMedia = false,
                                 isPreparing = false,
                                 isRenewingAuth = false,
+                                youtubeAvailable = false,
                                 youtubeEmbedVideoId = null,
                                 isUsingYouTubeEmbed = false,
                                 telegramCopyStatus = TelegramCopyStatus.FAILED,
@@ -670,6 +685,7 @@ class VideoPlayerViewModel internal constructor(
                                 isLoadingMedia = false,
                                 isPreparing = false,
                                 isRenewingAuth = false,
+                                youtubeAvailable = false,
                                 youtubeEmbedVideoId = null,
                                 isUsingYouTubeEmbed = false,
                                 telegramCopyStatus = TelegramCopyStatus.FAILED,
@@ -713,13 +729,29 @@ class VideoPlayerViewModel internal constructor(
         }
     }
 
+    fun switchToYouTubePlayer(positionMs: Long) {
+        val lessonId = activeLessonId ?: return
+        if (!_uiState.value.youtubeAvailable || activeOfflineOnly) return
+        manuallySelectedAmarStudy = false
+        youtubeEmbedFailedForLesson = false
+        _uiState.update { it.copy(currentPositionMs = positionMs.coerceAtLeast(0L)) }
+        fetchMaterialsAlongsidePlay(lessonId, manual = true)
+    }
+
+    fun onYouTubePosition(positionMs: Long, durationMs: Long, ended: Boolean) {
+        if (!_uiState.value.isUsingYouTubeEmbed) return
+        _uiState.update { it.copy(currentPositionMs = positionMs, durationMs = durationMs, hasEnded = ended) }
+        recordWatchProgress(positionMs, durationMs, forceSync = ended, completedOverride = ended)
+    }
+
     fun switchToAmarStudyPlayer() {
-        adminSwitchedToAmarStudy = true
+        manuallySelectedAmarStudy = true
         val lessonId = activeLessonId
         _uiState.update { state ->
             val fallbackError = if (state.media == null && !state.isPreparing) pendingAmarStudyError else null
             val fallbackCategory = if (fallbackError != null) pendingAmarStudyErrorCategory else PlaybackErrorCategory.NONE
             state.copy(
+                resumePositionMs = state.currentPositionMs.takeIf { it > 0L } ?: state.resumePositionMs,
                 youtubeEmbedVideoId = null,
                 isUsingYouTubeEmbed = false,
                 isLoadingMedia = state.media == null && !state.isPreparing && fallbackError == null,
@@ -729,19 +761,21 @@ class VideoPlayerViewModel internal constructor(
             )
         }
         val current = _uiState.value
-        if (lessonId != null && current.media == null && !current.isPreparing && current.playbackError == null) {
-            authorizeRealLesson(lessonId = lessonId, preservePositionMs = null, isRenewal = false)
+        if (lessonId != null && current.media == null && !current.isPreparing && current.playbackError == null && authorizationJob?.isActive != true) {
+            authorizeRealLesson(lessonId = lessonId, preservePositionMs = current.resumePositionMs, isRenewal = false)
         }
     }
 
     fun onYouTubeEmbedError(@Suppress("UNUSED_PARAMETER") reason: String? = null) {
         if (!_uiState.value.isUsingYouTubeEmbed && _uiState.value.youtubeEmbedVideoId == null) return
+        manuallySelectedAmarStudy = true
         youtubeEmbedFailedForLesson = true
         val lessonId = activeLessonId
         _uiState.update { state ->
             val fallbackError = if (state.media == null && !state.isPreparing) pendingAmarStudyError else null
             val fallbackCategory = if (fallbackError != null) pendingAmarStudyErrorCategory else PlaybackErrorCategory.NONE
             state.copy(
+                resumePositionMs = state.currentPositionMs.takeIf { it > 0L } ?: state.resumePositionMs,
                 youtubeEmbedVideoId = null,
                 isUsingYouTubeEmbed = false,
                 youtubeEmbedFailed = true,
@@ -753,13 +787,13 @@ class VideoPlayerViewModel internal constructor(
         }
         val current = _uiState.value
         if (lessonId != null && current.media == null && !current.isPreparing && authorizationJob?.isActive != true) {
-            authorizeRealLesson(lessonId = lessonId, preservePositionMs = null, isRenewal = false)
+            authorizeRealLesson(lessonId = lessonId, preservePositionMs = current.resumePositionMs, isRenewal = false)
         }
     }
 
     private fun clearAdminYouTubeAndResetOnAccountChange(isAdminNow: Boolean, signedOut: Boolean) {
         stopPolling()
-        adminSwitchedToAmarStudy = false
+        manuallySelectedAmarStudy = false
         youtubeEmbedFailedForLesson = false
         pendingAmarStudyError = null
         pendingAmarStudyErrorCategory = PlaybackErrorCategory.NONE
@@ -775,6 +809,7 @@ class VideoPlayerViewModel internal constructor(
             } else {
                 state.copy(
                     isAdmin = isAdminNow,
+                    youtubeAvailable = false,
                     youtubeEmbedVideoId = null,
                     isUsingYouTubeEmbed = false,
                     youtubeEmbedFailed = false
@@ -1152,6 +1187,7 @@ class VideoPlayerViewModel internal constructor(
         playWhenReady: Boolean = _uiState.value.playWhenReady,
         hasEnded: Boolean = _uiState.value.hasEnded
     ) {
+        if (_uiState.value.isUsingYouTubeEmbed) return
         val safePos = positionMs.coerceAtLeast(0L)
         val safeDur = durationMs.coerceAtLeast(0L)
         val safeBuffered = bufferedPositionMs.coerceAtLeast(0L)
