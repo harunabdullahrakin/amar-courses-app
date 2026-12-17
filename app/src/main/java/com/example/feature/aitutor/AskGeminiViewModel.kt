@@ -67,6 +67,8 @@ class AskGeminiViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(AskGeminiUiState())
     val uiState: StateFlow<AskGeminiUiState> = _uiState.asStateFlow()
 
+    suspend fun liveTicket(): String = geminiTutorService.liveTicket()
+
     private val conversationHistory = mutableListOf<TutorTurn>()
 
     fun setCourseContext(courseTitle: String?) {

@@ -97,6 +97,7 @@ export interface AmarStudyDesktopBridge {
   deleteOfflineDownload: (lessonId: number) => Promise<void>;
   recheckOfflineGrants: () => Promise<void>;
 
+  openTutorLive: () => Promise<void>;
   askAiTutor: (params: {
     question: string;
     mode: TutorPromptMode;
@@ -165,6 +166,7 @@ const api: AmarStudyDesktopBridge = {
   deleteOfflineDownload: (lessonId) => ipcRenderer.invoke('offline:delete', lessonId),
   recheckOfflineGrants: () => ipcRenderer.invoke('offline:recheckAll'),
 
+  openTutorLive: () => ipcRenderer.invoke('tutor:live'),
   askAiTutor: (params) => ipcRenderer.invoke('tutor:ask', params),
   checkServerHealth: () => ipcRenderer.invoke('system:checkHealth'),
   checkGitHubUpdates: () => ipcRenderer.invoke('system:checkUpdates'),

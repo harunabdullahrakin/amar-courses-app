@@ -70,7 +70,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -140,6 +140,8 @@ fun AskGeminiScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val showLive = remember { mutableStateOf(false) }
+    if (showLive.value) TutorLiveDialog(viewModel::liveTicket) { showLive.value = false }
 
     LaunchedEffect(courseContext) {
         viewModel.setCourseContext(courseContext)
@@ -158,6 +160,7 @@ fun AskGeminiScreen(
         showBackButton = showBackButton,
         onBack = onBack,
         onClearChat = viewModel::clearChat,
+        onOpenLive = { showLive.value = true },
         onPickStarter = { starter -> viewModel.sendSuggestedPrompt(starter.prompt, starter.mode) },
         onFollowUpClick = { prompt -> viewModel.sendSuggestedPrompt(prompt, TutorPromptMode.AUTO) },
         onRetryLastFailed = viewModel::retryLastFailed,
@@ -179,6 +182,7 @@ internal fun AmarAiScreenContent(
     showBackButton: Boolean = false,
     onBack: () -> Unit = {},
     onClearChat: () -> Unit = {},
+    onOpenLive: () -> Unit = {},
     onPickStarter: (StarterPrompt) -> Unit = {},
     onFollowUpClick: (String) -> Unit = {},
     onRetryLastFailed: () -> Unit = {},
@@ -189,7 +193,6 @@ internal fun AmarAiScreenContent(
     onSendMessage: () -> Unit = {}
 ) {
     val listState = rememberLazyListState()
-    val uriHandler = LocalUriHandler.current
 
     LaunchedEffect(uiState.messages.size, uiState.isLoading) {
         if (uiState.messages.isNotEmpty() || uiState.isLoading) {
@@ -396,7 +399,7 @@ internal fun AmarAiScreenContent(
             if (uiState.attachedVideo != null) {
                 TextButton(onClick = onRemoveImage) { Text("Remove attached video") }
             }
-            TextButton(onClick = { uriHandler.openUri("https://app.scholar.zone.id/?view=tutor") }) { Text("Open live conversation") }
+            TextButton(onClick = onOpenLive) { Text("Open live conversation") }
             ModeSelectorRow(
                 selectedMode = uiState.selectedMode,
                 onSelectMode = onSelectMode

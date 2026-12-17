@@ -96,6 +96,7 @@ struct AmarTutorView: View {
     @StateObject private var viewModel = AmarTutorViewModel()
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var pickingVideo = false
+    @State private var showingLive = false
 
     private let starterPrompts = [
         "Explain projectile motion with a trajectory graph",
@@ -180,6 +181,7 @@ struct AmarTutorView: View {
         .background(AmarTheme.background(for: scheme).ignoresSafeArea())
         .navigationTitle(courseContext.map { "Amar Tutor · \($0)" } ?? appState.strings.askTutorTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingLive) { AmarTutorLiveSheet() }
         .fileImporter(isPresented: $pickingVideo, allowedContentTypes: [.mpeg4Movie, .quickTimeMovie], onCompletion: attachVideo)
         .onChange(of: selectedPhotoItem) { newItem in
             Task {
@@ -345,7 +347,7 @@ struct AmarTutorView: View {
 
     private var composerBar: some View {
         VStack(spacing: 6) {
-            Link("Open live conversation", destination: URL(string: "https://app.scholar.zone.id/?view=tutor")!).font(.footnote)
+            Button("Open live conversation") { showingLive = true }.font(.footnote)
             if let data = viewModel.attachedImageData, let img = UIImage(data: data) {
                 HStack {
                     Image(uiImage: img)

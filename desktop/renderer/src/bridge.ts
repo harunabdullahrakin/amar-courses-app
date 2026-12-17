@@ -114,6 +114,7 @@ export interface AmarStudyDesktopApi {
   deleteOfflineDownload: (lessonId: number) => Promise<void>;
   recheckOfflineGrants: () => Promise<void>;
 
+  openTutorLive: () => Promise<void>;
   askAiTutor: (params: {
     question: string;
     mode: TutorPromptMode;

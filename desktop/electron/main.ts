@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
 import path from 'node:path';
 import { URL } from 'node:url';
 import { loadRuntimeConfig } from './config';
@@ -18,6 +18,9 @@ import type {
   WatchProgress
 } from './types';
 import { WorkerApiClient } from './workerApiClient';
+
+const tutorLiveUrl = 'https://app.scholar.zone.id/tutor/live';
+let tutorWindow: BrowserWindow | null = null;
 
 const GUEST_ACCOUNT_KEY = '__guest__';
 
@@ -424,6 +427,48 @@ async function createDesktopRuntime(): Promise<{
   ipcMain.handle('offline:resume', (_e, lessonId: number) => offlineManager.resumeDownload(lessonId));
   ipcMain.handle('offline:delete', (_e, lessonId: number) => offlineManager.deleteDownload(lessonId));
   ipcMain.handle('offline:recheckAll', () => offlineManager.recheckOnlineGrants());
+
+  ipcMain.handle('tutor:live', async (event) => {
+    const parent = mainWindow;
+    if (!parent || event.sender !== parent.webContents) throw new Error('Invalid Tutor window.');
+    if (tutorWindow && !tutorWindow.isDestroyed()) { tutorWindow.focus(); return; }
+    const ticket = await apiClient.tutorAppTicket();
+    if (tutorWindow && !tutorWindow.isDestroyed()) { tutorWindow.focus(); return; }
+    const child = new BrowserWindow({
+      parent, width: 860, height: 740, title: 'Amar Tutor Live',
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'amar-tutor-live' }
+    });
+    tutorWindow = child;
+    child.once('closed', () => { if (tutorWindow === child) tutorWindow = null; });
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    child.webContents.on('will-navigate', (navigation, target) => {
+      if (target !== tutorLiveUrl) navigation.preventDefault();
+    });
+    child.webContents.session.setPermissionCheckHandler((contents, permission, origin, details) =>
+      contents === child.webContents && permission === 'media' &&
+      origin === 'https://app.scholar.zone.id' && details.isMainFrame &&
+      (details.mediaType === 'audio' || details.mediaType === 'video')
+    );
+    child.webContents.session.setPermissionRequestHandler((contents, permission, done, details) => {
+      if (contents !== child.webContents || permission !== 'media' || details.requestingUrl !== tutorLiveUrl) {
+        done(false);
+        return;
+      }
+      void dialog.showMessageBox(child, {
+        type: 'question', buttons: ['Allow', 'Cancel'], defaultId: 1, cancelId: 1,
+        message: 'Allow Amar Tutor Live to use the requested microphone or camera?'
+      }).then(result => done(result.response === 0), () => done(false));
+    });
+    try {
+      await child.loadURL(tutorLiveUrl,{
+        postData: [{type:'rawData',bytes:Buffer.from('ticket=' + ticket)}],
+        extraHeaders: 'Content-Type: application/x-www-form-urlencoded'
+      });
+    } catch (error) {
+      if (!child.isDestroyed()) child.close();
+      throw error;
+    }
+  });
 
   ipcMain.handle(
     'tutor:ask',

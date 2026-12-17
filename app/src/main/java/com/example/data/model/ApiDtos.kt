@@ -25,6 +25,9 @@ import java.time.Instant
 import java.util.Locale
 
 @JsonClass(generateAdapter = true)
+data class TutorAppTicketDto(val ticket: String)
+
+@JsonClass(generateAdapter = true)
 data class TutorChatRequestDto(
     val prompt: String,
     val history: List<TutorHistoryDto>,

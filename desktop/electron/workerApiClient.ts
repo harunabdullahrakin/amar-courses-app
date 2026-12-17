@@ -1223,6 +1223,12 @@ export class WorkerApiClient {
     };
   }
 
+  async tutorAppTicket(): Promise<string> {
+    const { ticket } = await this.workerJson<{ ticket: string }>('/api/tutor/app-ticket', { method: 'POST' });
+    if (!/^[a-f0-9]{64}$/.test(ticket)) throw new Error('The Tutor session could not be opened.');
+    return ticket;
+  }
+
   async askAiTutor(params: {
     question: string;
     mode: TutorPromptMode;

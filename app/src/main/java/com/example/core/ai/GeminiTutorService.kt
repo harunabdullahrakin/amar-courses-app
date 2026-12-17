@@ -23,6 +23,8 @@ data class TutorVideo(val mimeType: String, val bytes: ByteArray)
 
 @Singleton
 class GeminiTutorService @Inject constructor(private val api: AmarCoursesApiService) {
+    suspend fun liveTicket(): String = api.tutorAppTicket().ticket
+
     suspend fun streamStructuredReply(
         history: List<TutorTurn>,
         promptText: String,

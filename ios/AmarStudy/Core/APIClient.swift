@@ -324,6 +324,12 @@ final class APIClient {
         return (dto.lessons ?? []).compactMap { $0.toDomain(fallbackChapterId: chapterId, fallbackCourseId: courseId) }
     }
 
+    func tutorAppTicket() async throws -> String {
+        struct Reply: Decodable { let ticket: String }
+        let reply: Reply = try await perform(buildRequest(path: "api/tutor/app-ticket", method: "POST"))
+        return reply.ticket
+    }
+
     func askTutor(prompt: String, history: [[String:String]], attachment: [String:String]?) async throws -> StructuredTutorAnswer {
         struct Reply: Decodable { let answer: StructuredTutorAnswer }
         var payload: [String: Any] = ["prompt": prompt, "history": history]

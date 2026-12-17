@@ -97,7 +97,7 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({ strings, aiTutorConfig
         </div>
       )}
 
-      <button type="button" className="btn btn-outline" onClick={() => void getBridge().openExternalReleaseUrl('https://app.scholar.zone.id/?view=tutor')}>
+      <button type="button" className="btn btn-outline" onClick={() => void getBridge().openTutorLive().catch(err => setError(err instanceof Error ? err.message : 'Could not open Live.'))}>
         Open live conversation
       </button>
       <div className="chip-row">
