@@ -67,6 +67,7 @@ export interface AmarStudyDesktopBridge {
     generation: number;
     preferOffline?: boolean;
   }) => Promise<PlaybackResult>;
+  getYouTubeEmbed: (lessonId: number) => Promise<string | null>;
   fetchMediaUploadStatus: (mediaId: string) => Promise<import('./types').MediaUploadStatus | null>;
 
   getMcqCatalog: (subject?: string, chapter?: string) => Promise<import('./types').McqCatalog>;
@@ -148,6 +149,7 @@ const api: AmarStudyDesktopBridge = {
   saveWatchProgress: (entry) => ipcRenderer.invoke('progress:save', entry),
 
   authorizeLessonPlayback: (params) => ipcRenderer.invoke('player:authorize', params),
+  getYouTubeEmbed: (lessonId) => ipcRenderer.invoke('player:getYouTubeEmbed', lessonId),
   fetchMediaUploadStatus: (mediaId) => ipcRenderer.invoke('player:fetchUploadStatus', mediaId),
 
   getMcqCatalog: (subject, chapter) => ipcRenderer.invoke('mcq:getCatalog', subject, chapter),

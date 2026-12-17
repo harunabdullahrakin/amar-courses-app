@@ -88,6 +88,15 @@ describe('PKCE OAuth, token boundary, streamable upload status, admin visibility
       for await (const chunk of req) body += chunk;
       res.setHeader('Content-Type', 'application/json');
 
+      if (req.url === '/api/lessons/5/materials') {
+        res.end(JSON.stringify({ youtube_available: true }));
+        return;
+      }
+      if (req.url === '/api/lessons/5/youtube') {
+        expect(req.headers.authorization).toBe('Bearer worker-token-abc');
+        res.end(JSON.stringify({ embed_url: 'https://www.youtube-nocookie.com/embed/abc123DEF45' }));
+        return;
+      }
       if (req.url === '/api/lessons/5/play') {
         res.end(
           JSON.stringify({
@@ -175,6 +184,8 @@ describe('PKCE OAuth, token boundary, streamable upload status, admin visibility
       { allowLoopbackMediaForTests: true }
     );
     api.setSessionToken('worker-token-abc');
+    const youtube = await api.getYouTubeEmbed(5);
+    expect(youtube).toBe('https://www.youtube-nocookie.com/embed/abc123DEF45');
 
     const secureStore = new SecureKeyStore(tmpDir, null, 'linux');
     const manager = new DesktopOfflineDownloadManager({
@@ -202,6 +213,14 @@ describe('PKCE OAuth, token boundary, streamable upload status, admin visibility
       allowLoopbackMediaForTests: true
     });
     await proxy.start();
+    const youtubeUrl = proxy.buildYouTubePlayerUrl(youtube!);
+    const embedResponse = await fetch(youtubeUrl + '&start=24');
+    expect(embedResponse.status).toBe(200);
+    expect(await embedResponse.text()).toContain('start=24');
+    const youtubeGrant = new URL(youtubeUrl).searchParams.get('token');
+    const incorrectStreamGrant = new URL(proxy.buildStreamPlaybackUrl(5, 1));
+    incorrectStreamGrant.searchParams.set('token', youtubeGrant!);
+    expect((await fetch(incorrectStreamGrant)).status).toBe(403);
 
     cleanups.push(async () => {
       await proxy.stop();

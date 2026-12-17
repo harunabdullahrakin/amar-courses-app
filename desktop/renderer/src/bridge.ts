@@ -84,6 +84,7 @@ export interface AmarStudyDesktopApi {
     generation: number;
     preferOffline?: boolean;
   }) => Promise<PlaybackResult>;
+  getYouTubeEmbed: (lessonId: number) => Promise<string | null>;
   fetchMediaUploadStatus: (mediaId: string) => Promise<MediaUploadStatus | null>;
 
   getMcqCatalog: (subject?: string, chapter?: string) => Promise<McqCatalog>;

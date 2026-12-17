@@ -88,6 +88,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -126,7 +127,8 @@ internal fun PlayerOverlayHost(
     val strings = LocalAppStrings.current
     val safeInsetModifier = if (isFullViewport) Modifier.safeDrawingPadding() else Modifier
     val currentOnToggleControls by rememberUpdatedState(onToggleControls)
-    val backdropInteraction = remember { MutableInteractionSource() }
+    val currentOnSeekBy by rememberUpdatedState(onSeekBy)
+    val canSeek = uiState.durationMs > 0L
 
     Box(modifier = modifier) {
         when {
@@ -163,11 +165,20 @@ internal fun PlayerOverlayHost(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clickable(
-                            interactionSource = backdropInteraction,
-                            indication = null,
-                            onClick = { currentOnToggleControls() }
-                        )
+                        .pointerInput(canSeek) {
+                            detectTapGestures(
+                                onTap = { currentOnToggleControls() },
+                                onDoubleTap = if (canSeek) { point ->
+                                    currentOnSeekBy(if (point.x < size.width / 2f) -10_000L else 10_000L)
+                                } else null
+                            )
+                        }
+                        .semantics {
+                            onClick(label = "Show or hide player controls") {
+                                currentOnToggleControls()
+                                true
+                            }
+                        }
                         .testTag("player_surface_tap_target")
                 )
 

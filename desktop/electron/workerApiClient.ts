@@ -431,6 +431,15 @@ export class WorkerApiClient {
     return mapLesson(row, courseId, chapterId, 0, extraDocs, rawNextLesson);
   }
 
+  async getYouTubeEmbed(lessonId: number): Promise<string | null> {
+    if (!Number.isSafeInteger(lessonId) || lessonId <= 0) return null;
+    const materials = await this.workerJson<{ youtube_available?: boolean }>(`/api/lessons/${lessonId}/materials`, {}, true);
+    if (materials.youtube_available !== true) return null;
+    const { embed_url } = await this.workerJson<{ embed_url?: string }>(`/api/lessons/${lessonId}/youtube`, {}, true);
+    return typeof embed_url === 'string' && /^https:\/\/www\.youtube-nocookie\.com\/embed\/[\w-]{11}$/.test(embed_url)
+      ? embed_url : null;
+  }
+
   async getLessonBookmarks(): Promise<LessonBookmark[]> {
     const data = await this.workerJson<Record<string, unknown>>('/api/bookmarks', {}, true);
     if (data.success === false) {

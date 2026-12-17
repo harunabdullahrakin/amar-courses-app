@@ -43,7 +43,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -569,6 +568,11 @@ fun VideoPlayerScreen(
                             .padding(horizontal = 20.dp, vertical = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
+                        PlaybackServerChoices(
+                            youtubeSelected = true,
+                            onAmarStudy = viewModel::switchToAmarStudyPlayer,
+                            onYouTube = {}
+                        )
                         AmarStudyCopyStatusCard(
                             uiState = uiState,
                             onPlayInAmarStudy = viewModel::switchToAmarStudyPlayer
@@ -726,9 +730,11 @@ fun VideoPlayerScreen(
                         }
 
                         if (uiState.youtubeAvailable && !uiState.isOfflinePlayback) {
-                            TextButton(onClick = { viewModel.switchToYouTubePlayer(exoPlayer.currentPosition) }) {
-                                Text("Server 2 · YouTube")
-                            }
+                            PlaybackServerChoices(
+                                youtubeSelected = false,
+                                onAmarStudy = {},
+                                onYouTube = { viewModel.switchToYouTubePlayer(exoPlayer.currentPosition) }
+                            )
                         }
 
                         // Stream format, admin-only delivery source, and screen capture security badges
@@ -975,6 +981,37 @@ internal fun VideoPlayerMetadataBadges(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackServerChoices(
+    youtubeSelected: Boolean,
+    onAmarStudy: () -> Unit,
+    onYouTube: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = !youtubeSelected,
+                onClick = onAmarStudy,
+                label = { Text("Server 1 · AmarStudy") },
+                modifier = Modifier.weight(1f)
+            )
+            FilterChip(
+                selected = youtubeSelected,
+                onClick = onYouTube,
+                label = { Text("Server 2 · YouTube") },
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }

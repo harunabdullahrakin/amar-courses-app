@@ -3,6 +3,7 @@ import AVKit
 import Combine
 import SwiftUI
 import UIKit
+import WebKit
 
 struct PlayerLaunchPayload: Identifiable, Hashable {
     var id: String { "\(lessonId)_\(courseId)" }
@@ -32,6 +33,12 @@ final class VideoPlayerController: ObservableObject {
     @Published var isScreenCaptured = UIScreen.main.isCaptured
     @Published var currentPayload: PlayerLaunchPayload
     @Published var nextLesson: NextLessonRef?
+    @Published private(set) var youtubeURL: URL?
+    @Published private(set) var usesYouTube = false
+    @Published private(set) var youtubeStart: Int = 0
+    private var checkingServers = false
+    private var deniedAccess = false
+    private var sourceTask: Task<Void, Never>?
 
     let player = AVPlayer()
 
@@ -93,7 +100,11 @@ final class VideoPlayerController: ObservableObject {
         let savedResume = currentPayload.resumeSeconds > 0
             ? currentPayload.resumeSeconds
             : (self.resumeLookup?(currentPayload.lessonId) ?? 0)
+        currentTimeSeconds = Double(savedResume)
+        deniedAccess = false
+        checkingServers = true
         loadLessonDetailMetadata()
+        loadYouTube(automatically: true, resume: Double(savedResume))
         authorize(preservePositionSeconds: savedResume > 0 ? Double(savedResume) : nil)
     }
 
@@ -108,6 +119,7 @@ final class VideoPlayerController: ObservableObject {
         authTask?.cancel()
         refreshTask?.cancel()
         detailTask?.cancel()
+        sourceTask?.cancel()
         if let token = timeObserverToken {
             player.removeTimeObserver(token)
             timeObserverToken = nil
@@ -127,6 +139,8 @@ final class VideoPlayerController: ObservableObject {
             resumeSeconds: savedPos
         )
         media = nil
+        youtubeURL = nil
+        usesYouTube = false
         nextLesson = nil
         isPlaying = false
         hasEnded = false
@@ -169,6 +183,7 @@ final class VideoPlayerController: ObservableObject {
         authTask?.cancel()
         refreshTask?.cancel()
         detailTask?.cancel()
+        sourceTask?.cancel()
         if let token = timeObserverToken {
             player.removeTimeObserver(token)
             timeObserverToken = nil
@@ -180,6 +195,51 @@ final class VideoPlayerController: ObservableObject {
         player.pause()
         isPlaying = false
         syncProgressIfNeeded(force: true)
+    }
+
+    private func loadYouTube(automatically: Bool, resume: Double) {
+        sourceTask?.cancel()
+        let lessonId = currentPayload.lessonId
+        sourceTask = Task {
+            let embed = try? await api.fetchYouTubeEmbed(lessonId: lessonId)
+            guard !Task.isCancelled, currentPayload.lessonId == lessonId, !deniedAccess else { return }
+            checkingServers = false
+            youtubeURL = embed
+            if embed != nil {
+                syncProgressIfNeeded(force: true)
+                youtubeStart = Int(max(0, min(86400, resume)))
+                player.pause()
+                player.replaceCurrentItem(with: nil)
+                isFullscreen = false
+                usesYouTube = true
+            } else if automatically, let media {
+                attachStream(media: media, seekToSeconds: resume)
+            }
+        }
+    }
+
+    func selectAmarStudy() {
+        guard usesYouTube else { return }
+        syncProgressIfNeeded(force: true)
+        usesYouTube = false
+        if let media {
+            attachStream(media: media, seekToSeconds: currentTimeSeconds)
+        } else if !isPreparing && !isLoadingMedia {
+            retry()
+        }
+    }
+
+    func selectYouTube() {
+        guard !usesYouTube, youtubeURL != nil else { return }
+        loadYouTube(automatically: false, resume: currentTimeSeconds)
+    }
+
+    func updateYouTubePosition(_ seconds: Double, _ duration: Double, ended: Bool, paused: Bool) {
+        guard usesYouTube, seconds.isFinite, duration.isFinite, seconds >= 0, duration > 0, seconds <= duration else { return }
+        currentTimeSeconds = seconds
+        durationSeconds = duration
+        hasEnded = ended
+        syncProgressIfNeeded(force: ended || paused)
     }
 
     private func authorize(preservePositionSeconds: Double?) {
@@ -215,8 +275,11 @@ final class VideoPlayerController: ObservableObject {
                     self.playbackError = nil
 
                     let sameUrl = previousUrl == authorizedMedia.streamUrl
-                    let targetSeek = preservePositionSeconds ?? (sameUrl ? self.currentTimeSeconds : nil)
-                    self.attachStream(media: authorizedMedia, seekToSeconds: targetSeek)
+                    let targetSeek = self.currentTimeSeconds > 0 ? self.currentTimeSeconds :
+                        (preservePositionSeconds ?? (sameUrl ? self.currentTimeSeconds : nil))
+                    if !self.usesYouTube && !self.checkingServers {
+                        self.attachStream(media: authorizedMedia, seekToSeconds: targetSeek)
+                    }
                     self.scheduleProactiveRefresh(expiresAt: authorizedMedia.expiresAt)
                     return
 
@@ -227,13 +290,25 @@ final class VideoPlayerController: ObservableObject {
                     self.preparingProgressPercent = pct
                     try? await Task.sleep(nanoseconds: UInt64(max(1, retryAfter)) * 1_000_000_000)
 
+                case .accessDenied(let msg), .sessionExpired(let msg):
+                    self.deniedAccess = true
+                    self.checkingServers = false
+                    self.sourceTask?.cancel()
+                    self.youtubeURL = nil
+                    self.usesYouTube = false
+                    self.player.pause()
+                    self.player.replaceCurrentItem(with: nil)
+                    self.media = nil
+                    self.isLoadingMedia = false
+                    self.isPreparing = false
+                    self.playbackError = msg
+                    return
+
                 case .failed(let msg),
                      .mediaNotLinked(let msg),
                      .pendingIntegration(let msg),
                      .mediaSourceUnavailable(let msg),
                      .unavailable(let msg),
-                     .accessDenied(let msg),
-                     .sessionExpired(let msg),
                      .networkError(let msg):
                     self.isLoadingMedia = false
                     self.isPreparing = false
@@ -301,7 +376,7 @@ final class VideoPlayerController: ObservableObject {
 
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         timeObserverToken = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            guard let self else { return }
+            guard let self, !self.usesYouTube else { return }
             let seconds = time.seconds
             if seconds.isFinite && seconds >= 0 {
                 self.currentTimeSeconds = seconds
@@ -459,6 +534,11 @@ struct VideoPlayerScreenView: View {
                             .font(.headline)
                             .foregroundColor(.white)
                     }
+                } else if controller.usesYouTube, let url = controller.youtubeURL {
+                    OfficialYouTubeView(url: url, start: controller.youtubeStart, onFailure: controller.selectAmarStudy) {
+                        seconds, duration, ended, paused in
+                        controller.updateYouTubePosition(seconds, duration, ended: ended, paused: paused)
+                    }
                 } else {
                     AVPlayerSurfaceView(player: controller.player)
                         .contentShape(Rectangle())
@@ -470,13 +550,16 @@ struct VideoPlayerScreenView: View {
                         }
                 }
 
-                overlayContent
+                if !controller.usesYouTube { overlayContent }
             }
+            .clipShape(RoundedRectangle(cornerRadius: controller.isFullscreen ? 0 : 14))
+            .padding(.horizontal, controller.isFullscreen ? 0 : 12)
             .frame(maxWidth: .infinity)
             .aspectRatio(controller.isFullscreen ? nil : 16.0 / 9.0, contentMode: .fit)
             .frame(maxHeight: controller.isFullscreen ? .infinity : nil)
 
             if !controller.isFullscreen {
+                if controller.youtubeURL != nil { playbackServers }
                 lessonDetailsPanel
             }
         }
@@ -490,6 +573,29 @@ struct VideoPlayerScreenView: View {
         .onDisappear {
             controller.stop()
         }
+    }
+
+    private var playbackServers: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button("Server 1 · AmarStudy", action: controller.selectAmarStudy)
+                    .buttonStyle(.borderedProminent)
+                    .tint(controller.usesYouTube ? Color.gray : AmarTheme.brandOrange)
+                    .accessibilityAddTraits(controller.usesYouTube ? [] : .isSelected)
+                Button("Server 2 · YouTube", action: controller.selectYouTube)
+                    .buttonStyle(.borderedProminent)
+                    .tint(controller.usesYouTube ? AmarTheme.brandOrange : Color.gray)
+                    .accessibilityAddTraits(controller.usesYouTube ? .isSelected : [])
+            }
+            if controller.usesYouTube {
+                Text(controller.media != nil ? "Server 1 is available" :
+                    controller.playbackError ?? controller.preparingMessage ?? "Preparing Server 1…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder

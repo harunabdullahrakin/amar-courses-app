@@ -34,6 +34,7 @@ export interface MediaProxyHooks {
 export class MediaProxyServer {
   private readonly hooks: MediaProxyHooks;
   private readonly proxyToken: string;
+  private readonly youtubeToken = crypto.randomBytes(24).toString('base64url');
   private server: http.Server | null = null;
   private port = 0;
 
@@ -96,9 +97,52 @@ export class MediaProxyServer {
     return `http://127.0.0.1:${this.port}/stream/${lessonId}?token=${encodeURIComponent(this.proxyToken)}&gen=${generation}`;
   }
 
+  buildYouTubePlayerUrl(embed: string): string {
+    const id = /^https:\/\/www\.youtube-nocookie\.com\/embed\/([A-Za-z0-9_-]{11})$/.exec(embed)?.[1];
+    if (!id || !this.port) throw new Error('YouTube is unavailable.');
+    return `http://127.0.0.1:${this.port}/player/youtube/${id}?token=${this.youtubeToken}`;
+  }
+
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
     const suppliedToken = reqUrl.searchParams.get('token') || '';
+    const youtube = /^\/player\/youtube\/([A-Za-z0-9_-]{11})$/.exec(reqUrl.pathname);
+    if (youtube && req.method === 'GET' && timingSafeEqualUtf8(suppliedToken, this.youtubeToken)) {
+      const nonce = crypto.randomBytes(18).toString('base64');
+      const start = Math.min(86400, Math.max(0, Math.floor(Number(reqUrl.searchParams.get('start')) || 0)));
+      const origin = encodeURIComponent(`http://127.0.0.1:${this.port}`);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}' https://www.youtube.com/iframe_api https://www.youtube.com/s/player/; style-src 'nonce-${nonce}'; frame-src https://www.youtube-nocookie.com; base-uri 'none'`);
+      res.end(`<!doctype html><meta charset="utf-8"><title>YouTube player</title>
+        <style nonce="${nonce}">html,body,iframe{width:100%;height:100%;margin:0;border:0;background:#000;display:block}</style>
+        <iframe id="video" title="Official YouTube player" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen
+          src="https://www.youtube-nocookie.com/embed/${youtube[1]}?enablejsapi=1&playsinline=1&origin=${origin}&start=${start}"></iframe>
+        <script nonce="${nonce}">
+          const emit = (type, details) => parent.postMessage({type, ...details}, '*');
+          window.onYouTubeIframeAPIReady = () => new YT.Player('video', {events: {
+            onReady: ({target}) => {
+              emit('ready');
+              const observer = new IntersectionObserver(([entry]) => {
+                if (entry.intersectionRatio <= .5) return;
+                observer.disconnect();
+                target.playVideo();
+              }, {threshold:[.51]});
+              observer.observe(document.getElementById('video'));
+              setInterval(() => {
+                if (target.getPlayerState() === 1) emit('position', {seconds:target.getCurrentTime(), duration:target.getDuration()});
+              }, 1000);
+            },
+            onStateChange: ({target,data}) => {
+              if (data === 0 || data === 2) emit('position', {seconds:target.getCurrentTime(), duration:target.getDuration(), ended:data===0, paused:data===2});
+            },
+            onError: () => emit('failed')
+          }});
+        </script>
+        <script src="https://www.youtube.com/iframe_api"></script>`);
+      return;
+    }
     if (!timingSafeEqualUtf8(suppliedToken, this.proxyToken)) {
       res.statusCode = 403;
       res.end('Forbidden');

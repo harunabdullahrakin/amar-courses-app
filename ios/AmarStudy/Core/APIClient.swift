@@ -324,6 +324,19 @@ final class APIClient {
         return (dto.lessons ?? []).compactMap { $0.toDomain(fallbackChapterId: chapterId, fallbackCourseId: courseId) }
     }
 
+    func fetchYouTubeEmbed(lessonId: Int64) async throws -> URL? {
+        struct Materials: Decodable { let youtube_available: Bool? }
+        struct Embed: Decodable { let embed_url: String }
+        guard lessonId > 0 else { return nil }
+        let path = "/api/lessons/\(lessonId)"
+        let materials: Materials = try await perform(buildRequest(path: path + "/materials"))
+        guard materials.youtube_available == true else { return nil }
+        let embed: Embed = try await perform(buildRequest(path: path + "/youtube"))
+        guard embed.embed_url.range(of: #"^https://www[.]youtube-nocookie[.]com/embed/[A-Za-z0-9_-]{11}$"#,
+                                   options: .regularExpression) != nil else { return nil }
+        return URL(string: embed.embed_url)
+    }
+
     func fetchLessonDetail(lessonId: Int64, chapterId: Int64, courseId: Int64) async throws -> (VideoLesson, Bool) {
         let req = buildRequest(path: "api/lessons/\(lessonId)", attachAuth: true)
         let dto: LessonDetailResponseDTO = try await perform(req)

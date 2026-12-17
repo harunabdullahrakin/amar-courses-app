@@ -394,6 +394,10 @@ async function createDesktopRuntime(): Promise<{
     }
   );
 
+  ipcMain.handle('player:getYouTubeEmbed', async (_e, lessonId: number) => {
+    const embed = await apiClient.getYouTubeEmbed(lessonId);
+    return embed ? mediaProxy.buildYouTubePlayerUrl(embed) : null;
+  });
   ipcMain.handle('player:fetchUploadStatus', (_e, mediaId: string) => apiClient.fetchMediaUploadStatus(mediaId));
 
   ipcMain.handle('mcq:getCatalog', (_e, subject?: string, chapter?: string) =>
@@ -463,6 +467,15 @@ async function createDesktopRuntime(): Promise<{
     });
 
     mainWindow.setMenuBarVisibility(false);
+    // Packaged file:// pages do not supply a usable embed referrer.
+    mainWindow.webContents.session.webRequest.onBeforeSendHeaders(
+      { urls: ['https://www.youtube-nocookie.com/embed/*'] },
+      (details, callback) => {
+        const headers = Object.fromEntries(Object.entries(details.requestHeaders)
+          .filter(([key]) => key.toLowerCase() !== 'referer'));
+        callback({ requestHeaders: { ...headers, Referer: 'https://app.scholar.zone.id/' } });
+      }
+    );
 
     // Block in-app popups / arbitrary navigation to untrusted external URLs
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
