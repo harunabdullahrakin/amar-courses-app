@@ -429,13 +429,17 @@ class AuthorizedPlaybackRepositoryImpl internal constructor(
         lessonTitle: String,
         courseTitle: String,
         generation: Int
+    ): PlaybackAuthorizationResult = requestServerPlayback(lessonId, lessonTitle, courseTitle, generation, null)
+
+    override suspend fun requestServerPlayback(
+        lessonId: Long, lessonTitle: String, courseTitle: String, generation: Int, mode: String?
     ): PlaybackAuthorizationResult {
         if (lessonId <= 0L) {
             return PlaybackAuthorizationResult.Unavailable("Invalid lesson ID.")
         }
 
         val response = try {
-            apiService.requestLessonPlayback(lessonId)
+            apiService.requestLessonPlayback(lessonId, mode)
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {

@@ -94,6 +94,8 @@ data class VideoPlayerUiState(
     val isOfflinePlayback: Boolean = false,
     val isCheckingPlaybackServers: Boolean = false,
     val youtubeAvailable: Boolean = false,
+    val udvashOriginAvailable: Boolean = false,
+    val usingUdvashOrigin: Boolean = false,
     val youtubeEmbedVideoId: String? = null,
     val isUsingYouTubeEmbed: Boolean = false,
     val youtubeEmbedFailed: Boolean = false,
@@ -258,6 +260,8 @@ class VideoPlayerViewModel internal constructor(
                 nextLesson = null,
                 playlist = emptyList(),
                 playingLessonId = resolvedLessonId,
+                udvashOriginAvailable = false,
+                usingUdvashOrigin = false,
                 hasEnded = false,
                 youtubeAvailable = false,
                 youtubeEmbedVideoId = null,
@@ -459,6 +463,11 @@ class VideoPlayerViewModel internal constructor(
                     return@launch
                 }
 
+                if (result.materials.udvashOriginAvailable && !manual) {
+                    _uiState.update { it.copy(udvashOriginAvailable = true) }
+                    switchUdvashServer(origin = true)
+                    return@launch
+                }
                 val serverAvailable = result.materials.youtubeAvailable
                 val videoId = if (serverAvailable) repo.getYouTubeVideoId(lessonId) else if (isAdminNow) {
                     result.materials.youtubeLinks.firstNotNullOfOrNull { parseYouTubeEmbedVideo(it)?.videoId }
@@ -535,11 +544,12 @@ class VideoPlayerViewModel internal constructor(
             while (true) {
                 val nextGen = ++authorizationGeneration
                 when (
-                    val result = playbackRepository.requestAuthorizedPlayback(
+                    val result = playbackRepository.requestServerPlayback(
                         lessonId = lessonId,
                         lessonTitle = activeLessonTitle,
                         courseTitle = activeCourseTitle,
-                        generation = nextGen
+                        generation = nextGen,
+                        mode = requestedPlaybackMode()
                     )
                 ) {
                     is PlaybackAuthorizationResult.Ready -> {
@@ -743,6 +753,20 @@ class VideoPlayerViewModel internal constructor(
                 errorCategory = if (usingYouTube) PlaybackErrorCategory.NONE else category
             )
         }
+    }
+
+    private fun requestedPlaybackMode(): String? = when {
+        _uiState.value.usingUdvashOrigin -> "origin"
+        _uiState.value.udvashOriginAvailable -> "managed"
+        else -> null
+    }
+
+    fun switchUdvashServer(origin: Boolean) {
+        val lessonId = activeLessonId ?: return
+        val state = _uiState.value
+        if (!state.udvashOriginAvailable || origin == state.usingUdvashOrigin) return
+        _uiState.update { it.copy(usingUdvashOrigin = origin, media = null, isBuffering = false) }
+        authorizeRealLesson(lessonId, state.currentPositionMs, isRenewal = false)
     }
 
     fun switchToYouTubePlayer(positionMs: Long) {
@@ -983,11 +1007,12 @@ class VideoPlayerViewModel internal constructor(
                 if (activeLessonId != lessonId) return@launch
                 val activeMedia = _uiState.value.media ?: return@launch
 
-                val result = playbackRepository.requestAuthorizedPlayback(
+                val result = playbackRepository.requestServerPlayback(
                     lessonId = lessonId,
                     lessonTitle = activeLessonTitle,
                     courseTitle = activeCourseTitle,
-                    generation = activeMedia.authorizationGeneration
+                    generation = activeMedia.authorizationGeneration,
+                    mode = requestedPlaybackMode()
                 )
 
                 when (result) {

@@ -70,10 +70,13 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
   const [secondFailed, setSecondFailed] = useState(false);
   const [embedAttempt, setEmbedAttempt] = useState(0);
   const [playlist, setPlaylist] = useState<NextLessonRef[]>([]);
-  const [server, setServer] = useState<'checking' | 'amar' | 'youtube'>('checking');
+  const [server, setServer] = useState<'checking' | 'amar' | 'youtube' | 'origin'>('checking');
   const [youtubeUrl, setYoutubeUrl] = useState<string | null>(null);
   const [youtubeFrameUrl, setYoutubeFrameUrl] = useState<string | null>(null);
   const usingYouTube = server === 'youtube';
+  const usingAmarStream = server === 'amar' || server === 'origin';
+  const [originAvailable, setOriginAvailable] = useState(false);
+  const modeRef = useRef<'origin' | 'managed' | undefined>(undefined);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const generationRef = useRef(0);
   const lastSavedSecRef = useRef(-1);
@@ -144,7 +147,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           lessonTitle,
           courseTitle,
           generation: gen,
-          preferOffline
+          preferOffline,
+          mode: modeRef.current
         });
         if (generationRef.current !== gen) return;
 
@@ -206,6 +210,8 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     setSecondFailed(false);
     setPlaylist([]);
     setServer('checking');
+    setOriginAvailable(false);
+    modeRef.current = undefined;
     setYoutubeUrl(null);
     setYoutubeFrameUrl(null);
     setDisplayTitle(lessonTitle);
@@ -260,10 +266,17 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       });
 
     void authorize(true, false);
-    void getBridge().getYouTubeEmbed(lessonId).then((url) => {
+    void getBridge().getYouTubeEmbed(lessonId).then(async (url) => {
+      const origin = !url && await getBridge().udvashOriginAvailable(lessonId).catch(() => false);
       if (cancelled || unavailableYouTube.current) return;
       if (url) setYoutubeUrl(url);
-      setServer(url ? 'youtube' : 'amar');
+      if (origin) {
+        setOriginAvailable(true);
+        modeRef.current = 'origin';
+        activeStreamUrlRef.current = null;
+        void authorize(false, false);
+      }
+      setServer(url ? 'youtube' : origin ? 'origin' : 'amar');
     }).catch(() => {
       if (!cancelled) setServer('amar');
     });
@@ -318,7 +331,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     };
   }, [usingYouTube, youtubeUrl, persistProgress, secondFailed, embedAttempt]);
 
-  function selectServer(next: 'amar' | 'youtube') {
+  function selectServer(next: 'amar' | 'youtube' | 'origin') {
     if (next === server) return;
     switchedManually.current = true;
     setSecondFailed(false);
@@ -331,6 +344,12 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
     autoStartAttemptedRef.current = false;
     userPausedRef.current = false;
     setServer(next);
+    if (originAvailable) {
+      modeRef.current = next === 'origin' ? 'origin' : 'managed';
+      activeStreamUrlRef.current = null;
+      setProxyUrl(null);
+      void authorize(false, false);
+    }
   }
 
   // 202 retry timer while server prepares stream
@@ -363,6 +382,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       if (cancelled || !status) return;
       if (status.uploadProgressPercent !== null) setUploadPercent(status.uploadProgressPercent);
       if (status.status === 'ready') {
+        if (modeRef.current === 'origin') { clearInterval(interval); return; }
         setDeliverySource('telegram');
         setMedia((prev) => (prev ? { ...prev, playbackStatus: 'ready', deliverySource: 'telegram' } : prev));
         clearInterval(interval);
@@ -549,26 +569,26 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
       </div>
 
       <section ref={stageRef} className="lesson-player" aria-label="Lesson player">
-      {youtubeUrl && (
+      {server !== 'checking' && !media?.isOfflinePlayback && (
         <div className="player-source-bar" role="group" aria-label="Playback servers">
-          <button type="button" aria-pressed={server === 'amar'} title={isAdmin ? 'AmarStudy' : undefined} onClick={() => selectServer('amar')}>Server 1</button>
-          <button type="button" aria-pressed={usingYouTube} title={isAdmin ? 'YouTube' : undefined} onClick={() => selectServer('youtube')}>Server 2</button>
-          {usingYouTube && !proxyUrl && preparingState && <span role="status">Preparing Server 1</span>}
+          {(youtubeUrl || originAvailable) && <button type="button" aria-pressed={usingYouTube || server === 'origin'} title={isAdmin ? (youtubeUrl ? 'YouTube' : 'Udvash') : undefined} onClick={() => selectServer(youtubeUrl ? 'youtube' : 'origin')}>Server 1</button>}
+          <button type="button" aria-pressed={server === 'amar'} title={isAdmin ? 'AmarStudy media' : undefined} onClick={() => selectServer('amar')}>Server 2</button>
+          {usingYouTube && !proxyUrl && preparingState && <span role="status">Preparing Server 2</span>}
         </div>
       )}
 
       <div className="player-stage">
         {usingYouTube && secondFailed && (
           <div className="player-source-error" role="alert">
-            <p>Server 2 could not play this lesson.</p>
+            <p>Server 1 could not play this lesson.</p>
             <button type="button" className="btn btn-primary" onClick={() => { setSecondFailed(false); setEmbedAttempt((value) => value + 1); }}>Retry</button>
           </div>
         )}
         {usingYouTube && !secondFailed && youtubeFrameUrl && (
           <iframe className="player-youtube-frame" ref={youtubeFrame} src={youtubeFrameUrl}
-            title="Server 2 lesson player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen />
+            title="Server 1 lesson player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen />
         )}
-        {server === 'amar' && proxyUrl && !loading && !preparingState && !errorMessage ? (
+        {usingAmarStream && proxyUrl && !loading && !preparingState && !errorMessage ? (
           <video
             ref={videoRef}
             src={proxyUrl}
@@ -627,7 +647,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           />
         ) : null}
 
-        {server === 'amar' && autoplayBlocked && proxyUrl && !loading && !preparingState && !errorMessage && !isPlaying && (
+        {usingAmarStream && autoplayBlocked && proxyUrl && !loading && !preparingState && !errorMessage && !isPlaying && (
           <div
             style={{
               position: 'absolute',
@@ -646,7 +666,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           </div>
         )}
 
-        {(server === 'checking' || (server === 'amar' && loading)) && (
+        {(server === 'checking' || (usingAmarStream && loading)) && (
           <div
             style={{
               position: 'absolute',
@@ -664,7 +684,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           </div>
         )}
 
-        {server === 'amar' && preparingState && (
+        {usingAmarStream && preparingState && (
           <div
             style={{
               position: 'absolute',
@@ -694,7 +714,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
           </div>
         )}
 
-        {server === 'amar' && errorMessage && (
+        {usingAmarStream && errorMessage && (
           <div
             style={{
               position: 'absolute',
@@ -718,7 +738,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         )}
       </div>
 
-      {server === 'amar' && proxyUrl && !preparingState && !errorMessage && (
+      {usingAmarStream && proxyUrl && !preparingState && !errorMessage && (
         <div className="card player-transport">
           <input
             type="range"

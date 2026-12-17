@@ -339,6 +339,13 @@ final class APIClient {
         return reply.answer
     }
 
+    func udvashOriginAvailable(lessonId: Int64) async -> Bool {
+        struct Materials: Decodable { let udvash_origin_available: Bool? }
+        let request = buildRequest(path: "api/lessons/\(lessonId)/materials")
+        let materials: Materials? = try? await perform(request)
+        return materials?.udvash_origin_available == true
+    }
+
     func fetchYouTubeEmbed(lessonId: Int64) async throws -> URL? {
         struct Materials: Decodable { let youtube_available: Bool? }
         struct Embed: Decodable { let embed_url: String }
@@ -430,9 +437,11 @@ final class APIClient {
         lessonId: Int64,
         lessonTitle: String,
         courseTitle: String,
-        generation: Int
+        generation: Int,
+        mode: String? = nil
     ) async -> PlaybackAuthorizationResult {
-        let req = buildRequest(path: "api/lessons/\(lessonId)/play", method: "POST", attachAuth: true)
+        let query = mode.map { [URLQueryItem(name: "mode", value: $0)] } ?? []
+        let req = buildRequest(path: "api/lessons/\(lessonId)/play", queryItems: query, method: "POST", attachAuth: true)
         let data: Data
         let response: URLResponse
         do {

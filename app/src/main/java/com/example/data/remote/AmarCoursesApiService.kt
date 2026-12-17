@@ -149,7 +149,8 @@ interface AmarCoursesApiService {
 
     @POST("api/lessons/{lessonId}/play")
     suspend fun requestLessonPlayback(
-        @Path("lessonId") lessonId: Long
+        @Path("lessonId") lessonId: Long,
+        @Query("mode") mode: String? = null
     ): Response<LessonPlayResponseDto>
 
     @GET("api/mcq/catalog")

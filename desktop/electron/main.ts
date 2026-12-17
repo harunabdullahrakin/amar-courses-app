@@ -134,13 +134,15 @@ async function createDesktopRuntime(): Promise<{
         lessonId,
         existing ? `Lesson #${lessonId}` : `Lesson #${lessonId}`,
         '',
-        Date.now()
+        Date.now(),
+        existing?.mode
       );
       if (auth.kind !== 'ready') return null;
       const grant: ActiveStreamGrant = {
         lessonId,
         streamUrl: auth.media.streamUrl,
         mediaHeaders: auth.mediaHeaders,
+        mode: existing?.mode,
         mimeType: auth.media.isHls ? 'application/vnd.apple.mpegurl' : 'video/mp4'
       };
       activeStreams.set(lessonId, grant);
@@ -345,9 +347,10 @@ async function createDesktopRuntime(): Promise<{
         courseTitle: string;
         generation: number;
         preferOffline?: boolean;
+        mode?: 'origin' | 'managed';
       }
     ): Promise<PlaybackResult> => {
-      if (params.preferOffline !== false && offlineManager.hasValidOfflineCopy(params.lessonId)) {
+      if (params.mode !== 'origin' && params.preferOffline !== false && offlineManager.hasValidOfflineCopy(params.lessonId)) {
         const offlineItem = offlineManager.getDownloadForLesson(params.lessonId);
         return {
           kind: 'ready',
@@ -377,13 +380,15 @@ async function createDesktopRuntime(): Promise<{
         params.lessonId,
         params.lessonTitle,
         params.courseTitle,
-        params.generation
+        params.generation,
+        params.mode === 'origin' || params.mode === 'managed' ? params.mode : undefined
       );
 
       if (auth.kind === 'ready') {
         activeStreams.set(params.lessonId, {
           lessonId: params.lessonId,
           streamUrl: auth.media.streamUrl,
+          mode: params.mode,
           mediaHeaders: auth.mediaHeaders,
           mimeType: auth.media.isHls ? 'application/vnd.apple.mpegurl' : 'video/mp4'
         });
@@ -397,6 +402,7 @@ async function createDesktopRuntime(): Promise<{
     }
   );
 
+  ipcMain.handle('player:udvashOriginAvailable', (_e, lessonId: number) => apiClient.udvashOriginAvailable(lessonId));
   ipcMain.handle('player:getYouTubeEmbed', async (_e, lessonId: number) => {
     const embed = await apiClient.getYouTubeEmbed(lessonId);
     return embed ? mediaProxy.buildYouTubePlayerUrl(embed) : null;

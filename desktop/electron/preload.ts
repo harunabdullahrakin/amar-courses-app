@@ -66,7 +66,9 @@ export interface AmarStudyDesktopBridge {
     courseTitle: string;
     generation: number;
     preferOffline?: boolean;
+    mode?: 'origin' | 'managed';
   }) => Promise<PlaybackResult>;
+  udvashOriginAvailable: (lessonId: number) => Promise<boolean>;
   getYouTubeEmbed: (lessonId: number) => Promise<string | null>;
   fetchMediaUploadStatus: (mediaId: string) => Promise<import('./types').MediaUploadStatus | null>;
 
@@ -151,6 +153,7 @@ const api: AmarStudyDesktopBridge = {
   saveWatchProgress: (entry) => ipcRenderer.invoke('progress:save', entry),
 
   authorizeLessonPlayback: (params) => ipcRenderer.invoke('player:authorize', params),
+  udvashOriginAvailable: (lessonId) => ipcRenderer.invoke('player:udvashOriginAvailable', lessonId),
   getYouTubeEmbed: (lessonId) => ipcRenderer.invoke('player:getYouTubeEmbed', lessonId),
   fetchMediaUploadStatus: (mediaId) => ipcRenderer.invoke('player:fetchUploadStatus', mediaId),
 

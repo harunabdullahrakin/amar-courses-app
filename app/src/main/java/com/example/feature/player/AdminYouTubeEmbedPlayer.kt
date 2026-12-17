@@ -316,7 +316,7 @@ internal fun AmarStudyCopyStatusCard(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Server 1 · AmarStudy",
+                    text = "Server 2",
                     fontWeight = FontWeight.SemiBold
                 )
             }

@@ -2,6 +2,7 @@ package com.example.feature.aitutor
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Context
 import android.net.Uri
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -25,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -34,12 +36,32 @@ import kotlinx.coroutines.CancellationException
 private const val liveUrl = "https://app.scholar.zone.id/tutor/live"
 private const val liveHost = "app.scholar.zone.id"
 
+private fun capturePermission(resource: String): String? = when (resource) {
+    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
+    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
+    else -> null
+}
+
+private fun grantCapture(request: PermissionRequest, context: Context) {
+    val allowed = request.resources.filter { resource ->
+        capturePermission(resource)?.let {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        } == true
+    }
+    if (allowed.isEmpty()) request.deny() else request.grant(allowed.toTypedArray())
+}
+
 @Composable
 internal fun TutorLiveDialog(ticketProvider: suspend () -> String, close: () -> Unit) {
     var ticket by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    val context = LocalContext.current
+    var pendingCapture by remember { mutableStateOf<PermissionRequest?>(null) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        pendingCapture?.let { grantCapture(it, context) }
+        pendingCapture = null
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         selected?.onReceiveValue(uri?.let { arrayOf(it) })
         selected = null
@@ -60,9 +82,6 @@ internal fun TutorLiveDialog(ticketProvider: suspend () -> String, close: () -> 
             Column {
                 Row {
                     TextButton(onClick = close) { Text("Close Live") }
-                    TextButton(onClick = { permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)) }) {
-                        Text("Allow mic and camera")
-                    }
                 }
                 val token = ticket
                 when {
@@ -74,6 +93,7 @@ internal fun TutorLiveDialog(ticketProvider: suspend () -> String, close: () -> 
                             WebView(context).apply {
                                 settings.javaScriptEnabled = true
                                 settings.allowFileAccess = false
+                                settings.mediaPlaybackRequiresUserGesture = false
                                 webViewClient = object : WebViewClient() {
                                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                                         request.isForMainFrame && request.url.toString() != liveUrl
@@ -84,15 +104,20 @@ internal fun TutorLiveDialog(ticketProvider: suspend () -> String, close: () -> 
                                             request.deny()
                                             return
                                         }
-                                        val allowed = request.resources.filter { resource ->
-                                            val permission = when (resource) {
-                                                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
-                                                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
-                                                else -> return@filter false
-                                            }
-                                            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+                                        val needed = request.resources.mapNotNull(::capturePermission).distinct().filter {
+                                            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
                                         }
-                                        if (allowed.isEmpty()) request.deny() else request.grant(allowed.toTypedArray())
+                                        if (needed.isEmpty()) {
+                                            grantCapture(request, context)
+                                        } else if (pendingCapture == null) {
+                                            pendingCapture = request
+                                            permissions.launch(needed.toTypedArray())
+                                        } else {
+                                            request.deny()
+                                        }
+                                    }
+                                    override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                                        if (pendingCapture === request) pendingCapture = null
                                     }
 
                                     override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
@@ -109,6 +134,8 @@ internal fun TutorLiveDialog(ticketProvider: suspend () -> String, close: () -> 
                         onRelease = { view ->
                             selected?.onReceiveValue(null)
                             selected = null
+                            pendingCapture?.deny()
+                            pendingCapture = null
                             view.destroy()
                         },
                     )

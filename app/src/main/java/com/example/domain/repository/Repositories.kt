@@ -96,6 +96,10 @@ interface PlaybackRepository {
         generation: Int = 1
     ): PlaybackAuthorizationResult
 
+    suspend fun requestServerPlayback(
+        lessonId: Long, lessonTitle: String, courseTitle: String, generation: Int, mode: String?
+    ): PlaybackAuthorizationResult = requestAuthorizedPlayback(lessonId, lessonTitle, courseTitle, generation)
+
     fun resolveSamplePreviewMedia(
         previewKey: String,
         lessonTitle: String,

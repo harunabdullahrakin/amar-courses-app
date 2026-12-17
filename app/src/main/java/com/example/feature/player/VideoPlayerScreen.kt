@@ -560,7 +560,7 @@ fun VideoPlayerScreen(
                         modifier = Modifier.fillMaxSize()
                     ) else if (uiState.youtubeEmbedFailed) {
                         Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Server 2 could not play this lesson.", color = Color.White)
+                            Text("Server 1 could not play this lesson.", color = Color.White)
                             TextButton(onClick = viewModel::retryYouTube) { Text("Retry") }
                         }
                     }
@@ -609,7 +609,7 @@ fun VideoPlayerScreen(
                             isAdmin = uiState.isAdmin,
                             screenCaptureProtectedLabel = strings.screenCaptureProtected,
                             isUsingYouTubeEmbed = true,
-                            youtubeAdminLabel = "Server 2"
+                            youtubeAdminLabel = "Server 1"
                         )
 
                         LessonPlaylist(uiState, viewModel::openPlaylistLesson)
@@ -741,12 +741,20 @@ fun VideoPlayerScreen(
                             )
                         }
 
-                        if (uiState.youtubeAvailable && !uiState.isOfflinePlayback) {
+                        if (!uiState.isOfflinePlayback) {
                             PlaybackServerChoices(
-                                youtubeSelected = false,
+                                youtubeSelected = uiState.usingUdvashOrigin,
                                 isAdmin = uiState.isAdmin,
-                                onAmarStudy = {},
-                                onYouTube = { viewModel.switchToYouTubePlayer(exoPlayer.currentPosition) }
+                                primarySource = when {
+                                    uiState.youtubeAvailable -> "YouTube"
+                                    uiState.udvashOriginAvailable -> "Udvash"
+                                    else -> null
+                                },
+                                onAmarStudy = { viewModel.switchUdvashServer(origin = false) },
+                                onYouTube = {
+                                    if (uiState.udvashOriginAvailable) viewModel.switchUdvashServer(origin = true)
+                                    else viewModel.switchToYouTubePlayer(exoPlayer.currentPosition)
+                                }
                             )
                         }
 
@@ -943,7 +951,7 @@ internal fun VideoPlayerMetadataBadges(
         ) {
             Text(
                 text = when {
-                    isUsingYouTubeEmbed -> "Server 2"
+                    isUsingYouTubeEmbed -> "Server 1"
                     EncryptedChunkDataSource.isOfflineUri(media?.streamUrl) -> "Offline Encrypted"
                     media?.isSamplePreview == true -> "Sample Preview"
                     media?.isHls == true -> "HLS Adaptive"
@@ -1004,6 +1012,7 @@ internal fun VideoPlayerMetadataBadges(
 private fun PlaybackServerChoices(
     youtubeSelected: Boolean,
     isAdmin: Boolean,
+    primarySource: String? = "YouTube",
     onAmarStudy: () -> Unit,
     onYouTube: () -> Unit
 ) {
@@ -1016,11 +1025,12 @@ private fun PlaybackServerChoices(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            for ((index, source) in listOf("AmarStudy", "YouTube").withIndex()) {
+            for ((index, source) in listOf(primarySource, "AmarStudy media").withIndex()) {
+                if (source == null) continue
                 val chip: @Composable () -> Unit = {
                     FilterChip(
-                        selected = youtubeSelected == (index == 1),
-                        onClick = if (index == 0) onAmarStudy else onYouTube,
+                        selected = youtubeSelected == (index == 0),
+                        onClick = if (index == 0) onYouTube else onAmarStudy,
                         label = { Text("Server ${index + 1}") },
                         modifier = Modifier.fillMaxWidth()
                     )

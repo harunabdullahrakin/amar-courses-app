@@ -436,6 +436,11 @@ export class WorkerApiClient {
     return { ...lesson, playlist };
   }
 
+  async udvashOriginAvailable(lessonId: number): Promise<boolean> {
+    const materials = await this.workerJson<{ udvash_origin_available?: boolean }>(`/api/lessons/${lessonId}/materials`);
+    return materials.udvash_origin_available === true;
+  }
+
   async getYouTubeEmbed(lessonId: number): Promise<string | null> {
     if (!Number.isSafeInteger(lessonId) || lessonId <= 0) return null;
     const materials = await this.workerJson<{ youtube_available?: boolean }>(`/api/lessons/${lessonId}/materials`, {}, true);
@@ -549,11 +554,12 @@ export class WorkerApiClient {
     lessonId: number,
     lessonTitle: string,
     courseTitle: string,
-    generation: number
+    generation: number,
+    mode?: 'origin' | 'managed'
   ): Promise<PlayAuthorizeResponse> {
     let res: Response;
     try {
-      res = await this.workerFetch(`/api/lessons/${lessonId}/play`, { method: 'POST' }, true);
+      res = await this.workerFetch(`/api/lessons/${lessonId}/play${mode ? '?mode=' + mode : ''}`, { method: 'POST' }, true);
     } catch {
       return {
         kind: 'network_error',

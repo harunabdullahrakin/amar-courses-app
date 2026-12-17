@@ -83,7 +83,9 @@ export interface AmarStudyDesktopApi {
     courseTitle: string;
     generation: number;
     preferOffline?: boolean;
+    mode?: 'origin' | 'managed';
   }) => Promise<PlaybackResult>;
+  udvashOriginAvailable: (lessonId: number) => Promise<boolean>;
   getYouTubeEmbed: (lessonId: number) => Promise<string | null>;
   fetchMediaUploadStatus: (mediaId: string) => Promise<MediaUploadStatus | null>;
 

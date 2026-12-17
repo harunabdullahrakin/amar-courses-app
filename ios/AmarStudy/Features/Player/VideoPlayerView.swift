@@ -39,6 +39,8 @@ final class VideoPlayerController: ObservableObject {
     private var switchedManually = false
     @Published private(set) var youtubeURL: URL?
     @Published private(set) var usesYouTube = false
+    @Published private(set) var originAvailable = false
+    @Published private(set) var usesOrigin = false
     @Published private(set) var youtubeStart: Int = 0
     private var checkingServers = false
     private var deniedAccess = false
@@ -152,6 +154,8 @@ final class VideoPlayerController: ObservableObject {
         media = nil
         youtubeURL = nil
         usesYouTube = false
+        originAvailable = false
+        usesOrigin = false
         nextLesson = nil
         playlist = []
         isPlaying = false
@@ -215,6 +219,7 @@ final class VideoPlayerController: ObservableObject {
         let lessonId = currentPayload.lessonId
         sourceTask = Task {
             let embed = try? await api.fetchYouTubeEmbed(lessonId: lessonId)
+            let origin = embed == nil && automatically ? await api.udvashOriginAvailable(lessonId: lessonId) : false
             guard !Task.isCancelled, currentPayload.lessonId == lessonId, !deniedAccess else { return }
             checkingServers = false
             checkingSecond = false
@@ -226,6 +231,9 @@ final class VideoPlayerController: ObservableObject {
                 player.replaceCurrentItem(with: nil)
                 isFullscreen = false
                 usesYouTube = true
+            } else if origin {
+                originAvailable = true
+                switchUdvashServer(origin: true)
             } else if !automatically {
                 secondFailed = true
             } else if let media {
@@ -234,7 +242,22 @@ final class VideoPlayerController: ObservableObject {
         }
     }
 
+    func switchUdvashServer(origin: Bool) {
+        guard originAvailable, usesOrigin != origin else { return }
+        syncProgressIfNeeded(force: true)
+        usesOrigin = origin
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        media = nil
+        authorize(preservePositionSeconds: currentTimeSeconds)
+    }
+
+    private var playbackMode: String? {
+        originAvailable ? (usesOrigin ? "origin" : "managed") : nil
+    }
+
     func selectAmarStudy() {
+        if usesOrigin { switchUdvashServer(origin: false); return }
         guard usesYouTube else { return }
         syncProgressIfNeeded(force: true)
         usesYouTube = false
@@ -287,7 +310,8 @@ final class VideoPlayerController: ObservableObject {
                     lessonId: targetLessonId,
                     lessonTitle: targetLessonTitle,
                     courseTitle: targetCourseTitle,
-                    generation: generation
+                    generation: generation,
+                    mode: playbackMode
                 )
                 if Task.isCancelled || self.currentPayload.lessonId != targetLessonId { return }
 
@@ -563,7 +587,7 @@ struct VideoPlayerScreenView: View {
                     }
                 } else if controller.usesYouTube && controller.secondFailed {
                     VStack(spacing: 8) {
-                        Text("Server 2 could not play this lesson.").foregroundStyle(.white)
+                        Text("Server 1 could not play this lesson.").foregroundStyle(.white)
                         Button("Retry", action: controller.selectYouTube).buttonStyle(.borderedProminent)
                     }
                 } else if controller.usesYouTube && controller.checkingSecond {
@@ -593,7 +617,7 @@ struct VideoPlayerScreenView: View {
             .frame(maxHeight: controller.isFullscreen ? .infinity : nil)
 
             if !controller.isFullscreen {
-                if controller.youtubeURL != nil { playbackServers }
+                playbackServers
                 if controller.playlist.count > 1 { playlistPanel }
                 lessonDetailsPanel
             }
@@ -613,11 +637,15 @@ struct VideoPlayerScreenView: View {
     private var playbackServers: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                serverButton(1, name: "AmarStudy", selected: !controller.usesYouTube, action: controller.selectAmarStudy)
-                serverButton(2, name: "YouTube", selected: controller.usesYouTube, action: controller.selectYouTube)
+                if controller.youtubeURL != nil {
+                    serverButton(1, name: "YouTube", selected: controller.usesYouTube, action: controller.selectYouTube)
+                } else if controller.originAvailable {
+                    serverButton(1, name: "Udvash", selected: controller.usesOrigin) { controller.switchUdvashServer(origin: true) }
+                }
+                serverButton(2, name: "AmarStudy media", selected: !controller.usesYouTube && !controller.usesOrigin, action: controller.selectAmarStudy)
             }
             if controller.usesYouTube && controller.isPreparing {
-                Text("Preparing Server 1").font(.footnote).foregroundStyle(.secondary)
+                Text("Preparing Server 2").font(.footnote).foregroundStyle(.secondary)
             }
         }
         .padding(12)

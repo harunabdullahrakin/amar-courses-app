@@ -10,6 +10,7 @@ export interface ActiveStreamGrant {
   streamUrl: string;
   mediaHeaders: Record<string, string>;
   mimeType?: string;
+  mode?: 'origin' | 'managed';
 }
 
 export interface MediaProxyHooks {

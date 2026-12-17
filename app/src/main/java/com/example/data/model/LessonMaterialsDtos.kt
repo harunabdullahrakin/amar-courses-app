@@ -22,6 +22,7 @@ data class LessonMaterialsResponseDto(
     @Json(name = "documents") val documents: List<LessonMaterialDocumentDto>? = null,
     @Json(name = "youtube_links") val youtubeLinks: List<String>? = null,
     @Json(name = "youtube_available") val youtubeAvailable: Boolean = false,
+    @Json(name = "udvash_origin_available") val udvashOriginAvailable: Boolean = false,
     @Json(name = "code") val code: String? = null,
     @Json(name = "error") val error: String? = null,
     @Json(name = "message") val message: String? = null
@@ -70,7 +71,8 @@ fun LessonMaterialsResponseDto.toDomain(
     return LessonMaterials(
         documents = docs,
         youtubeLinks = safeYoutubeLinks,
-        youtubeAvailable = youtubeAvailable
+        youtubeAvailable = youtubeAvailable,
+        udvashOriginAvailable = udvashOriginAvailable
     )
 }
 
