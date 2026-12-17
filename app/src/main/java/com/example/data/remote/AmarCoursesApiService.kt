@@ -115,6 +115,9 @@ interface AmarCoursesApiService {
         @Path("lessonId") lessonId: Long
     ): Response<LessonMaterialsResponseDto>
 
+    @POST("api/tutor/chat")
+    suspend fun askTutor(@Body payload: Map<String, Any>): Response<okhttp3.ResponseBody>
+
     @GET("api/lessons/{lessonId}/youtube")
     suspend fun getYouTubePlayback(@Path("lessonId") lessonId: Long): Response<YouTubePlaybackDto>
 

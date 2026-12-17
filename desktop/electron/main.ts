@@ -160,7 +160,7 @@ async function createDesktopRuntime(): Promise<{
     appVersion: app.getVersion(),
     githubRepo: config.githubRepo,
     oauthConfigured: Boolean(config.googleDesktopClientId),
-    aiTutorConfigured: Boolean(config.aiTutorEndpoint || config.geminiApiKey),
+    aiTutorConfigured: true,
     platform: process.platform,
     secureStorage: secureStore.getStatus()
   }));
@@ -434,6 +434,7 @@ async function createDesktopRuntime(): Promise<{
         mode: TutorPromptMode;
         courseContext?: string;
         history: Array<{ role: 'user' | 'assistant'; text: string }>;
+        attachment?: { mime_type: string; data: string };
       }
     ) => apiClient.askAiTutor(params)
   );

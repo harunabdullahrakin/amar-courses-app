@@ -10,8 +10,9 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.GeminiTutorService
-import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.content
+import com.example.core.ai.TutorTurn
+import com.example.core.ai.TutorVideo
+import java.io.ByteArrayOutputStream
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -47,12 +48,14 @@ data class AskGeminiUiState(
     val inputText: String = "",
     val selectedMode: TutorPromptMode = TutorPromptMode.AUTO,
     val attachedImage: Bitmap? = null,
+    val attachedVideo: TutorVideo? = null,
     val courseContext: String? = null,
     val isLoading: Boolean = false,
     val streamingStage: String = "",
     val errorMessage: String? = null,
     val lastFailedPrompt: String? = null,
     val lastFailedImage: Bitmap? = null,
+    val lastFailedVideo: TutorVideo? = null,
     val lastFailedMode: TutorPromptMode = TutorPromptMode.AUTO
 )
 
@@ -64,7 +67,7 @@ class AskGeminiViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(AskGeminiUiState())
     val uiState: StateFlow<AskGeminiUiState> = _uiState.asStateFlow()
 
-    private val conversationHistory = mutableListOf<Content>()
+    private val conversationHistory = mutableListOf<TutorTurn>()
 
     fun setCourseContext(courseTitle: String?) {
         val cleaned = courseTitle?.takeIf { it.isNotBlank() }
@@ -81,13 +84,45 @@ class AskGeminiViewModel @Inject constructor(
         _uiState.update { it.copy(selectedMode = mode) }
     }
 
-    fun attachImageFromUri(context: Context, uri: Uri) {
+    fun attachMediaFromUri(context: Context, uri: Uri) {
+        val type = context.contentResolver.getType(uri)
+        if (type !in setOf("video/mp4", "video/webm", "video/quicktime")) {
+            attachImageFromUri(context, uri)
+            return
+        }
+        viewModelScope.launch {
+            val video = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = checkNotNull(context.contentResolver.openInputStream(uri))
+                    stream.use { input ->
+                        ByteArrayOutputStream().use { output ->
+                            val buffer = ByteArray(32 * 1024)
+                            while (true) {
+                                val size = input.read(buffer)
+                                if (size < 0) break
+                                require(output.size() + size <= 8 * 1024 * 1024)
+                                output.write(buffer, 0, size)
+                            }
+                            require(output.size() > 0)
+                            TutorVideo(checkNotNull(type), output.toByteArray())
+                        }
+                    }
+                }.getOrNull()
+            }
+            _uiState.update {
+                if (video != null) it.copy(attachedVideo = video, attachedImage = null, errorMessage = null)
+                else it.copy(errorMessage = "Choose a supported video up to 8 MB.")
+            }
+        }
+    }
+
+    private fun attachImageFromUri(context: Context, uri: Uri) {
         viewModelScope.launch {
             val bitmap = withContext(Dispatchers.IO) {
                 runCatching { decodeDownscaledBitmap(context, uri) }.getOrNull()
             }
             if (bitmap != null) {
-                _uiState.update { it.copy(attachedImage = bitmap, errorMessage = null) }
+                _uiState.update { it.copy(attachedImage = bitmap, attachedVideo = null, errorMessage = null) }
             } else {
                 _uiState.update { it.copy(errorMessage = "Could not load the selected image.") }
             }
@@ -95,7 +130,7 @@ class AskGeminiViewModel @Inject constructor(
     }
 
     fun clearAttachedImage() {
-        _uiState.update { it.copy(attachedImage = null) }
+        _uiState.update { it.copy(attachedImage = null, attachedVideo = null) }
     }
 
     fun clearChat() {
@@ -108,7 +143,9 @@ class AskGeminiViewModel @Inject constructor(
                 errorMessage = null,
                 lastFailedPrompt = null,
                 lastFailedImage = null,
-                attachedImage = null
+                attachedImage = null,
+                attachedVideo = null,
+                lastFailedVideo = null
             )
         }
     }
@@ -123,6 +160,7 @@ class AskGeminiViewModel @Inject constructor(
         sendMessage(
             overridePrompt = prompt,
             overrideImage = state.lastFailedImage,
+            overrideVideo = state.lastFailedVideo,
             overrideMode = state.lastFailedMode,
             isRetry = true
         )
@@ -131,23 +169,20 @@ class AskGeminiViewModel @Inject constructor(
     fun sendMessage(
         overridePrompt: String? = null,
         overrideImage: Bitmap? = null,
+        overrideVideo: TutorVideo? = null,
         overrideMode: TutorPromptMode? = null,
         isRetry: Boolean = false
     ) {
         val current = _uiState.value
         if (current.isLoading) return
-        if (!geminiTutorService.isConfigured()) {
-            _uiState.update { it.copy(errorMessage = "The AI tutor is unavailable in this build. Install a build with Firebase set up to use it.") }
-            return
-        }
-
         val prompt = (overridePrompt ?: current.inputText).trim()
         val image = if (overridePrompt != null) overrideImage else current.attachedImage
+        val video = if (overridePrompt != null) overrideVideo else current.attachedVideo
         val mode = overrideMode ?: current.selectedMode
-        if (prompt.isEmpty() && image == null) return
+        if (prompt.isEmpty() && image == null && video == null) return
 
         val effectivePrompt = prompt.ifEmpty {
-            "Explain and solve the question shown in this image with interactive steps and a graph if helpful."
+            "Explain the attached study material with clear steps."
         }
         val userMessageId = UUID.randomUUID().toString()
 
@@ -167,11 +202,13 @@ class AskGeminiViewModel @Inject constructor(
                 messages = updatedMessages,
                 inputText = if (overridePrompt == null) "" else state.inputText,
                 attachedImage = if (overridePrompt == null) null else state.attachedImage,
+                attachedVideo = if (overridePrompt == null) null else state.attachedVideo,
                 isLoading = true,
                 streamingStage = "Analyzing your question...",
                 errorMessage = null,
                 lastFailedPrompt = null,
-                lastFailedImage = null
+                lastFailedImage = null,
+                lastFailedVideo = null
             )
         }
 
@@ -185,12 +222,13 @@ class AskGeminiViewModel @Inject constructor(
                     promptText = effectivePrompt,
                     mode = mode,
                     attachedImage = image,
+                    attachedVideo = video,
                     courseContext = courseContext,
                     onResetAttempt = {
                         _uiState.update { state ->
                             state.copy(
                                 isLoading = true,
-                                streamingStage = "Connecting to Gemini..."
+                                streamingStage = "Connecting to Amar Tutor"
                             )
                         }
                     },
@@ -200,15 +238,11 @@ class AskGeminiViewModel @Inject constructor(
                 )
 
                 if (result.rawJson.isNotBlank()) {
-                    conversationHistory.add(
-                        content("user") {
-                            if (image != null) image(image)
-                            text(effectivePrompt)
-                        }
-                    )
-                    conversationHistory.add(
-                        content("model") { text(result.answer.summary) }
-                    )
+                    conversationHistory.add(TutorTurn("user", effectivePrompt))
+                    conversationHistory.add(TutorTurn("model", result.answer.summary))
+                    if (conversationHistory.size > 12) {
+                        conversationHistory.subList(0, conversationHistory.size - 12).clear()
+                    }
 
                     val replyMessage = TutorChatMessage(
                         author = ChatAuthor.GEMINI,
@@ -229,9 +263,10 @@ class AskGeminiViewModel @Inject constructor(
                         state.copy(
                             isLoading = false,
                             streamingStage = "",
-                            errorMessage = "Gemini returned an empty response. Please try again.",
+                            errorMessage = "Amar Tutor returned an empty response. Please try again.",
                             lastFailedPrompt = effectivePrompt,
                             lastFailedImage = image,
+                        lastFailedVideo = video,
                             lastFailedMode = mode
                         )
                     }
@@ -245,6 +280,7 @@ class AskGeminiViewModel @Inject constructor(
                         errorMessage = "Request timed out. Please check your connection and try again.",
                         lastFailedPrompt = effectivePrompt,
                         lastFailedImage = image,
+                        lastFailedVideo = video,
                         lastFailedMode = mode
                     )
                 }
@@ -256,9 +292,10 @@ class AskGeminiViewModel @Inject constructor(
                     state.copy(
                         isLoading = false,
                         streamingStage = "",
-                        errorMessage = e.localizedMessage ?: "Failed to reach Gemini. Please try again.",
+                        errorMessage = e.localizedMessage ?: "Failed to reach Amar Tutor. Please try again.",
                         lastFailedPrompt = effectivePrompt,
                         lastFailedImage = image,
+                        lastFailedVideo = video,
                         lastFailedMode = mode
                     )
                 }

@@ -2,6 +2,7 @@ import Charts
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct TutorChatMessage: Identifiable {
     let id = UUID()
@@ -17,41 +18,26 @@ final class AmarTutorViewModel: ObservableObject {
     @Published var inputText = ""
     @Published var selectedMode: TutorPromptMode = .auto
     @Published var attachedImageData: Data?
+    @Published var attachedVideo: (Data,String)?
     @Published var isGenerating = false
     @Published var statusStage = ""
     @Published var errorMessage: String?
 
-    private var geminiApiKey: String {
-        (Bundle.main.object(forInfoDictionaryKey: "AMAR_GEMINI_API_KEY") as? String ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var customEndpoint: String {
-        (Bundle.main.object(forInfoDictionaryKey: "AMAR_AI_TUTOR_ENDPOINT") as? String ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var isConfigured: Bool {
-        !geminiApiKey.isEmpty || !customEndpoint.isEmpty
-    }
-
     func sendPrompt(courseContext: String?, overrideText: String? = nil) async {
-        let rawPrompt = (overrideText ?? inputText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let typed = (overrideText ?? inputText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawPrompt = typed.isEmpty && (attachedImageData != nil || attachedVideo != nil) ? "Explain the attached study material." : typed
         guard !rawPrompt.isEmpty, !isGenerating else { return }
 
         let imagePayload = attachedImageData
+        let videoPayload = attachedVideo
         if overrideText == nil {
             inputText = ""
             attachedImageData = nil
+            attachedVideo = nil
         }
 
         messages.append(TutorChatMessage(isUser: true, text: rawPrompt, imageData: imagePayload, structured: nil))
         errorMessage = nil
-
-        guard isConfigured else {
-            errorMessage = "Amar Tutor AI key/endpoint is not configured in this iOS build. Configure AMAR_GEMINI_API_KEY or AMAR_AI_TUTOR_ENDPOINT in GitHub Actions secrets to enable live AI tutoring."
-            return
-        }
 
         isGenerating = true
         statusStage = "Analyzing your question..."
@@ -61,6 +47,7 @@ final class AmarTutorViewModel: ObservableObject {
                 prompt: rawPrompt,
                 mode: selectedMode,
                 imageData: imagePayload,
+                videoData: videoPayload,
                 courseContext: courseContext
             )
             messages.append(TutorChatMessage(isUser: false, text: answer.summary, imageData: nil, structured: answer))
@@ -76,6 +63,7 @@ final class AmarTutorViewModel: ObservableObject {
         prompt: String,
         mode: TutorPromptMode,
         imageData: Data?,
+        videoData: (Data,String)?,
         courseContext: String?
     ) async throws -> StructuredTutorAnswer {
         let modeDirective: String
@@ -88,73 +76,15 @@ final class AmarTutorViewModel: ObservableObject {
         let contextPrefix = (courseContext?.nonEmpty).map { "[Course context: \($0)]\n" } ?? ""
         let fullPrompt = "\(contextPrefix)\(modeDirective)\(prompt)"
 
-        let systemText = """
-        You are the AmarStudy Interactive Study Tutor for Bangladeshi students (SSC, HSC, Engineering, Medical, Varsity).
-        Respond strictly with valid JSON matching:
-        {"summary":"string","formulas":["string"],"steps":[{"title":"string","detail":"string","takeaway":"string"}],"graph":{"title":"string","chartType":"LINE|BAR","xLabel":"string","yLabel":"string","caption":"string","points":[{"label":"string","x":0.0,"y":0.0}]},"quiz":[{"question":"string","options":["A","B","C","D"],"correctIndex":0,"explanation":"string"}],"followUps":["string"]}
-        If the student writes in Bangla, write naturally in Bangla; otherwise write in English.
-        """
-
-        let endpointURL: URL
-        if !customEndpoint.isEmpty, let url = URL(string: customEndpoint) {
-            endpointURL = url
-        } else {
-            endpointURL = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=\(geminiApiKey)")!
+        let history = messages.dropLast().suffix(12).map { ["role": $0.isUser ? "user" : "model", "text": $0.text] }
+        var attachment: [String:String]?
+        if let (data, type) = videoData {
+            attachment = ["mime_type": type, "data": data.base64EncodedString()]
+        } else if let imageData {
+            attachment = ["mime_type": "image/jpeg", "data": imageData.base64EncodedString()]
         }
-
-        var parts: [[String: Any]] = [["text": fullPrompt]]
-        if let imageData {
-            parts.insert([
-                "inline_data": [
-                    "mime_type": "image/jpeg",
-                    "data": imageData.base64EncodedString()
-                ]
-            ], at: 0)
-        }
-
-        let payload: [String: Any] = [
-            "system_instruction": ["parts": [["text": systemText]]],
-            "contents": [["role": "user", "parts": parts]],
-            "generationConfig": [
-                "responseMimeType": "application/json",
-                "maxOutputTokens": 4096
-            ]
-        ]
-
-        var request = URLRequest(url: endpointURL)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-
-        statusStage = "Generating interactive explanation..."
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            throw APIError.serverError(code, "Amar Tutor could not reach the AI service (HTTP \(code)).")
-        }
-
-        // Extract text from Gemini candidates JSON envelope or direct structured JSON
-        if let direct = try? JSONDecoder().decode(StructuredTutorAnswer.self, from: data) {
-            return direct
-        }
-
-        if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let candidates = root["candidates"] as? [[String: Any]],
-           let content = candidates.first?["content"] as? [String: Any],
-           let respParts = content["parts"] as? [[String: Any]],
-           let rawText = respParts.compactMap({ $0["text"] as? String }).joined().nonEmpty {
-            let cleaned = rawText
-                .replacingOccurrences(of: "```json", with: "")
-                .replacingOccurrences(of: "```", with: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let jsonData = cleaned.data(using: .utf8),
-               let parsed = try? JSONDecoder().decode(StructuredTutorAnswer.self, from: jsonData) {
-                return parsed
-            }
-            return StructuredTutorAnswer(summary: cleaned, formulas: nil, steps: nil, graph: nil, quiz: nil, followUps: nil)
-        }
-
-        throw APIError.invalidResponse("Amar Tutor returned an unreadable response.")
+        statusStage = "Waiting for Amar Tutor"
+        return try await APIClient.shared.askTutor(prompt: fullPrompt, history: Array(history), attachment: attachment)
     }
 }
 
@@ -165,6 +95,7 @@ struct AmarTutorView: View {
     @Environment(\.colorScheme) private var scheme
     @StateObject private var viewModel = AmarTutorViewModel()
     @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var pickingVideo = false
 
     private let starterPrompts = [
         "Explain projectile motion with a trajectory graph",
@@ -249,10 +180,12 @@ struct AmarTutorView: View {
         .background(AmarTheme.background(for: scheme).ignoresSafeArea())
         .navigationTitle(courseContext.map { "Amar Tutor · \($0)" } ?? appState.strings.askTutorTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .fileImporter(isPresented: $pickingVideo, allowedContentTypes: [.mpeg4Movie, .quickTimeMovie], onCompletion: attachVideo)
         .onChange(of: selectedPhotoItem) { newItem in
             Task {
                 if let data = try? await newItem?.loadTransferable(type: Data.self) {
                     viewModel.attachedImageData = data
+                    viewModel.attachedVideo = nil
                 }
             }
         }
@@ -391,8 +324,28 @@ struct AmarTutorView: View {
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
+    private func attachVideo(_ result: Result<URL, Error>) {
+        do {
+            let url = try result.get()
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let reader = try FileHandle(forReadingFrom: url)
+            defer { try? reader.close() }
+            let limit = 8 * 1024 * 1024
+            guard let data = try reader.read(upToCount: limit + 1), data.count <= limit else {
+                viewModel.errorMessage = "Choose a video up to 8 MB."
+                return
+            }
+            viewModel.attachedImageData = nil
+            viewModel.attachedVideo = (data,url.pathExtension.lowercased() == "mov" ? "video/quicktime" : "video/mp4")
+        } catch {
+            viewModel.errorMessage = "The video could not be attached."
+        }
+    }
+
     private var composerBar: some View {
         VStack(spacing: 6) {
+            Link("Open live conversation", destination: URL(string: "https://app.scholar.zone.id/?view=tutor")!).font(.footnote)
             if let data = viewModel.attachedImageData, let img = UIImage(data: data) {
                 HStack {
                     Image(uiImage: img)
@@ -412,7 +365,13 @@ struct AmarTutorView: View {
                 .padding(.top, 6)
             }
 
+            if viewModel.attachedVideo != nil {
+                Button("Remove attached video") { viewModel.attachedVideo = nil }.font(.caption)
+            }
             HStack(spacing: 8) {
+                Button { pickingVideo = true } label: {
+                    Image(systemName: "video.badge.plus").frame(width: 44, height: 44)
+                }.accessibilityLabel("Attach short video")
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                     Image(systemName: "photo.badge.plus")
                         .font(.title3)
@@ -434,7 +393,7 @@ struct AmarTutorView: View {
                         .font(.system(size: 34))
                         .foregroundColor(AmarTheme.primary(for: scheme))
                 }
-                .disabled(viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.isGenerating)
+                .disabled(viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && viewModel.attachedImageData == nil && viewModel.attachedVideo == nil || viewModel.isGenerating)
                 .frame(width: 44, height: 44)
             }
             .padding(.horizontal, 12)

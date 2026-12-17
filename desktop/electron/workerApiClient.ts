@@ -1228,80 +1228,22 @@ export class WorkerApiClient {
     mode: TutorPromptMode;
     courseContext?: string;
     history: Array<{ role: 'user' | 'assistant'; text: string }>;
+    attachment?: { mime_type: string; data: string };
   }): Promise<StructuredTutorAnswer> {
-    const endpoint = this.config.aiTutorEndpoint;
-    const apiKey = this.config.geminiApiKey;
-
-    if (!endpoint && !apiKey) {
-      throw new Error(
-        'Amar Tutor is not configured on this desktop build. Set AMAR_AI_TUTOR_ENDPOINT or AMAR_GEMINI_API_KEY to enable live AI tutoring.'
-      );
-    }
-
-    const systemInstruction = [
-      'You are AmarStudy AI Tutor for Bangladeshi SSC/HSC/admission students.',
-      `Requested response style mode: ${params.mode}.`,
-      params.courseContext ? `Course context: ${params.courseContext}.` : '',
-      'Respond ONLY with a single JSON object matching schema:',
-      '{"summary":string,"formulas":string[],"steps":[{"title":string,"detail":string,"takeaway":string}],"graph":null|{"title":string,"chartType":"LINE"|"BAR","xLabel":string,"yLabel":string,"caption":string,"points":[{"label":string,"x":number,"y":number}]},"quiz":[{"question":string,"options":string[],"correctIndex":number,"explanation":string}],"followUps":string[]}'
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    if (endpoint) {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (this.workerSessionToken && endpoint.startsWith(this.config.workerBaseUrl)) {
-        headers.Authorization = `Bearer ${this.workerSessionToken}`;
-      }
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          prompt: params.question,
-          mode: params.mode,
-          courseContext: params.courseContext || null,
-          history: params.history.slice(-6)
-        })
-      });
-      if (!res.ok) {
-        throw new Error(`AI Tutor service returned HTTP ${res.status}.`);
-      }
-      const raw = await res.text();
-      return parseTutorJson(raw);
-    }
-
-    // Direct Gemini REST call when AMAR_GEMINI_API_KEY is explicitly configured for desktop
-    const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
-    const contents = [
-      ...params.history.slice(-6).map((h) => ({
-        role: h.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: h.text }]
-      })),
-      { role: 'user', parts: [{ text: params.question }] }
-    ];
-    const res = await fetch(url, {
+    const prompt = [
+      params.courseContext ? 'Course context: ' + params.courseContext : '',
+      params.mode !== 'AUTO' ? 'Response mode: ' + params.mode : '',
+      params.question
+    ].filter(Boolean).join('\n');
+    const result = await this.workerJson<{ answer: StructuredTutorAnswer }>('/api/tutor/chat', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey
-      },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents,
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.3
-        }
+        prompt,
+        history: params.history.slice(-12).map(entry => ({role:entry.role === 'assistant' ? 'model' : 'user',text:entry.text})),
+        attachment: params.attachment
       })
-    });
-    if (!res.ok) {
-      throw new Error(`Gemini AI Tutor request failed (HTTP ${res.status}).`);
-    }
-    const payload = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const text = payload.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    return parseTutorJson(text);
+    }, true);
+    return parseTutorJson(JSON.stringify(result.answer));
   }
 }
 

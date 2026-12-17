@@ -21,12 +21,13 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({ strings, aiTutorConfig
   const [mode, setMode] = useState<TutorPromptMode>('AUTO');
   const [selectedCourseTitle, setSelectedCourseTitle] = useState<string>('');
   const [prompt, setPrompt] = useState('');
+  const [attachment, setAttachment] = useState<File | null>(null);
   const [turns, setTurns] = useState<TutorTurn[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const ask = async (questionText: string) => {
-    const clean = questionText.trim();
+    const clean = questionText.trim() || (attachment ? 'Explain the attached study material.' : '');
     if (!clean || busy) return;
     setBusy(true);
     setError(null);
@@ -35,14 +36,27 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({ strings, aiTutorConfig
         { role: 'user' as const, text: t.question },
         { role: 'assistant' as const, text: t.answer.summary }
       ]);
+      let media;
+      if (attachment) {
+        if (attachment.size > 8 * 1024 * 1024) throw new Error('Choose a file up to 8 MB.');
+        const data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(',')[1]);
+          reader.onerror = () => reject(new Error('The attachment could not be read.'));
+          reader.readAsDataURL(attachment);
+        });
+        media = { mime_type: attachment.type, data };
+      }
       const answer = await getBridge().askAiTutor({
         question: clean,
         mode,
         courseContext: selectedCourseTitle || undefined,
-        history
+        history,
+        attachment: media
       });
       setTurns((prev) => [...prev, { id: `${Date.now()}`, question: clean, mode, answer }]);
       setPrompt('');
+      setAttachment(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach AI Tutor.');
     } finally {
@@ -79,11 +93,13 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({ strings, aiTutorConfig
             fontSize: 13.5
           }}
         >
-          AI Tutor endpoint/key is not configured in this build (`AMAR_AI_TUTOR_ENDPOINT` or `AMAR_GEMINI_API_KEY`).
-          Submitting will report configuration instructions instead of faking responses.
+          Amar Tutor is unavailable in this build.
         </div>
       )}
 
+      <button type="button" className="btn btn-outline" onClick={() => void getBridge().openExternalReleaseUrl('https://app.scholar.zone.id/?view=tutor')}>
+        Open live conversation
+      </button>
       <div className="chip-row">
         {(['AUTO', 'STEP_BY_STEP', 'GRAPH', 'QUIZ_ME'] as TutorPromptMode[]).map((m) => (
           <button
@@ -117,7 +133,10 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({ strings, aiTutorConfig
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
         />
-        <button type="submit" className="btn btn-primary" disabled={busy || !prompt.trim()}>
+        <input type="file" aria-label="Attach image or short video"
+          key={attachment ? 'attached' : turns.length} accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime"
+          onChange={(event) => setAttachment(event.target.files?.[0] ?? null)} />
+        <button type="submit" className="btn btn-primary" disabled={busy || (!prompt.trim() && !attachment)}>
           <Send size={15} /> {busy ? 'Thinking...' : strings.tutorSend}
         </button>
       </form>
@@ -144,7 +163,8 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({ strings, aiTutorConfig
           <div style={{ lineHeight: 1.65 }}>{turn.answer.summary}</div>
 
           {turn.answer.formulas.length > 0 && (
-            <div className="chip-row">
+
+      <div className="chip-row">
               {turn.answer.formulas.map((f, i) => (
                 <span key={i} className="pill pill-primary" style={{ fontFamily: 'monospace' }}>
                   {f}
@@ -172,7 +192,8 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({ strings, aiTutorConfig
           )}
 
           {turn.answer.followUps.length > 0 && (
-            <div className="chip-row">
+
+      <div className="chip-row">
               {turn.answer.followUps.map((fu, i) => (
                 <button key={i} type="button" className="chip" onClick={() => void ask(fu)}>
                   {fu}

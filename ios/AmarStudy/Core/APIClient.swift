@@ -324,6 +324,15 @@ final class APIClient {
         return (dto.lessons ?? []).compactMap { $0.toDomain(fallbackChapterId: chapterId, fallbackCourseId: courseId) }
     }
 
+    func askTutor(prompt: String, history: [[String:String]], attachment: [String:String]?) async throws -> StructuredTutorAnswer {
+        struct Reply: Decodable { let answer: StructuredTutorAnswer }
+        var payload: [String: Any] = ["prompt": prompt, "history": history]
+        if let attachment { payload["attachment"] = attachment }
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let reply: Reply = try await perform(buildRequest(path: "api/tutor/chat", method: "POST", body: data))
+        return reply.answer
+    }
+
     func fetchYouTubeEmbed(lessonId: Int64) async throws -> URL? {
         struct Materials: Decodable { let youtube_available: Bool? }
         struct Embed: Decodable { let embed_url: String }

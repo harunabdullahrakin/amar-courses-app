@@ -102,6 +102,7 @@ export interface AmarStudyDesktopBridge {
     mode: TutorPromptMode;
     courseContext?: string;
     history: Array<{ role: 'user' | 'assistant'; text: string }>;
+    attachment?: { mime_type: string; data: string };
   }) => Promise<import('./types').StructuredTutorAnswer>;
 
   checkServerHealth: () => Promise<import('./types').ServerHealthStatus>;

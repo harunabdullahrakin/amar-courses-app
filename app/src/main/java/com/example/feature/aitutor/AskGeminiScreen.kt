@@ -69,6 +69,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -147,7 +149,7 @@ fun AskGeminiScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            viewModel.attachImageFromUri(context, uri)
+            viewModel.attachMediaFromUri(context, uri)
         }
     }
 
@@ -163,7 +165,7 @@ fun AskGeminiScreen(
         onSelectMode = viewModel::selectMode,
         onAttachImageClick = {
             photoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
             )
         },
         onInputChange = viewModel::onInputChange,
@@ -187,6 +189,7 @@ internal fun AmarAiScreenContent(
     onSendMessage: () -> Unit = {}
 ) {
     val listState = rememberLazyListState()
+    val uriHandler = LocalUriHandler.current
 
     LaunchedEffect(uiState.messages.size, uiState.isLoading) {
         if (uiState.messages.isNotEmpty() || uiState.isLoading) {
@@ -390,6 +393,10 @@ internal fun AmarAiScreenContent(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (uiState.attachedVideo != null) {
+                TextButton(onClick = onRemoveImage) { Text("Remove attached video") }
+            }
+            TextButton(onClick = { uriHandler.openUri("https://app.scholar.zone.id/?view=tutor") }) { Text("Open live conversation") }
             ModeSelectorRow(
                 selectedMode = uiState.selectedMode,
                 onSelectMode = onSelectMode
@@ -422,7 +429,7 @@ internal fun AmarAiScreenContent(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "Attach question photo",
+                            contentDescription = "Attach image or video",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(22.dp)
                         )
@@ -467,7 +474,7 @@ internal fun AmarAiScreenContent(
                     }
 
                     val canSend = !uiState.isLoading &&
-                        (uiState.inputText.isNotBlank() || uiState.attachedImage != null)
+                        (uiState.inputText.isNotBlank() || uiState.attachedImage != null || uiState.attachedVideo != null)
 
                     val sendBg by animateColorAsState(
                         targetValue = when {
