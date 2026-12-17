@@ -954,6 +954,7 @@ struct VideoLesson: Identifiable, Hashable, Codable {
     let subjectTitle: String?
     let chapterTitle: String?
     let nextLesson: NextLessonRef?
+    var playlist: [NextLessonRef]? = nil
 
     init(
         id: Int64,
@@ -1187,9 +1188,10 @@ struct LessonDetailResponseDTO: Decodable {
     let lesson: LessonDTO?
     let isBookmarked: FlexibleBool?
     let nextLesson: NextLessonRefDTO?
+    let playlist: [NextLessonRefDTO]?
 
     enum CodingKeys: String, CodingKey {
-        case success, lesson
+        case success, lesson, playlist
         case isBookmarked = "is_bookmarked"
         case nextLesson = "next_lesson"
     }

@@ -78,6 +78,8 @@ data class VideoPlayerUiState(
     val lessonTitle: String = "",
     val courseTitle: String = "",
     val nextLesson: NextLessonRef? = null,
+    val playlist: List<NextLessonRef> = emptyList(),
+    val playingLessonId: Long? = null,
     val resumePositionMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
     val isBuffering: Boolean = true,
@@ -193,6 +195,7 @@ class VideoPlayerViewModel internal constructor(
     private var authorizationGeneration: Int = 0
     private var media401RenewalAttempts: Int = 0
     private var manuallySelectedAmarStudy: Boolean = false
+    private var manuallySelectedYouTube = false
     private var youtubeEmbedFailedForLesson: Boolean = false
     private var pendingAmarStudyError: String? = null
     private var pendingAmarStudyErrorCategory: PlaybackErrorCategory = PlaybackErrorCategory.NONE
@@ -238,6 +241,7 @@ class VideoPlayerViewModel internal constructor(
         activeCourseTitle = courseTitle
         media401RenewalAttempts = 0
         manuallySelectedAmarStudy = false
+        manuallySelectedYouTube = false
         youtubeEmbedFailedForLesson = false
         pendingAmarStudyError = null
         pendingAmarStudyErrorCategory = PlaybackErrorCategory.NONE
@@ -252,6 +256,8 @@ class VideoPlayerViewModel internal constructor(
                 lessonTitle = lessonTitle,
                 courseTitle = courseTitle,
                 nextLesson = null,
+                playlist = emptyList(),
+                playingLessonId = resolvedLessonId,
                 hasEnded = false,
                 youtubeAvailable = false,
                 youtubeEmbedVideoId = null,
@@ -379,7 +385,8 @@ class VideoPlayerViewModel internal constructor(
                 _uiState.update { state ->
                     state.copy(
                         lessonTitle = fetchedTitle.ifEmpty { state.lessonTitle },
-                        nextLesson = next
+                        nextLesson = next,
+                        playlist = result.data.playlist
                     )
                 }
             }
@@ -389,6 +396,12 @@ class VideoPlayerViewModel internal constructor(
     fun openNextLesson() {
         val state = _uiState.value
         val next = state.nextLesson?.takeIf { it.id > 0L } ?: return
+        openPlaylistLesson(next)
+    }
+
+    fun openPlaylistLesson(next: NextLessonRef) {
+        if (next.id == activeLessonId || next.id <= 0L) return
+        val state = _uiState.value
         val positionToSave = resolvePreservedPositionMs()
         if (positionToSave > 0L || state.hasEnded) {
             recordWatchProgress(
@@ -441,7 +454,10 @@ class VideoPlayerViewModel internal constructor(
                     return@launch
                 }
 
-                if (result !is LessonMaterialsResult.Success) return@launch
+                if (result !is LessonMaterialsResult.Success) {
+                    if (manual) _uiState.update { it.copy(youtubeEmbedFailed = true) }
+                    return@launch
+                }
 
                 val serverAvailable = result.materials.youtubeAvailable
                 val videoId = if (serverAvailable) repo.getYouTubeVideoId(lessonId) else if (isAdminNow) {
@@ -449,7 +465,7 @@ class VideoPlayerViewModel internal constructor(
                 } else null
                 if (activeLessonId != lessonId || activeOfflineOnly) return@launch
                 if (videoId == null) {
-                    _uiState.update { it.copy(youtubeAvailable = serverAvailable) }
+                    _uiState.update { it.copy(youtubeAvailable = serverAvailable || manual, youtubeEmbedFailed = manual) }
                     return@launch
                 }
 
@@ -733,9 +749,17 @@ class VideoPlayerViewModel internal constructor(
         val lessonId = activeLessonId ?: return
         if (!_uiState.value.youtubeAvailable || activeOfflineOnly) return
         manuallySelectedAmarStudy = false
+        manuallySelectedYouTube = true
         youtubeEmbedFailedForLesson = false
-        _uiState.update { it.copy(currentPositionMs = positionMs.coerceAtLeast(0L)) }
+        _uiState.update { it.copy(currentPositionMs = positionMs.coerceAtLeast(0L), isUsingYouTubeEmbed = true,
+            youtubeEmbedFailed = false, youtubeEmbedVideoId = null) }
         fetchMaterialsAlongsidePlay(lessonId, manual = true)
+    }
+
+    fun retryYouTube() {
+        val id = activeLessonId ?: return
+        _uiState.update { it.copy(youtubeEmbedFailed = false, youtubeEmbedVideoId = null) }
+        fetchMaterialsAlongsidePlay(id, manual = true)
     }
 
     fun onYouTubePosition(positionMs: Long, durationMs: Long, ended: Boolean) {
@@ -746,6 +770,7 @@ class VideoPlayerViewModel internal constructor(
 
     fun switchToAmarStudyPlayer() {
         manuallySelectedAmarStudy = true
+        manuallySelectedYouTube = false
         val lessonId = activeLessonId
         _uiState.update { state ->
             val fallbackError = if (state.media == null && !state.isPreparing) pendingAmarStudyError else null
@@ -768,6 +793,10 @@ class VideoPlayerViewModel internal constructor(
 
     fun onYouTubeEmbedError(@Suppress("UNUSED_PARAMETER") reason: String? = null) {
         if (!_uiState.value.isUsingYouTubeEmbed && _uiState.value.youtubeEmbedVideoId == null) return
+        if (manuallySelectedYouTube) {
+            _uiState.update { it.copy(youtubeEmbedVideoId = null, youtubeEmbedFailed = true) }
+            return
+        }
         manuallySelectedAmarStudy = true
         youtubeEmbedFailedForLesson = true
         val lessonId = activeLessonId
@@ -794,6 +823,7 @@ class VideoPlayerViewModel internal constructor(
     private fun clearAdminYouTubeAndResetOnAccountChange(isAdminNow: Boolean, signedOut: Boolean) {
         stopPolling()
         manuallySelectedAmarStudy = false
+        manuallySelectedYouTube = false
         youtubeEmbedFailedForLesson = false
         pendingAmarStudyError = null
         pendingAmarStudyErrorCategory = PlaybackErrorCategory.NONE

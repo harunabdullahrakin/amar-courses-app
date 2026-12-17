@@ -350,7 +350,8 @@ data class VideoLesson(
     val subjectId: Long? = null,
     val subjectTitle: String? = null,
     val chapterTitle: String? = null,
-    val nextLesson: NextLessonRef? = null
+    val nextLesson: NextLessonRef? = null,
+    val playlist: List<NextLessonRef> = emptyList()
 ) {
     val isPlayableVideo: Boolean
         get() = lessonType.equals("video", ignoreCase = true) || hasVideo

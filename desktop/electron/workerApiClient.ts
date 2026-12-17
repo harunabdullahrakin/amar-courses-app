@@ -428,7 +428,12 @@ export class WorkerApiClient {
     if (!row) throw new WorkerApiError('Lesson details were unavailable.', 404);
     const extraDocs = Array.isArray(data.documents) ? data.documents : undefined;
     const rawNextLesson = asRecord(data.next_lesson) ?? asRecord(row.next_lesson);
-    return mapLesson(row, courseId, chapterId, 0, extraDocs, rawNextLesson);
+    const lesson = mapLesson(row, courseId, chapterId, 0, extraDocs, rawNextLesson);
+    const playlist = Array.isArray(data.playlist) ? data.playlist.flatMap(entry => {
+      const item = mapNextLessonRef(asRecord(entry));
+      return item ? [item] : [];
+    }) : [];
+    return { ...lesson, playlist };
   }
 
   async getYouTubeEmbed(lessonId: number): Promise<string | null> {

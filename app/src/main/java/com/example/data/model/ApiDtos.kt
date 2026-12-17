@@ -310,7 +310,8 @@ data class LessonDetailResponseDto(
     @Json(name = "success") val success: Boolean? = null,
     @Json(name = "lesson") val lesson: LessonDto? = null,
     @Json(name = "documents") val documents: List<LessonDocumentDto>? = null,
-    @Json(name = "next_lesson") val nextLesson: NextLessonDto? = null
+    @Json(name = "next_lesson") val nextLesson: NextLessonDto? = null,
+    val playlist: List<NextLessonDto>? = null
 )
 
 @JsonClass(generateAdapter = true)

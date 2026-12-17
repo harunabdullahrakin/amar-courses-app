@@ -107,6 +107,7 @@ export interface NextLessonRef {
 }
 
 export interface VideoLesson {
+  playlist?: NextLessonRef[];
   id: number;
   chapterId: number;
   courseId: number;

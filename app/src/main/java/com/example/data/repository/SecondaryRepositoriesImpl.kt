@@ -218,7 +218,7 @@ class LiveCurriculumRepositoryImpl internal constructor(
                             fallbackChapterId = fallbackChapterId,
                             extraDocuments = result.data.documents,
                             overrideNextLesson = result.data.nextLesson
-                        )
+                        ).copy(playlist = result.data.playlist.orEmpty().mapNotNull { it.toDomainOrNull() })
                     )
                 } else {
                     AppResult.Error(

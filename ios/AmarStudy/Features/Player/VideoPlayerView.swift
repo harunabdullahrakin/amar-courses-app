@@ -33,6 +33,10 @@ final class VideoPlayerController: ObservableObject {
     @Published var isScreenCaptured = UIScreen.main.isCaptured
     @Published var currentPayload: PlayerLaunchPayload
     @Published var nextLesson: NextLessonRef?
+    @Published private(set) var playlist: [NextLessonRef] = []
+    @Published private(set) var secondFailed = false
+    @Published private(set) var checkingSecond = false
+    private var switchedManually = false
     @Published private(set) var youtubeURL: URL?
     @Published private(set) var usesYouTube = false
     @Published private(set) var youtubeStart: Int = 0
@@ -100,6 +104,8 @@ final class VideoPlayerController: ObservableObject {
         let savedResume = currentPayload.resumeSeconds > 0
             ? currentPayload.resumeSeconds
             : (self.resumeLookup?(currentPayload.lessonId) ?? 0)
+        switchedManually = false
+        secondFailed = false
         currentTimeSeconds = Double(savedResume)
         deniedAccess = false
         checkingServers = true
@@ -115,6 +121,11 @@ final class VideoPlayerController: ObservableObject {
 
     func openNextLesson() {
         guard let next = nextLesson else { return }
+        openPlaylistLesson(next)
+    }
+
+    func openPlaylistLesson(_ next: NextLessonRef) {
+        guard next.id != currentPayload.lessonId else { return }
         syncProgressIfNeeded(force: true)
         authTask?.cancel()
         refreshTask?.cancel()
@@ -142,6 +153,7 @@ final class VideoPlayerController: ObservableObject {
         youtubeURL = nil
         usesYouTube = false
         nextLesson = nil
+        playlist = []
         isPlaying = false
         hasEnded = false
         isBuffering = true
@@ -167,6 +179,7 @@ final class VideoPlayerController: ObservableObject {
             ) else { return }
             if Task.isCancelled || self.currentPayload.lessonId != activeLessonId { return }
             self.nextLesson = detail.nextLesson
+            self.playlist = detail.playlist ?? []
             if !detail.title.isEmpty && self.currentPayload.lessonTitle != detail.title {
                 self.currentPayload = PlayerLaunchPayload(
                     lessonId: self.currentPayload.lessonId,
@@ -204,7 +217,8 @@ final class VideoPlayerController: ObservableObject {
             let embed = try? await api.fetchYouTubeEmbed(lessonId: lessonId)
             guard !Task.isCancelled, currentPayload.lessonId == lessonId, !deniedAccess else { return }
             checkingServers = false
-            youtubeURL = embed
+            checkingSecond = false
+            if let embed { youtubeURL = embed }
             if embed != nil {
                 syncProgressIfNeeded(force: true)
                 youtubeStart = Int(max(0, min(86400, resume)))
@@ -212,7 +226,9 @@ final class VideoPlayerController: ObservableObject {
                 player.replaceCurrentItem(with: nil)
                 isFullscreen = false
                 usesYouTube = true
-            } else if automatically, let media {
+            } else if !automatically {
+                secondFailed = true
+            } else if let media {
                 attachStream(media: media, seekToSeconds: resume)
             }
         }
@@ -222,6 +238,7 @@ final class VideoPlayerController: ObservableObject {
         guard usesYouTube else { return }
         syncProgressIfNeeded(force: true)
         usesYouTube = false
+        secondFailed = false
         if let media {
             attachStream(media: media, seekToSeconds: currentTimeSeconds)
         } else if !isPreparing && !isLoadingMedia {
@@ -230,8 +247,18 @@ final class VideoPlayerController: ObservableObject {
     }
 
     func selectYouTube() {
-        guard !usesYouTube, youtubeURL != nil else { return }
+        guard youtubeURL != nil, !usesYouTube || secondFailed else { return }
+        switchedManually = true
+        usesYouTube = true
+        player.pause()
+        secondFailed = false
+        checkingSecond = true
         loadYouTube(automatically: false, resume: currentTimeSeconds)
+    }
+
+    func handleSecondServerError() {
+        guard usesYouTube else { return }
+        if switchedManually { secondFailed = true } else { selectAmarStudy() }
     }
 
     func updateYouTubePosition(_ seconds: Double, _ duration: Double, ended: Bool, paused: Bool) {
@@ -534,8 +561,15 @@ struct VideoPlayerScreenView: View {
                             .font(.headline)
                             .foregroundColor(.white)
                     }
-                } else if controller.usesYouTube, let url = controller.youtubeURL {
-                    OfficialYouTubeView(url: url, start: controller.youtubeStart, onFailure: controller.selectAmarStudy) {
+                } else if controller.usesYouTube && controller.secondFailed {
+                    VStack(spacing: 8) {
+                        Text("Server 2 could not play this lesson.").foregroundStyle(.white)
+                        Button("Retry", action: controller.selectYouTube).buttonStyle(.borderedProminent)
+                    }
+                } else if controller.usesYouTube && controller.checkingSecond {
+                    ProgressView().tint(.white)
+                } else if controller.usesYouTube, let url = controller.youtubeURL, !controller.secondFailed {
+                    OfficialYouTubeView(url: url, start: controller.youtubeStart, onFailure: controller.handleSecondServerError) {
                         seconds, duration, ended, paused in
                         controller.updateYouTubePosition(seconds, duration, ended: ended, paused: paused)
                     }
@@ -560,6 +594,7 @@ struct VideoPlayerScreenView: View {
 
             if !controller.isFullscreen {
                 if controller.youtubeURL != nil { playbackServers }
+                if controller.playlist.count > 1 { playlistPanel }
                 lessonDetailsPanel
             }
         }
@@ -578,24 +613,43 @@ struct VideoPlayerScreenView: View {
     private var playbackServers: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Button("Server 1 · AmarStudy", action: controller.selectAmarStudy)
-                    .buttonStyle(.borderedProminent)
-                    .tint(controller.usesYouTube ? Color.gray : AmarTheme.brandOrange)
-                    .accessibilityAddTraits(controller.usesYouTube ? [] : .isSelected)
-                Button("Server 2 · YouTube", action: controller.selectYouTube)
-                    .buttonStyle(.borderedProminent)
-                    .tint(controller.usesYouTube ? AmarTheme.brandOrange : Color.gray)
-                    .accessibilityAddTraits(controller.usesYouTube ? .isSelected : [])
+                serverButton(1, name: "AmarStudy", selected: !controller.usesYouTube, action: controller.selectAmarStudy)
+                serverButton(2, name: "YouTube", selected: controller.usesYouTube, action: controller.selectYouTube)
             }
-            if controller.usesYouTube {
-                Text(controller.media != nil ? "Server 1 is available" :
-                    controller.playbackError ?? controller.preparingMessage ?? "Preparing Server 1…")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            if controller.usesYouTube && controller.isPreparing {
+                Text("Preparing Server 1").font(.footnote).foregroundStyle(.secondary)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func serverButton(_ number: Int, name: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        let choice = Button("Server \(number)", action: action)
+            .buttonStyle(.borderedProminent)
+            .tint(selected ? AmarTheme.brandOrange : Color.gray)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        if appState.isAdmin {
+            choice.contextMenu { Button(name) {}.disabled(true) }
+        } else {
+            choice
+        }
+    }
+
+    private var playlistPanel: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                Text("Playlist").font(.headline)
+                ForEach(controller.playlist) { item in
+                    Button(item.title) { controller.openPlaylistLesson(item) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .disabled(item.id == controller.currentPayload.lessonId)
+                }
+            }
+        }
+        .frame(maxHeight: 170)
+        .padding(.horizontal, 16)
     }
 
     @ViewBuilder

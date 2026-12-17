@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,6 +44,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -84,6 +91,7 @@ import com.example.core.designsystem.components.PreviewBanner
 import com.example.core.offline.EncryptedChunkDataSource
 import com.example.core.offline.HybridMediaDataSource
 import com.example.domain.model.PlaybackMedia
+import com.example.domain.model.NextLessonRef
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
@@ -487,7 +495,7 @@ fun VideoPlayerScreen(
         val useFullViewport = (uiState.isFullscreen || isCompactLandscape) && !uiState.isUsingYouTubeEmbed
         val activeYouTubeVideoId = uiState.youtubeEmbedVideoId
 
-        if (uiState.isUsingYouTubeEmbed && activeYouTubeVideoId != null) {
+        if (uiState.isUsingYouTubeEmbed) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -544,13 +552,18 @@ fun VideoPlayerScreen(
                         .aspectRatio(16f / 9f)
                         .background(Color.Black)
                 ) {
-                    YouTubeEmbedSurface(
+                    if (activeYouTubeVideoId != null) YouTubeEmbedSurface(
                         startPositionMs = uiState.resumePositionMs,
                         onPosition = viewModel::onYouTubePosition,
                         videoId = activeYouTubeVideoId,
                         onEmbedError = viewModel::onYouTubeEmbedError,
                         modifier = Modifier.fillMaxSize()
-                    )
+                    ) else if (uiState.youtubeEmbedFailed) {
+                        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Server 2 could not play this lesson.", color = Color.White)
+                            TextButton(onClick = viewModel::retryYouTube) { Text("Retry") }
+                        }
+                    }
                 }
 
                 Column(
@@ -570,13 +583,11 @@ fun VideoPlayerScreen(
                     ) {
                         PlaybackServerChoices(
                             youtubeSelected = true,
+                            isAdmin = uiState.isAdmin,
                             onAmarStudy = viewModel::switchToAmarStudyPlayer,
                             onYouTube = {}
                         )
-                        AmarStudyCopyStatusCard(
-                            uiState = uiState,
-                            onPlayInAmarStudy = viewModel::switchToAmarStudyPlayer
-                        )
+
 
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
@@ -598,9 +609,10 @@ fun VideoPlayerScreen(
                             isAdmin = uiState.isAdmin,
                             screenCaptureProtectedLabel = strings.screenCaptureProtected,
                             isUsingYouTubeEmbed = true,
-                            youtubeAdminLabel = "Server 2 · YouTube"
+                            youtubeAdminLabel = "Server 2"
                         )
 
+                        LessonPlaylist(uiState, viewModel::openPlaylistLesson)
                         uiState.nextLesson?.let { next ->
                             NextClassActionCard(
                                 nextTitle = next.title,
@@ -732,6 +744,7 @@ fun VideoPlayerScreen(
                         if (uiState.youtubeAvailable && !uiState.isOfflinePlayback) {
                             PlaybackServerChoices(
                                 youtubeSelected = false,
+                                isAdmin = uiState.isAdmin,
                                 onAmarStudy = {},
                                 onYouTube = { viewModel.switchToYouTubePlayer(exoPlayer.currentPosition) }
                             )
@@ -745,6 +758,7 @@ fun VideoPlayerScreen(
                             screenCaptureProtectedLabel = strings.screenCaptureProtected
                         )
 
+                        LessonPlaylist(uiState, viewModel::openPlaylistLesson)
                         uiState.nextLesson?.let { next ->
                             NextClassActionCard(
                                 nextTitle = next.title,
@@ -929,7 +943,7 @@ internal fun VideoPlayerMetadataBadges(
         ) {
             Text(
                 text = when {
-                    isUsingYouTubeEmbed -> "Official Embed"
+                    isUsingYouTubeEmbed -> "Server 2"
                     EncryptedChunkDataSource.isOfflineUri(media?.streamUrl) -> "Offline Encrypted"
                     media?.isSamplePreview == true -> "Sample Preview"
                     media?.isHls == true -> "HLS Adaptive"
@@ -985,9 +999,11 @@ internal fun VideoPlayerMetadataBadges(
     }
 }
 
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlaybackServerChoices(
     youtubeSelected: Boolean,
+    isAdmin: Boolean,
     onAmarStudy: () -> Unit,
     onYouTube: () -> Unit
 ) {
@@ -1000,18 +1016,41 @@ private fun PlaybackServerChoices(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterChip(
-                selected = !youtubeSelected,
-                onClick = onAmarStudy,
-                label = { Text("Server 1 · AmarStudy") },
-                modifier = Modifier.weight(1f)
-            )
-            FilterChip(
-                selected = youtubeSelected,
-                onClick = onYouTube,
-                label = { Text("Server 2 · YouTube") },
-                modifier = Modifier.weight(1f)
-            )
+            for ((index, source) in listOf("AmarStudy", "YouTube").withIndex()) {
+                val chip: @Composable () -> Unit = {
+                    FilterChip(
+                        selected = youtubeSelected == (index == 1),
+                        onClick = if (index == 0) onAmarStudy else onYouTube,
+                        label = { Text("Server ${index + 1}") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Box(Modifier.weight(1f)) {
+                    if (isAdmin) TooltipBox(
+                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                        tooltip = { PlainTooltip { Text(source) } },
+                        state = rememberTooltipState(),
+                        content = chip
+                    ) else chip()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LessonPlaylist(uiState: VideoPlayerUiState, onSelect: (NextLessonRef) -> Unit) {
+    if (uiState.playlist.size < 2) return
+    Text("Playlist", style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+        uiState.playlist.forEachIndexed { index, item ->
+            TextButton(
+                onClick = { onSelect(item) },
+                enabled = item.id != uiState.playingLessonId,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("${index + 1}. ${item.title.orEmpty()}", Modifier.fillMaxWidth(), maxLines = 2)
+            }
         }
     }
 }

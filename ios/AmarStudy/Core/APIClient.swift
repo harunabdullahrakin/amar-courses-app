@@ -341,13 +341,14 @@ final class APIClient {
         let req = buildRequest(path: "api/lessons/\(lessonId)", attachAuth: true)
         let dto: LessonDetailResponseDTO = try await perform(req)
         let topLevelNext = dto.nextLesson?.toDomain(fallbackCourseId: courseId)
-        guard let lesson = dto.lesson?.toDomain(
+        guard var lesson = dto.lesson?.toDomain(
             fallbackChapterId: chapterId,
             fallbackCourseId: courseId,
             nextLessonOverride: topLevelNext
         ) else {
             throw APIError.invalidResponse("Lesson details unavailable.")
         }
+        lesson.playlist = dto.playlist?.compactMap { $0.toDomain(fallbackCourseId: courseId) }
         return (lesson, dto.isBookmarked?.value ?? false)
     }
 

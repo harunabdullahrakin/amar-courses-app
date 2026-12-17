@@ -275,13 +275,13 @@ private fun PlayerTransportPlayPauseButton(
                 color = Color.White,
                 trackColor = Color.White.copy(alpha = 0.22f),
                 strokeWidth = 3.dp,
-                modifier = Modifier.size(80.dp)
+                modifier = Modifier.size(58.dp)
             )
         } else {
             Surface(
                 shape = CircleShape,
                 color = Color.White.copy(alpha = 0.14f),
-                modifier = Modifier.size(76.dp)
+                modifier = Modifier.size(54.dp)
             ) {}
         }
 
@@ -320,7 +320,7 @@ private fun PlayerTransportPlayPauseButton(
                 Icon(
                     imageVector = icon,
                     contentDescription = contentDesc,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(27.dp)
                 )
             }
         }
