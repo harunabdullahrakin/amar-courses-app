@@ -51,7 +51,7 @@ final class KeychainStorage {
 final class LocalPersistenceStore {
     static let shared = LocalPersistenceStore()
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
     private let lessonBookmarksKey = "amarstudy_synced_lesson_bookmarks_v1"
     private let courseBookmarksKey = "amarstudy_saved_courses_v1"
     private let watchProgressKey = "amarstudy_watch_progress_v1"
@@ -59,7 +59,9 @@ final class LocalPersistenceStore {
     private let themeModeKey = "amarstudy_theme_mode_v1"
     private let languageKey = "amarstudy_language_v1"
 
-    private init() {}
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
 
     // MARK: - Catalog Structure Cache
     func loadCatalogStructure() -> CatalogStructure? {

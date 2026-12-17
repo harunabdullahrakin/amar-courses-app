@@ -123,8 +123,10 @@ final class AmarStudyTests: XCTestCase {
         XCTAssertEqual(structure.courses(forProviderSlug: CatalogStructure.unassignedProviderSlug).map(\.id), [999])
 
         // Offline cache round-trip restores offline snapshot cleanly
-        let store = LocalPersistenceStore()
-        store.clearCatalogStructure()
+        let suite = "AmarStudyTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LocalPersistenceStore(defaults: defaults)
         store.saveCatalogStructure(structure)
         let cached = store.loadCatalogStructure()
         XCTAssertNotNil(cached)
