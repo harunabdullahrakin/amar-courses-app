@@ -2,6 +2,9 @@ package com.example.core.ai
 
 import android.graphics.Bitmap
 import android.util.Base64
+import com.example.data.model.TutorAttachmentDto
+import com.example.data.model.TutorChatRequestDto
+import com.example.data.model.TutorHistoryDto
 import com.example.data.remote.AmarCoursesApiService
 import com.example.feature.aitutor.StructuredTutorAnswer
 import com.example.feature.aitutor.TutorPromptMode
@@ -37,13 +40,8 @@ class GeminiTutorService @Inject constructor(private val api: AmarCoursesApiServ
             if (mode != TutorPromptMode.AUTO) append("Requested response mode: ").append(mode.name).append('\n')
             append(promptText)
         }
-        val request = mutableMapOf<String, Any>(
-            "prompt" to prompt,
-            "history" to history.takeLast(12).map { mapOf("role" to it.role, "text" to it.text) }
-        )
-        if (attachedVideo != null) {
-            request["attachment"] = mapOf("mime_type" to attachedVideo.mimeType,
-                "data" to Base64.encodeToString(attachedVideo.bytes, Base64.NO_WRAP))
+        val attachment = if (attachedVideo != null) {
+            TutorAttachmentDto(attachedVideo.mimeType, Base64.encodeToString(attachedVideo.bytes, Base64.NO_WRAP))
         } else if (attachedImage != null) {
             val jpeg = withContext(Dispatchers.Default) {
                 ByteArrayOutputStream().use { bytes ->
@@ -52,8 +50,11 @@ class GeminiTutorService @Inject constructor(private val api: AmarCoursesApiServ
                 }
             }
             require(jpeg.size <= 8 * 1024 * 1024) { "Choose a smaller image." }
-            request["attachment"] = mapOf("mime_type" to "image/jpeg", "data" to Base64.encodeToString(jpeg, Base64.NO_WRAP))
+            TutorAttachmentDto("image/jpeg", Base64.encodeToString(jpeg, Base64.NO_WRAP))
+        } else {
+            null
         }
+        val request = TutorChatRequestDto(prompt, history.takeLast(12).map { TutorHistoryDto(it.role, it.text) }, attachment)
         onStageUpdate("Waiting for Amar Tutor")
         val response = api.askTutor(request)
         if (!response.isSuccessful) {

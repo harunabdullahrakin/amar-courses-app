@@ -6,6 +6,9 @@ import com.example.core.network.ApiConstants
 import com.example.core.network.FlexBooleanAdapter
 import com.example.core.network.MediaAuthHeaderStore
 import com.example.data.local.LocalWatchProgressStore
+import com.example.data.model.TutorAttachmentDto
+import com.example.data.model.TutorChatRequestDto
+import com.example.data.model.TutorHistoryDto
 import com.example.data.remote.AmarCoursesApiService
 import com.example.data.repository.AuthorizedPlaybackRepositoryImpl
 import com.example.data.repository.CourseRepositoryImpl
@@ -93,6 +96,28 @@ class ApiDtosAndRetrofitTest {
             .build()
 
         return Triple(retrofit.create(AmarCoursesApiService::class.java), moshi, recorded)
+    }
+
+    @Test
+    fun tutorChatSerializesTypedBodyThroughRetrofit() = runTest {
+        val (api, moshi, requests) = buildTestHarness {
+            StubHttpResponse(200, """{"answer":{"summary":"Fixture answer"}}""")
+        }
+        val history = listOf(TutorHistoryDto("user", "Earlier question"))
+        for (attachment in listOf(null, TutorAttachmentDto("image/jpeg", "aW1hZ2U="), TutorAttachmentDto("video/mp4", "dmlkZW8="))) {
+            val response = api.askTutor(TutorChatRequestDto("Question", history, attachment))
+            assertTrue(response.isSuccessful)
+            response.body()?.close()
+        }
+        val json = moshi.adapter(Any::class.java)
+        assertEquals(3, requests.size)
+        requests.forEach { assertEquals("/api/tutor/chat", it.path) }
+        assertEquals(mapOf("prompt" to "Question", "history" to listOf(mapOf("role" to "user", "text" to "Earlier question"))),
+            json.fromJson(requests[0].body))
+        assertEquals(mapOf("mime_type" to "image/jpeg", "data" to "aW1hZ2U="),
+            (json.fromJson(requests[1].body) as Map<*, *>)["attachment"])
+        assertEquals(mapOf("mime_type" to "video/mp4", "data" to "dmlkZW8="),
+            (json.fromJson(requests[2].body) as Map<*, *>)["attachment"])
     }
 
     @Test

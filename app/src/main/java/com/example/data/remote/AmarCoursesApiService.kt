@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.data.model.TutorChatRequestDto
 import com.example.data.model.BookmarkLessonRequestDto
 import com.example.data.model.BookmarkMutationResponseDto
 import com.example.data.model.BookmarksResponseDto
@@ -116,7 +117,7 @@ interface AmarCoursesApiService {
     ): Response<LessonMaterialsResponseDto>
 
     @POST("api/tutor/chat")
-    suspend fun askTutor(@Body payload: Map<String, Any>): Response<okhttp3.ResponseBody>
+    suspend fun askTutor(@Body payload: TutorChatRequestDto): Response<okhttp3.ResponseBody>
 
     @GET("api/lessons/{lessonId}/youtube")
     suspend fun getYouTubePlayback(@Path("lessonId") lessonId: Long): Response<YouTubePlaybackDto>

@@ -25,6 +25,19 @@ import java.time.Instant
 import java.util.Locale
 
 @JsonClass(generateAdapter = true)
+data class TutorChatRequestDto(
+    val prompt: String,
+    val history: List<TutorHistoryDto>,
+    val attachment: TutorAttachmentDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class TutorHistoryDto(val role: String, val text: String)
+
+@JsonClass(generateAdapter = true)
+data class TutorAttachmentDto(@Json(name = "mime_type") val mimeType: String, val data: String)
+
+@JsonClass(generateAdapter = true)
 data class GoogleAuthRequestDto(
     @Json(name = "id_token") val idToken: String
 )
