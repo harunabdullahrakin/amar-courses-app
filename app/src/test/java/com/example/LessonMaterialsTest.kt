@@ -99,10 +99,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
+import okhttp3.Dispatcher
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -136,6 +139,34 @@ class LessonMaterialsTest {
         Dispatchers.resetMain()
     }
 
+    private fun awaitCondition(
+        timeoutMs: Long = 5_000L,
+        condition: () -> Boolean
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            testDispatcher.scheduler.advanceUntilIdle()
+            if (condition() || System.currentTimeMillis() >= deadline) break
+            Thread.sleep(10)
+        }
+        testDispatcher.scheduler.advanceUntilIdle()
+    }
+
+    private fun directOkHttpDispatcher(): Dispatcher = Dispatcher(
+        object : AbstractExecutorService() {
+            @Volatile private var shutdown = false
+            override fun shutdown() { shutdown = true }
+            override fun shutdownNow(): List<Runnable> {
+                shutdown = true
+                return emptyList()
+            }
+            override fun isShutdown(): Boolean = shutdown
+            override fun isTerminated(): Boolean = shutdown
+            override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = true
+            override fun execute(command: Runnable) = command.run()
+        }
+    )
+
     private fun buildApiAndRepo(
         tokenProvider: () -> String? = { "worker-session-token-123" },
         allowedHost: String = ApiConstants.WORKER_HOST,
@@ -149,6 +180,7 @@ class LessonMaterialsTest {
             requireHttps = workerBaseUrl.startsWith("https://", ignoreCase = true)
         )
         val okHttp = OkHttpClient.Builder()
+            .dispatcher(directOkHttpDispatcher())
             .addInterceptor(authInterceptor)
             .addInterceptor(Interceptor { chain ->
                 val req = chain.request()
@@ -257,7 +289,7 @@ class LessonMaterialsTest {
     }
 
     @Test
-    fun studentCanDownloadAndOpenLectureSheet_preservesExtension_andNeverSeesYouTubeLinks() = runTest {
+    fun studentCanDownloadAndOpenLectureSheet_preservesExtension_andNeverSeesYouTubeLinks() = runTest(testDispatcher) {
         val attemptCounter = AtomicInteger(0)
         val (repo, capturedHeaders) = buildApiAndRepo(tokenProvider = { "student-bearer-xyz" }) { request ->
             when (request.url.encodedPath) {
@@ -429,7 +461,7 @@ class LessonMaterialsTest {
     }
 
     @Test
-    fun accountSwitchAndLogout_clearsCachedLectureSheets_andAdminMaterialState() = runTest {
+    fun accountSwitchAndLogout_clearsCachedLectureSheets_andAdminMaterialState() = runTest(testDispatcher) {
         val (repo, _) = buildApiAndRepo { request ->
             when (request.url.encodedPath) {
                 "/api/lessons/90003/materials" -> jsonResponse(
@@ -466,18 +498,29 @@ class LessonMaterialsTest {
         val vm = createCurriculumViewModel(userFlow = userFlow, materialsRepository = repo, opener = RecordingSheetOpener())
 
         vm.loadLessonDetail(lessonId = 90003L, courseId = 90001L, chapterId = 90010L)
-        advanceUntilIdle()
+        awaitCondition {
+            !vm.lessonMaterialsState.value.isLoading &&
+                vm.lessonMaterialsState.value.documents.isNotEmpty() &&
+                vm.lessonMaterialsState.value.youtubeLinks.isNotEmpty()
+        }
         assertEquals(listOf("https://www.youtube.com/watch?v=adminSecret"), vm.lessonMaterialsState.value.youtubeLinks)
 
         val doc = vm.lessonMaterialsState.value.documents.first()
         vm.openOrDownloadLectureSheet(doc) { _, _, _, _ -> }
-        advanceUntilIdle()
+        awaitCondition {
+            vm.sheetDownloads.value["90003:doc_admin"]?.phase == SheetDownloadPhase.READY
+        }
         val cachedFile = File(vm.sheetDownloads.value["90003:doc_admin"]!!.localFilePath!!)
         assertTrue(cachedFile.exists())
 
         // Switch account to non-admin student -> old YouTube links and cached files must disappear
         userFlow.value = User(id = "student-2", name = "Student 2", email = "s2@example.com", role = "student")
-        advanceUntilIdle()
+        awaitCondition {
+            !cachedFile.exists() &&
+                vm.sheetDownloads.value.isEmpty() &&
+                vm.lessonMaterialsState.value.youtubeLinks.isEmpty() &&
+                !vm.lessonMaterialsState.value.isAdmin
+        }
         assertFalse("Cached file from previous account must be removed on account switch", cachedFile.exists())
         assertTrue(vm.sheetDownloads.value.isEmpty())
         assertTrue(vm.lessonMaterialsState.value.youtubeLinks.isEmpty())
@@ -490,7 +533,11 @@ class LessonMaterialsTest {
         assertFalse(repo.sheetDownloads.value.isEmpty())
 
         userFlow.value = null
-        advanceUntilIdle()
+        awaitCondition {
+            !File(redownloaded.filePath).exists() &&
+                repo.sheetDownloads.value.isEmpty() &&
+                vm.sheetDownloads.value.isEmpty()
+        }
         assertFalse("Cached file must be deleted on sign-out", File(redownloaded.filePath).exists())
         assertTrue(repo.sheetDownloads.value.isEmpty())
         assertTrue(vm.sheetDownloads.value.isEmpty())
@@ -777,7 +824,12 @@ class LessonMaterialsTest {
         val fakeBookmarks = SyncedLessonBookmarkRepositoryImpl(
             apiService = Retrofit.Builder()
                 .baseUrl(ApiConstants.BASE_URL)
-                .client(OkHttpClient.Builder().addInterceptor { jsonResponse(it.request(), 200, """{"success":true,"bookmarks":[]}""") }.build())
+                .client(
+                    OkHttpClient.Builder()
+                        .dispatcher(directOkHttpDispatcher())
+                        .addInterceptor { jsonResponse(it.request(), 200, """{"success":true,"bookmarks":[]}""") }
+                        .build()
+                )
                 .addConverterFactory(MoshiConverterFactory.create(moshi))
                 .build()
                 .create(AmarCoursesApiService::class.java),

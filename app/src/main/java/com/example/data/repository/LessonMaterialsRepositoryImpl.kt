@@ -113,7 +113,7 @@ class WorkerLessonMaterialsRepository internal constructor(
     override suspend fun setActiveAccount(userId: String?) {
         val normalized = userId?.trim()?.takeIf { it.isNotEmpty() }
         accountLock.withLock {
-            if (activeUserId != normalized) {
+            if (activeUserId != normalized || normalized == null) {
                 val previous = activeUserId
                 cancelActiveDownloadsLocked()
                 _sheetDownloads.value = emptyMap()
@@ -291,7 +291,8 @@ class WorkerLessonMaterialsRepository internal constructor(
                             503 -> DEFAULT_OUTAGE_MESSAGE
                             else -> "Download failed (HTTP ${response.code})."
                         }
-                        updateDownloadState(
+                        updateDownloadStateForAccount(
+                            accountScopeSnapshot,
                             SheetDownloadState(
                                 key = stateKey,
                                 lessonId = document.lessonId,
@@ -306,7 +307,8 @@ class WorkerLessonMaterialsRepository internal constructor(
                     val body = response.body
                         ?: run {
                             val msg = "Downloaded file was empty."
-                            updateDownloadState(
+                            updateDownloadStateForAccount(
+                                accountScopeSnapshot,
                                 SheetDownloadState(
                                     key = stateKey,
                                     lessonId = document.lessonId,
@@ -368,7 +370,8 @@ class WorkerLessonMaterialsRepository internal constructor(
                                 downloadedBytes += read
                                 if (downloadedBytes - lastEmittedBytes >= PROGRESS_EMIT_STEP_BYTES) {
                                     lastEmittedBytes = downloadedBytes
-                                    updateDownloadState(
+                                    updateDownloadStateForAccount(
+                                        accountScopeSnapshot,
                                         SheetDownloadState(
                                             key = stateKey,
                                             lessonId = document.lessonId,
@@ -384,33 +387,35 @@ class WorkerLessonMaterialsRepository internal constructor(
                         }
                     }
 
-                    if (!currentCoroutineContext().isActive ||
-                        (activeUserId ?: ANONYMOUS_SCOPE) != accountScopeSnapshot
-                    ) {
-                        partFile.delete()
-                        throw CancellationException("Account changed during lecture sheet download.")
-                    }
+                    accountLock.withLock {
+                        if (!currentCoroutineContext().isActive ||
+                            !isSameAccountScope(accountScopeSnapshot)
+                        ) {
+                            partFile.delete()
+                            throw CancellationException("Account changed during lecture sheet download.")
+                        }
 
-                    if (finalFile.exists()) {
-                        finalFile.delete()
-                    }
-                    if (!partFile.renameTo(finalFile)) {
-                        partFile.copyTo(finalFile, overwrite = true)
-                        partFile.delete()
-                    }
+                        if (finalFile.exists()) {
+                            finalFile.delete()
+                        }
+                        if (!partFile.renameTo(finalFile)) {
+                            partFile.copyTo(finalFile, overwrite = true)
+                            partFile.delete()
+                        }
 
-                    updateDownloadState(
-                        SheetDownloadState(
-                            key = stateKey,
-                            lessonId = document.lessonId,
-                            documentId = document.id,
-                            phase = SheetDownloadPhase.READY,
-                            downloadedBytes = downloadedBytes,
-                            totalBytes = totalBytes ?: downloadedBytes,
-                            localFilePath = finalFile.absolutePath,
-                            resolvedMimeType = resolvedMime
+                        updateDownloadState(
+                            SheetDownloadState(
+                                key = stateKey,
+                                lessonId = document.lessonId,
+                                documentId = document.id,
+                                phase = SheetDownloadPhase.READY,
+                                downloadedBytes = downloadedBytes,
+                                totalBytes = totalBytes ?: downloadedBytes,
+                                localFilePath = finalFile.absolutePath,
+                                resolvedMimeType = resolvedMime
+                            )
                         )
-                    )
+                    }
 
                     Result.success(
                         DownloadedSheetFile(
@@ -428,7 +433,8 @@ class WorkerLessonMaterialsRepository internal constructor(
                 tempPartFile?.delete()
                 val msg = e.localizedMessage?.takeIf { it.isNotBlank() }
                     ?: "Failed to download lecture sheet. Tap Retry."
-                updateDownloadState(
+                updateDownloadStateForAccount(
+                    accountScopeSnapshot,
                     SheetDownloadState(
                         key = stateKey,
                         lessonId = document.lessonId,
@@ -443,6 +449,18 @@ class WorkerLessonMaterialsRepository internal constructor(
                     activeDownloadJobs.remove(stateKey, currentJob)
                 }
             }
+        }
+    }
+
+    private fun isSameAccountScope(accountScopeSnapshot: String): Boolean =
+        (activeUserId ?: ANONYMOUS_SCOPE) == accountScopeSnapshot
+
+    private fun updateDownloadStateForAccount(
+        accountScopeSnapshot: String,
+        state: SheetDownloadState
+    ) {
+        if (isSameAccountScope(accountScopeSnapshot)) {
+            updateDownloadState(state)
         }
     }
 

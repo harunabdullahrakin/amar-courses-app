@@ -193,6 +193,7 @@ class CurriculumBrowserViewModel @Inject constructor(
     private var initializedAccountTracking = false
     private var trackedAccountId: String? = null
     private var materialsFetchJob: Job? = null
+    private var sheetDownloadJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -213,6 +214,7 @@ class CurriculumBrowserViewModel @Inject constructor(
                 } else if (trackedAccountId != nextAccountId) {
                     trackedAccountId = nextAccountId
                     materialsFetchJob?.cancel()
+                    sheetDownloadJob?.cancel()
                     lessonMaterialsRepository.setActiveAccount(nextAccountId)
                     _lessonMaterialsState.value = LessonMaterialsUiState(isAdmin = isAdminNow)
                 } else {
@@ -517,7 +519,7 @@ class CurriculumBrowserViewModel @Inject constructor(
     fun loadLessonMaterials(lessonId: Long) {
         materialsFetchJob?.cancel()
         materialsFetchJob = viewModelScope.launch {
-            val activeUser = latestUser.value ?: authRepository.currentUser.firstOrNull()
+            val activeUser = authRepository.currentUser.firstOrNull()
             val isAdmin = activeUser?.isAdmin == true
             val requestAccountId = activeUser?.id?.trim()?.takeIf { it.isNotEmpty() }
             lessonMaterialsRepository.setActiveAccount(requestAccountId)
@@ -531,7 +533,7 @@ class CurriculumBrowserViewModel @Inject constructor(
                 isAdminUser = isAdmin
             )
             // Guard against stale response after sign-out or account change.
-            val currentUserAfter = latestUser.value ?: authRepository.currentUser.firstOrNull()
+            val currentUserAfter = authRepository.currentUser.firstOrNull()
             val currentAccountIdAfter = currentUserAfter?.id?.trim()?.takeIf { it.isNotEmpty() }
             if (currentAccountIdAfter != requestAccountId) {
                 _lessonMaterialsState.value = LessonMaterialsUiState(
@@ -573,7 +575,10 @@ class CurriculumBrowserViewModel @Inject constructor(
         document: LessonMaterialDocument,
         onFallbackOpenViewer: (lessonId: Long, title: String, type: String, summary: String) -> Unit
     ) {
-        viewModelScope.launch {
+        sheetDownloadJob?.cancel()
+        sheetDownloadJob = viewModelScope.launch {
+            val startAccountId = (authRepository.currentUser.firstOrNull() ?: latestUser.value)
+                ?.id?.trim()?.takeIf { it.isNotEmpty() }
             _lessonMaterialsState.update { it.copy(openErrorMessage = null) }
             val stateKey = lessonSheetStateKey(document.lessonId, document.id)
             val existing = sheetDownloads.value[stateKey]
@@ -594,6 +599,9 @@ class CurriculumBrowserViewModel @Inject constructor(
 
             lessonMaterialsRepository.downloadLectureSheet(document)
                 .onSuccess { downloaded ->
+                    val currentAccountId = (authRepository.currentUser.firstOrNull() ?: latestUser.value)
+                        ?.id?.trim()?.takeIf { it.isNotEmpty() }
+                    if (currentAccountId != startAccountId) return@onSuccess
                     val localFile = File(downloaded.filePath)
                     val opened = lectureSheetOpener.openDownloadedSheet(
                         file = localFile,
