@@ -91,6 +91,7 @@ class AdminYouTubePlaybackTest {
 
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var tempDir: File
+    private val createdViewModels = mutableListOf<VideoPlayerViewModel>()
 
     @Before
     fun setUp() {
@@ -100,6 +101,8 @@ class AdminYouTubePlaybackTest {
 
     @After
     fun tearDown() {
+        createdViewModels.forEach { it.stopPolling() }
+        createdViewModels.clear()
         tempDir.deleteRecursively()
         Dispatchers.resetMain()
     }
@@ -601,16 +604,29 @@ class AdminYouTubePlaybackTest {
                 userFlow.value = null
             }
         }
+        val stubMediaClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(404)
+                    .message("Not Found")
+                    .body("{}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
         return VideoPlayerViewModel(
             playbackRepository = playbackRepository,
             mediaAuthHeaderStore = headerStore,
-            mediaOkHttpClient = OkHttpClient(),
+            mediaOkHttpClient = stubMediaClient,
             delayProvider = delayProvider,
             clockMs = { 100_000L },
+            proactiveRefreshDelayProvider = { CompletableDeferred<Unit>().await() },
+            uploadStatusDelayProvider = { CompletableDeferred<Unit>().await() },
             authRepository = fakeAuth,
             offlineDownloadManager = null,
             lessonMaterialsRepository = materialsRepository
-        )
+        ).also { createdViewModels += it }
     }
 
     private class ScriptedPlaybackRepository(

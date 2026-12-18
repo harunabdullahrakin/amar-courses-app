@@ -21,6 +21,7 @@ import com.example.domain.usecase.DiscoverCatalogUseCase
 import com.example.feature.player.VideoPlayerViewModel
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -31,6 +32,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -48,6 +50,8 @@ import org.junit.Before
 import org.junit.Test
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OutlineAndPlaybackParityTest {
@@ -91,6 +95,21 @@ class OutlineAndPlaybackParityTest {
             .body(json.toResponseBody("application/json".toMediaType()))
             .build()
 
+    private fun directOkHttpDispatcher(): Dispatcher = Dispatcher(
+        object : AbstractExecutorService() {
+            @Volatile private var shutdown = false
+            override fun shutdown() { shutdown = true }
+            override fun shutdownNow(): List<Runnable> {
+                shutdown = true
+                return emptyList()
+            }
+            override fun isShutdown(): Boolean = shutdown
+            override fun isTerminated(): Boolean = shutdown
+            override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = true
+            override fun execute(command: Runnable) = command.run()
+        }
+    )
+
     private fun buildServices(
         tokenProvider: () -> String? = { "worker-session-token" },
         headerStore: MediaAuthHeaderStore = MediaAuthHeaderStore(),
@@ -98,6 +117,7 @@ class OutlineAndPlaybackParityTest {
     ): Triple<AmarCoursesApiService, LiveCurriculumRepositoryImpl, MutableList<Pair<String, String?>>> {
         val captured = mutableListOf<Pair<String, String?>>()
         val client = OkHttpClient.Builder()
+            .dispatcher(directOkHttpDispatcher())
             .addInterceptor(
                 AuthInterceptor(
                     tokenProvider = tokenProvider,
@@ -493,54 +513,68 @@ class OutlineAndPlaybackParityTest {
             )
         )
 
+        val stubMediaClient = OkHttpClient.Builder()
+            .dispatcher(directOkHttpDispatcher())
+            .addInterceptor(Interceptor { chain ->
+                jsonResponse(chain.request(), 404, "{}")
+            })
+            .build()
+
         val playbackRepo = AuthorizedPlaybackRepositoryImpl(
             apiService = api,
             mediaAuthHeaderStore = headerStore,
             progressDataStore = progressStore,
-            mediaOkHttpClient = OkHttpClient(),
+            mediaOkHttpClient = stubMediaClient,
             moshi = moshi
         )
 
         val playerVm = VideoPlayerViewModel(
             playbackRepository = playbackRepo,
             mediaAuthHeaderStore = headerStore,
-            mediaOkHttpClient = OkHttpClient(),
+            mediaOkHttpClient = stubMediaClient,
             delayProvider = {},
             clockMs = { 50_000L },
+            proactiveRefreshDelayProvider = { CompletableDeferred<Unit>().await() },
+            uploadStatusDelayProvider = { CompletableDeferred<Unit>().await() },
             curriculumRepository = curriculumRepo
         )
 
-        playerVm.loadMedia(801L, 90002L, "Lecture 1", "Udvash 1st Year")
-        awaitCondition {
-            playerVm.uiState.value.media?.lessonId == 801L &&
-                playerVm.uiState.value.nextLesson?.id == 802L
+        try {
+            playerVm.loadMedia(801L, 90002L, "Lecture 1", "Udvash 1st Year")
+            awaitCondition {
+                playerVm.uiState.value.media?.lessonId == 801L &&
+                    playerVm.uiState.value.nextLesson?.id == 802L
+            }
+
+            assertEquals(2, playCallsFor801)
+            assertEquals("https://scholar.zone.id/api/v1/stream/m801", playerVm.uiState.value.media?.streamUrl)
+            assertEquals("local", playerVm.uiState.value.media?.deliverySource)
+            assertEquals(45_000L, playerVm.uiState.value.resumePositionMs)
+            assertNotNull(playerVm.uiState.value.nextLesson)
+            assertEquals(802L, playerVm.uiState.value.nextLesson?.id)
+
+            // Advance playback position and open Next class -> openNextLesson() saves 801 progress (120s) and auto-starts 802
+            playerVm.updatePlaybackSnapshot(
+                isPlaying = true,
+                isBuffering = false,
+                positionMs = 120_000L,
+                durationMs = 300_000L
+            )
+            playerVm.openNextLesson()
+            awaitCondition {
+                playerVm.uiState.value.media?.lessonId == 802L &&
+                    progressMap[801L]?.positionMs == 120_000L &&
+                    captured.any { it.first == "POST /api/progress" }
+            }
+
+            assertEquals(120_000L, progressStore.getSavedPositionMs(801L, null))
+            assertEquals("https://scholar.zone.id/api/v1/stream/m802", playerVm.uiState.value.media?.streamUrl)
+            assertEquals("telegram", playerVm.uiState.value.media?.deliverySource)
+            assertNull(playerVm.uiState.value.nextLesson)
+            assertTrue(captured.any { it.first == "POST /api/progress" })
+        } finally {
+            playerVm.stopPolling()
+            testScheduler.advanceUntilIdle()
         }
-
-        assertEquals(2, playCallsFor801)
-        assertEquals("https://scholar.zone.id/api/v1/stream/m801", playerVm.uiState.value.media?.streamUrl)
-        assertEquals("local", playerVm.uiState.value.media?.deliverySource)
-        assertEquals(45_000L, playerVm.uiState.value.resumePositionMs)
-        assertNotNull(playerVm.uiState.value.nextLesson)
-        assertEquals(802L, playerVm.uiState.value.nextLesson?.id)
-
-        // Advance playback position and open Next class -> openNextLesson() saves 801 progress (120s) and auto-starts 802
-        playerVm.updatePlaybackSnapshot(
-            isPlaying = true,
-            isBuffering = false,
-            positionMs = 120_000L,
-            durationMs = 300_000L
-        )
-        playerVm.openNextLesson()
-        awaitCondition {
-            playerVm.uiState.value.media?.lessonId == 802L &&
-                progressMap[801L]?.positionMs == 120_000L &&
-                captured.any { it.first == "POST /api/progress" }
-        }
-
-        assertEquals(120_000L, progressStore.getSavedPositionMs(801L, null))
-        assertEquals("https://scholar.zone.id/api/v1/stream/m802", playerVm.uiState.value.media?.streamUrl)
-        assertEquals("telegram", playerVm.uiState.value.media?.deliverySource)
-        assertNull(playerVm.uiState.value.nextLesson)
-        assertTrue(captured.any { it.first == "POST /api/progress" })
     }
 }
