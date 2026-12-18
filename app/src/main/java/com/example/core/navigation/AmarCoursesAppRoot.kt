@@ -86,6 +86,7 @@ import com.example.feature.mcq.McqPracticeScreen
 import com.example.feature.mycourses.MyCoursesScreen
 import com.example.feature.player.VideoPlayerScreen
 import com.example.feature.profile.ProfileScreen
+import com.example.feature.widget.StudyWidgetLaunchRequest
 import kotlinx.coroutines.flow.SharedFlow
 
 private data class TopLevelTab(
@@ -100,6 +101,8 @@ private data class TopLevelTab(
 fun AmarCoursesAppRoot(
     language: AppLanguage,
     sessionEvents: SharedFlow<SessionEvent>,
+    pendingWidgetRequest: StudyWidgetLaunchRequest? = null,
+    onConsumeWidgetRequest: (Long) -> Unit = {},
     navController: NavHostController = rememberNavController()
 ) {
     val strings = LocalAppStrings.current
@@ -172,6 +175,71 @@ fun AmarCoursesAppRoot(
                         launchSingleTop = true
                     }
                 }
+            }
+        }
+    }
+
+    // Consume Study Widget deep links once navigation moves past SplashRoute (and LoginRoute for lesson/subject targets).
+    LaunchedEffect(pendingWidgetRequest, currentDestination) {
+        val request = pendingWidgetRequest ?: return@LaunchedEffect
+        val dest = currentDestination ?: return@LaunchedEffect
+        if (dest.hasRoute(SplashRoute::class)) return@LaunchedEffect
+
+        when (request) {
+            is StudyWidgetLaunchRequest.Login -> {
+                if (!dest.hasRoute(LoginRoute::class)) {
+                    navController.navigate(LoginRoute(sessionExpired = false)) {
+                        launchSingleTop = true
+                    }
+                }
+                onConsumeWidgetRequest(request.requestId)
+            }
+            is StudyWidgetLaunchRequest.Home -> {
+                if (dest.hasRoute(LoginRoute::class)) return@LaunchedEffect
+                if (!dest.hasRoute(HomeRoute::class)) {
+                    navController.navigate(HomeRoute) {
+                        popUpTo<HomeRoute> { inclusive = false }
+                        launchSingleTop = true
+                    }
+                }
+                onConsumeWidgetRequest(request.requestId)
+            }
+            is StudyWidgetLaunchRequest.Subject -> {
+                if (dest.hasRoute(LoginRoute::class)) return@LaunchedEffect
+                if (request.courseId > 0L) {
+                    navController.navigate(
+                        SubjectDetailsRoute(
+                            courseId = request.courseId,
+                            subjectId = request.subjectId,
+                            subjectTitle = request.subjectTitle,
+                            courseTitle = request.courseTitle
+                        )
+                    ) {
+                        launchSingleTop = true
+                    }
+                } else {
+                    navController.navigate(HomeRoute) { launchSingleTop = true }
+                }
+                onConsumeWidgetRequest(request.requestId)
+            }
+            is StudyWidgetLaunchRequest.Player -> {
+                if (dest.hasRoute(LoginRoute::class)) return@LaunchedEffect
+                if (dest.hasRoute(VideoPlayerRoute::class)) {
+                    navController.popBackStack()
+                }
+                navController.navigate(
+                    VideoPlayerRoute(
+                        lessonId = request.lessonId,
+                        courseId = request.courseId,
+                        lessonTitle = request.lessonTitle,
+                        courseTitle = request.courseTitle,
+                        previewKey = null,
+                        offlineOnly = false
+                    )
+                ) {
+                    launchSingleTop = true
+                }
+                onConsumeWidgetRequest(request.requestId)
             }
         }
     }
@@ -396,12 +464,6 @@ private fun AmarCoursesNavHost(
             LoginScreen(
                 sessionExpired = args.sessionExpired,
                 onLoginSuccess = {
-                    navController.navigate(HomeRoute) {
-                        popUpTo(0) { inclusive = true }
-                        launchSingleTop = true
-                    }
-                },
-                onBrowsePublicCourses = {
                     navController.navigate(HomeRoute) {
                         popUpTo(0) { inclusive = true }
                         launchSingleTop = true

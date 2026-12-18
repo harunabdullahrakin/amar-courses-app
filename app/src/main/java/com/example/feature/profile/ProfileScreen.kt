@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -71,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -93,6 +95,8 @@ import com.example.domain.model.AppThemeMode
 import com.example.feature.settings.AboutAmarStudyDialog
 import com.example.feature.settings.LanguageSelectorDialog
 import com.example.feature.settings.ThemeSelectorDialog
+import com.example.feature.widget.PinWidgetOutcome
+import com.example.feature.widget.StudyWidgetPinner
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -132,6 +136,23 @@ fun ProfileScreen(
     var showAboutDialog by remember { mutableStateOf(false) }
     var showAvatarPicker by remember { mutableStateOf(false) }
     var showBugReport by remember { mutableStateOf(false) }
+    var showWidgetGuideDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val widgetPinScope = rememberCoroutineScope()
+    if (showWidgetGuideDialog) {
+        AlertDialog(
+            onDismissRequest = { showWidgetGuideDialog = false },
+            title = { Text("Add AmarStudy Widget") },
+            text = {
+                Text("Long-press an empty space on your home screen, open Widgets, and drag Quick Study Resume. You can place separate widgets for each subject.")
+            },
+            confirmButton = {
+                TextButton(onClick = { showWidgetGuideDialog = false }) {
+                    Text("Got it")
+                }
+            }
+        )
+    }
     if (showBugReport) {
         BugReportDialog(
             send = viewModel::submitBugReport,
@@ -631,13 +652,33 @@ fun ProfileScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    ProfileSettingRow(
-                        icon = Icons.Rounded.DownloadForOffline,
-                        title = if (isBangla) "অফলাইন ডাউনলোড" else "Offline Downloads",
-                        value = if (isBangla) "সংরক্ষিত ক্লাস ও ওয়াই-ফাই সেটিংস" else "Manage encrypted lessons & Wi-Fi settings",
-                        onClick = onOpenDownloads,
-                        modifier = Modifier.testTag("profile_downloads_row")
-                    )
+                    Column {
+                        ProfileSettingRow(
+                            icon = Icons.Rounded.DownloadForOffline,
+                            title = if (isBangla) "অফলাইন ডাউনলোড" else "Offline Downloads",
+                            value = if (isBangla) "সংরক্ষিত ক্লাস ও ওয়াই-ফাই সেটিংস" else "Manage encrypted lessons & Wi-Fi settings",
+                            onClick = onOpenDownloads,
+                            modifier = Modifier.testTag("profile_downloads_row")
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        )
+                        ProfileSettingRow(
+                            icon = Icons.AutoMirrored.Rounded.AddToHomeScreen,
+                            title = if (isBangla) "হোম স্ক্রিন উইজেট" else "Home Screen Widget",
+                            value = if (isBangla) "সাবজেক্ট বা সাম্প্রতিক ক্লাস পিন করুন" else "Pin quick resume & next lesson per subject",
+                            onClick = {
+                                widgetPinScope.launch {
+                                    val outcome = StudyWidgetPinner.pinQuickResumeWidget(context)
+                                    if (outcome == PinWidgetOutcome.UNSUPPORTED) {
+                                        showWidgetGuideDialog = true
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("profile_pin_widget_row")
+                        )
+                    }
                 }
             }
         }

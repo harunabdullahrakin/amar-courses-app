@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,6 +21,8 @@ import com.example.core.update.ForceUpdateHost
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
 import com.example.domain.repository.UserPreferencesRepository
+import com.example.feature.widget.StudyWidgetLaunchRequest
+import com.example.feature.widget.WidgetLaunchCoordinator
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharedFlow
@@ -32,7 +35,8 @@ import javax.inject.Inject
 class MainViewModel @Inject constructor(
     preferencesRepository: UserPreferencesRepository,
     sessionManager: SessionManager,
-    private val appUpdateManager: AppUpdateManager
+    private val appUpdateManager: AppUpdateManager,
+    private val widgetLaunchCoordinator: WidgetLaunchCoordinator
 ) : ViewModel() {
 
     val themeMode: StateFlow<AppThemeMode> = preferencesRepository.themeMode
@@ -44,6 +48,7 @@ class MainViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppLanguage.ENGLISH)
 
     val sessionEvents: SharedFlow<SessionEvent> = sessionManager.sessionEvents
+    val pendingWidgetRequest: StateFlow<StudyWidgetLaunchRequest?> = widgetLaunchCoordinator.pendingRequest
 
     val updateState: StateFlow<AppUpdateState> = appUpdateManager.state
     val showUpdateDialog: StateFlow<Boolean> = appUpdateManager.showUpdateDialog
@@ -55,6 +60,8 @@ class MainViewModel @Inject constructor(
     fun onAppResumed() = appUpdateManager.onReturnFromSettings()
     fun installDownloadedUpdate() = appUpdateManager.retriggerInstall()
     fun openReleasePage(url: String) = appUpdateManager.openReleasePage(url)
+    fun handleIntent(intent: Intent?) = widgetLaunchCoordinator.handleIntent(intent)
+    fun consumeWidgetRequest(requestId: Long) = widgetLaunchCoordinator.markHandled(requestId)
 }
 
 @AndroidEntryPoint
@@ -66,6 +73,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
         enableEdgeToEdge()
+        mainViewModel.handleIntent(intent)
         mainViewModel.checkForUpdates()
         setContent {
             val themeMode by mainViewModel.themeMode.collectAsStateWithLifecycle()
@@ -73,6 +81,7 @@ class MainActivity : ComponentActivity() {
             val language by mainViewModel.language.collectAsStateWithLifecycle()
             val updateState by mainViewModel.updateState.collectAsStateWithLifecycle()
             val showUpdateDialog by mainViewModel.showUpdateDialog.collectAsStateWithLifecycle()
+            val pendingWidgetRequest by mainViewModel.pendingWidgetRequest.collectAsStateWithLifecycle()
 
             AmarCoursesTheme(
                 themeMode = themeMode,
@@ -81,7 +90,9 @@ class MainActivity : ComponentActivity() {
             ) {
                 AmarCoursesAppRoot(
                     language = language,
-                    sessionEvents = mainViewModel.sessionEvents
+                    sessionEvents = mainViewModel.sessionEvents,
+                    pendingWidgetRequest = pendingWidgetRequest,
+                    onConsumeWidgetRequest = mainViewModel::consumeWidgetRequest
                 )
                 if (showUpdateDialog) ForceUpdateHost(
                     updateState = updateState,
@@ -93,6 +104,12 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        mainViewModel.handleIntent(intent)
     }
 
     override fun onResume() {

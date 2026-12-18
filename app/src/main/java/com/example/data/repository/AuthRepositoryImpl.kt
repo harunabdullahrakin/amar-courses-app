@@ -17,6 +17,7 @@ import com.example.domain.model.User
 import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.LessonBookmarkRepository
 import com.example.domain.repository.LessonMaterialsRepository
+import com.example.feature.widget.StudyWidgetSyncController
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -32,7 +33,8 @@ class AuthRepositoryImpl @Inject constructor(
     private val lessonBookmarkRepository: LessonBookmarkRepository,
     private val offlineDownloadManager: OfflineDownloadManager,
     private val offlineNetworkStatus: OfflineNetworkStatusProvider,
-    private val lessonMaterialsRepository: LessonMaterialsRepository
+    private val lessonMaterialsRepository: LessonMaterialsRepository,
+    private val studyWidgetSync: StudyWidgetSyncController? = null
 ) : AuthRepository {
 
     override val currentUser: Flow<User?> = sessionManager.currentUserFlow
@@ -42,6 +44,7 @@ class AuthRepositoryImpl @Inject constructor(
         val session = sessionManager.loadSession() ?: run {
             offlineDownloadManager.setActiveAccount(null)
             lessonMaterialsRepository.setActiveAccount(null)
+            studyWidgetSync?.store?.setSignedIn(false)
             return false
         }
         if (session.token.isBlank() || DateFormatter.isExpired(session.expiresAt)) {
@@ -49,10 +52,12 @@ class AuthRepositoryImpl @Inject constructor(
             lessonMaterialsRepository.clearAccountData(session.user.id)
             sessionManager.clearSession(session.token)
             offlineDownloadManager.setActiveAccount(null)
+            studyWidgetSync?.onUserSignedOut()
             return false
         }
         offlineDownloadManager.setActiveAccount(session.user.id)
         lessonMaterialsRepository.setActiveAccount(session.user.id)
+        studyWidgetSync?.store?.setSignedIn(true)
         return true
     }
 
@@ -93,11 +98,13 @@ class AuthRepositoryImpl @Inject constructor(
                     offlineDownloadManager.setActiveAccount(user.id)
                     lessonMaterialsRepository.setActiveAccount(user.id)
                     offlineDownloadManager.recheckOnlineGrants()
+                    studyWidgetSync?.onSignedInSessionVerified()
                     AppResult.Success(user)
                 } else {
                     offlineDownloadManager.wipeAccountData(session.user.id)
                     lessonMaterialsRepository.clearAccountData(session.user.id)
                     sessionManager.clearSession(session.token)
+                    studyWidgetSync?.onUserSignedOut()
                     AppResult.Error(
                         message = "Invalid session response from server.",
                         kind = ErrorKind.UNAUTHORIZED
@@ -109,6 +116,7 @@ class AuthRepositoryImpl @Inject constructor(
                     offlineDownloadManager.wipeAccountData(session.user.id)
                     lessonMaterialsRepository.clearAccountData(session.user.id)
                     sessionManager.clearSession(session.token)
+                    studyWidgetSync?.onUserSignedOut()
                 } else {
                     offlineDownloadManager.enforceExpiry()
                 }
@@ -143,11 +151,13 @@ class AuthRepositoryImpl @Inject constructor(
                         if (previousUserId != null && previousUserId != user.id) {
                             offlineDownloadManager.wipeAccountData(previousUserId)
                             lessonMaterialsRepository.clearAccountData(previousUserId)
+                            studyWidgetSync?.onUserSignedOut()
                         }
                         sessionManager.saveSession(session)
                         offlineDownloadManager.setActiveAccount(user.id)
                         lessonMaterialsRepository.setActiveAccount(user.id)
                         offlineDownloadManager.recheckOnlineGrants()
+                        studyWidgetSync?.onSignedInSessionVerified()
                         session
                     }
                 } else {
@@ -215,5 +225,6 @@ class AuthRepositoryImpl @Inject constructor(
         mediaAuthHeaderStore.clear()
         lessonBookmarkRepository.clearLocalCache()
         sessionManager.clearSession()
+        studyWidgetSync?.onUserSignedOut()
     }
 }

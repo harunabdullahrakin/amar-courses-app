@@ -17,6 +17,7 @@ import com.example.domain.repository.PlaybackRepository
 import com.example.domain.usecase.DiscoverCatalogUseCase
 import com.example.domain.usecase.GetCatalogStructureUseCase
 import com.example.domain.usecase.GetEnrolledCoursesUseCase
+import com.example.feature.widget.StudyWidgetSyncController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -68,7 +69,8 @@ class HomeViewModel private constructor(
     private val fetchCachedCatalog: suspend () -> CatalogStructure?,
     private val getEnrolledCoursesUseCase: GetEnrolledCoursesUseCase,
     private val playbackRepository: PlaybackRepository,
-    private val bookmarkRepository: BookmarkRepository
+    private val bookmarkRepository: BookmarkRepository,
+    private val studyWidgetSync: StudyWidgetSyncController? = null
 ) : ViewModel() {
 
     @Inject
@@ -77,14 +79,16 @@ class HomeViewModel private constructor(
         discoverCatalogUseCase: DiscoverCatalogUseCase,
         getEnrolledCoursesUseCase: GetEnrolledCoursesUseCase,
         playbackRepository: PlaybackRepository,
-        bookmarkRepository: BookmarkRepository
+        bookmarkRepository: BookmarkRepository,
+        studyWidgetSync: StudyWidgetSyncController
     ) : this(
         authRepository = authRepository,
         fetchCatalog = { discoverCatalogUseCase() },
         fetchCachedCatalog = { discoverCatalogUseCase.getCached() },
         getEnrolledCoursesUseCase = getEnrolledCoursesUseCase,
         playbackRepository = playbackRepository,
-        bookmarkRepository = bookmarkRepository
+        bookmarkRepository = bookmarkRepository,
+        studyWidgetSync = studyWidgetSync
     )
 
     constructor(
@@ -99,7 +103,8 @@ class HomeViewModel private constructor(
         fetchCachedCatalog = { getCatalogStructureUseCase.getCached() },
         getEnrolledCoursesUseCase = getEnrolledCoursesUseCase,
         playbackRepository = playbackRepository,
-        bookmarkRepository = bookmarkRepository
+        bookmarkRepository = bookmarkRepository,
+        studyWidgetSync = null
     )
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -199,6 +204,7 @@ class HomeViewModel private constructor(
 
             if (continueWatchingResult is AppResult.Success) {
                 remoteContinueWatching.value = continueWatchingResult.data
+                studyWidgetSync?.onRemoteContinueWatchingSynced(continueWatchingResult.data)
             } else if (!hasSession) {
                 remoteContinueWatching.value = emptyList()
             }

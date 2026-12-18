@@ -18,6 +18,7 @@ import com.example.domain.repository.AuthRepository
 import com.example.domain.repository.CurriculumRepository
 import com.example.domain.repository.LessonMaterialsRepository
 import com.example.domain.repository.PlaybackRepository
+import com.example.feature.widget.StudyWidgetSyncController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -125,7 +126,8 @@ class VideoPlayerViewModel internal constructor(
     private val authRepository: AuthRepository? = null,
     val offlineDownloadManager: OfflineDownloadManager? = null,
     private val lessonMaterialsRepository: LessonMaterialsRepository? = null,
-    private val curriculumRepository: CurriculumRepository? = null
+    private val curriculumRepository: CurriculumRepository? = null,
+    private val studyWidgetSync: StudyWidgetSyncController? = null
 ) : ViewModel() {
 
     @Inject
@@ -136,7 +138,8 @@ class VideoPlayerViewModel internal constructor(
         authRepository: AuthRepository,
         offlineDownloadManager: OfflineDownloadManager,
         lessonMaterialsRepository: LessonMaterialsRepository,
-        curriculumRepository: CurriculumRepository
+        curriculumRepository: CurriculumRepository,
+        studyWidgetSync: StudyWidgetSyncController
     ) : this(
         playbackRepository = playbackRepository,
         mediaAuthHeaderStore = mediaAuthHeaderStore,
@@ -148,7 +151,8 @@ class VideoPlayerViewModel internal constructor(
         authRepository = authRepository,
         offlineDownloadManager = offlineDownloadManager,
         lessonMaterialsRepository = lessonMaterialsRepository,
-        curriculumRepository = curriculumRepository
+        curriculumRepository = curriculumRepository,
+        studyWidgetSync = studyWidgetSync
     )
 
     private val _uiState = MutableStateFlow(VideoPlayerUiState())
@@ -394,6 +398,10 @@ class VideoPlayerViewModel internal constructor(
                         playlist = result.data.playlist
                     )
                 }
+                studyWidgetSync?.onLessonDetailLoaded(
+                    lesson = result.data,
+                    courseTitleFallback = activeCourseTitle
+                )
             }
         }
     }
@@ -1356,6 +1364,18 @@ class VideoPlayerViewModel internal constructor(
                         isSyncedFromServer = false
                     )
                 )
+                if (lessonId != null) {
+                    studyWidgetSync?.onWatchProgressSaved(
+                        lessonId = lessonId,
+                        lessonTitle = activeLessonTitle,
+                        courseId = activeCourseId,
+                        courseTitle = activeCourseTitle,
+                        positionMs = safePosMs,
+                        durationMs = safeDurMs,
+                        completed = completed,
+                        updatedAtMs = now
+                    )
+                }
             }
 
             // Only sync real numeric lesson IDs to POST /api/progress

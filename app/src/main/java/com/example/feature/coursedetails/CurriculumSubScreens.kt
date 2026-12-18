@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -50,6 +51,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -57,8 +60,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,6 +104,9 @@ import com.example.domain.repository.LectureSheetOpener
 import com.example.domain.repository.LessonBookmarkRepository
 import com.example.domain.repository.LessonMaterialsRepository
 import com.example.domain.usecase.GetCourseStructureUseCase
+import com.example.feature.widget.PinWidgetOutcome
+import com.example.feature.widget.StudyWidgetPinner
+import com.example.feature.widget.StudyWidgetSyncController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -161,8 +170,28 @@ class CurriculumBrowserViewModel @Inject constructor(
     private val offlineDownloadManager: OfflineDownloadManager,
     private val lessonMaterialsRepository: LessonMaterialsRepository,
     private val lectureSheetOpener: LectureSheetOpener,
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    private val studyWidgetSync: StudyWidgetSyncController? = null
 ) : ViewModel() {
+
+    internal constructor(
+        curriculumRepository: CurriculumRepository,
+        getCourseStructureUseCase: GetCourseStructureUseCase,
+        lessonBookmarkRepository: LessonBookmarkRepository,
+        offlineDownloadManager: OfflineDownloadManager,
+        lessonMaterialsRepository: LessonMaterialsRepository,
+        lectureSheetOpener: LectureSheetOpener,
+        authRepository: AuthRepository
+    ) : this(
+        curriculumRepository = curriculumRepository,
+        getCourseStructureUseCase = getCourseStructureUseCase,
+        lessonBookmarkRepository = lessonBookmarkRepository,
+        offlineDownloadManager = offlineDownloadManager,
+        lessonMaterialsRepository = lessonMaterialsRepository,
+        lectureSheetOpener = lectureSheetOpener,
+        authRepository = authRepository,
+        studyWidgetSync = null
+    )
 
     private val _chaptersState = MutableStateFlow(ChaptersUiState())
     val chaptersState: StateFlow<ChaptersUiState> = _chaptersState.asStateFlow()
@@ -194,6 +223,10 @@ class CurriculumBrowserViewModel @Inject constructor(
     private var trackedAccountId: String? = null
     private var materialsFetchJob: Job? = null
     private var sheetDownloadJob: Job? = null
+    private var activeWidgetSubjectId: Long = 0L
+    private var activeWidgetSubjectTitle: String = ""
+    private var activeWidgetCourseId: Long = 0L
+    private var activeWidgetCourseTitle: String = ""
 
     init {
         viewModelScope.launch {
@@ -229,7 +262,19 @@ class CurriculumBrowserViewModel @Inject constructor(
         }
     }
 
-    fun loadChapters(courseId: Long, subjectId: Long, isRefresh: Boolean = false) {
+    fun loadChapters(
+        courseId: Long,
+        subjectId: Long,
+        isRefresh: Boolean = false,
+        subjectTitle: String = "",
+        courseTitle: String = ""
+    ) {
+        if (subjectId > 0L) {
+            activeWidgetSubjectId = subjectId
+            if (subjectTitle.isNotBlank()) activeWidgetSubjectTitle = subjectTitle
+            if (courseId > 0L) activeWidgetCourseId = courseId
+            if (courseTitle.isNotBlank()) activeWidgetCourseTitle = courseTitle
+        }
         viewModelScope.launch {
             val hasTree = _chaptersState.value.subjectTree.isNotEmpty() || _chaptersState.value.chapters.isNotEmpty()
             _chaptersState.update {
@@ -243,6 +288,12 @@ class CurriculumBrowserViewModel @Inject constructor(
                 when (val result = getCourseStructureUseCase(courseId)) {
                     is AppResult.Success -> {
                         val matchedSubject = result.data.subjects.firstOrNull { it.id == subjectId }
+                        if (matchedSubject?.title?.isNotBlank() == true) {
+                            activeWidgetSubjectTitle = matchedSubject.title
+                        }
+                        if (result.data.course?.title?.isNotBlank() == true) {
+                            activeWidgetCourseTitle = result.data.course.title
+                        }
                         var resolvedChapters = when {
                             matchedSubject != null -> matchedSubject.chapters
                             subjectId <= 0L -> result.data.directChapters
@@ -423,6 +474,16 @@ class CurriculumBrowserViewModel @Inject constructor(
                             chapterErrors = prev.chapterErrors - chapterId
                         )
                     }
+                    if (activeWidgetSubjectId > 0L && result.data.isNotEmpty()) {
+                        studyWidgetSync?.onSubjectLessonsLoaded(
+                            subjectId = activeWidgetSubjectId,
+                            subjectTitle = activeWidgetSubjectTitle.ifBlank { "Subject" },
+                            courseId = courseId.takeIf { it > 0L } ?: activeWidgetCourseId,
+                            courseTitle = activeWidgetCourseTitle,
+                            lessons = result.data,
+                            replaceAll = false
+                        )
+                    }
                 }
                 is AppResult.Error -> {
                     _chaptersState.update { prev ->
@@ -454,6 +515,16 @@ class CurriculumBrowserViewModel @Inject constructor(
                         isRefreshing = false,
                         lessons = result.data
                     )
+                    if (activeWidgetSubjectId > 0L && result.data.isNotEmpty()) {
+                        studyWidgetSync?.onSubjectLessonsLoaded(
+                            subjectId = activeWidgetSubjectId,
+                            subjectTitle = activeWidgetSubjectTitle.ifBlank { "Subject" },
+                            courseId = courseId.takeIf { it > 0L } ?: activeWidgetCourseId,
+                            courseTitle = activeWidgetCourseTitle,
+                            lessons = result.data,
+                            replaceAll = false
+                        )
+                    }
                 }
                 is AppResult.Error -> {
                     _lessonsState.value = LessonsUiState(
@@ -465,6 +536,53 @@ class CurriculumBrowserViewModel @Inject constructor(
                     )
                 }
             }
+        }
+    }
+
+    suspend fun prepareSubjectWidgetCache(
+        courseId: Long,
+        subjectId: Long,
+        subjectTitle: String,
+        courseTitle: String
+    ) {
+        if (subjectId <= 0L) return
+        val sync = studyWidgetSync ?: return
+        val existing = sync.store.loadPayload().subjectCaches[subjectId]
+        if (existing != null && existing.orderedLessons.isNotEmpty()) return
+
+        val chapters = flattenChaptersForWidget(_chaptersState.value.subjectTree)
+            .ifEmpty { _chaptersState.value.chapters.filter { it.published } }
+            .take(2)
+        if (chapters.isEmpty()) return
+
+        val collected = mutableListOf<VideoLesson>()
+        for (chapter in chapters) {
+            val cached = _chaptersState.value.chapterLessons[chapter.id]
+            if (!cached.isNullOrEmpty()) {
+                collected += cached
+            } else {
+                when (val res = curriculumRepository.getChapterLessons(chapter.id, courseId)) {
+                    is AppResult.Success -> collected += res.data
+                    is AppResult.Error -> Unit
+                }
+            }
+        }
+        if (collected.isNotEmpty()) {
+            sync.onSubjectLessonsLoaded(
+                subjectId = subjectId,
+                subjectTitle = subjectTitle,
+                courseId = courseId,
+                courseTitle = courseTitle,
+                lessons = collected,
+                replaceAll = true
+            )
+        }
+    }
+
+    private fun flattenChaptersForWidget(nodes: List<SubjectTreeNode>): List<Chapter> = nodes.flatMap { node ->
+        when (node) {
+            is SubjectTreeNode.ChapterItem -> if (node.published && node.chapter.published) listOf(node.chapter) else emptyList()
+            is SubjectTreeNode.Folder -> if (node.published) flattenChaptersForWidget(node.children) else emptyList()
         }
     }
 
@@ -711,10 +829,18 @@ fun SubjectDetailsScreen(
 ) {
     val state by viewModel.chaptersState.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val resolvedSubjectTitle = state.subjectTitleOverride ?: subjectTitle.ifBlank { "Subject" }
 
     LaunchedEffect(courseId, subjectId) {
-        viewModel.loadChapters(courseId = courseId, subjectId = subjectId)
+        viewModel.loadChapters(
+            courseId = courseId,
+            subjectId = subjectId,
+            subjectTitle = subjectTitle,
+            courseTitle = courseTitle
+        )
     }
 
     BackHandler(enabled = state.folderStack.isNotEmpty()) {
@@ -730,6 +856,7 @@ fun SubjectDetailsScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -752,8 +879,48 @@ fun SubjectDetailsScreen(
                     }
                 },
                 actions = {
+                    if (subjectId > 0L) {
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    viewModel.prepareSubjectWidgetCache(
+                                        courseId = courseId,
+                                        subjectId = subjectId,
+                                        subjectTitle = resolvedSubjectTitle,
+                                        courseTitle = courseTitle
+                                    )
+                                    val outcome = StudyWidgetPinner.pinSubjectWidget(
+                                        context = context,
+                                        courseId = courseId,
+                                        subjectId = subjectId,
+                                        subjectTitle = resolvedSubjectTitle,
+                                        courseTitle = courseTitle
+                                    )
+                                    if (outcome == PinWidgetOutcome.UNSUPPORTED) {
+                                        snackbarHostState.showSnackbar(
+                                            "Add the AmarStudy widget from your home screen and pick $resolvedSubjectTitle."
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("subject_pin_widget_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.AddToHomeScreen,
+                                contentDescription = "Pin $resolvedSubjectTitle widget"
+                            )
+                        }
+                    }
                     IconButton(
-                        onClick = { viewModel.loadChapters(courseId = courseId, subjectId = subjectId, isRefresh = true) },
+                        onClick = {
+                            viewModel.loadChapters(
+                                courseId = courseId,
+                                subjectId = subjectId,
+                                isRefresh = true,
+                                subjectTitle = resolvedSubjectTitle,
+                                courseTitle = courseTitle
+                            )
+                        },
                         modifier = Modifier.testTag("subject_refresh_button")
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = strings.refreshLabel)

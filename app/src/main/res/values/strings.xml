@@ -2,7 +2,6 @@
     <string name="app_name">AmarStudy</string>
     <string name="tagline">Learn faster. Achieve more.</string>
     <string name="continue_with_google">Continue with Google</string>
-    <string name="browse_public_courses">Browse Public Courses</string>
     <string name="nav_home">Home</string>
     <string name="nav_my_courses">My Courses</string>
     <string name="nav_saved">Saved</string>
@@ -15,4 +14,8 @@
     <string name="cd_fullscreen">Toggle fullscreen</string>
     <string name="cd_course_thumbnail">Course thumbnail</string>
     <string name="cd_profile_avatar">User profile avatar</string>
+    <string name="study_widget_name">Quick Study Resume</string>
+    <string name="study_widget_description">Resume your last class or start the next lesson right from your home screen, globally or per subject.</string>
+    <string name="study_widget_configure_title">Choose Widget Subject</string>
+    <string name="study_widget_pin">Pin widget to home screen</string>
 </resources>
