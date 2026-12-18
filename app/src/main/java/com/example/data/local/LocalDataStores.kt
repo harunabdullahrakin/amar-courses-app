@@ -115,7 +115,8 @@ private data class WatchProgressRecord(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val completed: Boolean = false,
-    val updatedAtMs: Long = 0L
+    val updatedAtMs: Long = 0L,
+    val thumbnailUrl: String? = null
 )
 
 interface LocalWatchProgressStore {
@@ -146,7 +147,8 @@ class PlaybackProgressDataStore @Inject constructor(
                         durationMs = it.durationMs,
                         completed = it.completed,
                         updatedAtMs = it.updatedAtMs,
-                        isSyncedFromServer = false
+                        isSyncedFromServer = false,
+                        thumbnailUrl = it.thumbnailUrl
                     )
                 }
         }.getOrDefault(emptyList())
@@ -175,7 +177,8 @@ class PlaybackProgressDataStore @Inject constructor(
                     positionMs = progress.positionMs,
                     durationMs = progress.durationMs,
                     completed = progress.completed,
-                    updatedAtMs = progress.updatedAtMs
+                    updatedAtMs = progress.updatedAtMs,
+                    thumbnailUrl = progress.thumbnailUrl
                 )
             )
             prefs[KEY_WATCH_HISTORY] = json.encodeToString(existing.take(20))

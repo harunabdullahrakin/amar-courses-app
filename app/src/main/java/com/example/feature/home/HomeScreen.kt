@@ -359,13 +359,54 @@ fun HomeScreen(
                     )
                 }
                 item(key = "continue_watching_row") {
+                    val courseThumbnailsById = remember(
+                        uiState.enrolledCourses,
+                        uiState.featuredCourses,
+                        uiState.unassignedCourses
+                    ) {
+                        buildMap<Long, String> {
+                            uiState.unassignedCourses.forEach { course ->
+                                course.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { put(course.id, it) }
+                            }
+                            uiState.featuredCourses.forEach { course ->
+                                course.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { put(course.id, it) }
+                            }
+                            uiState.enrolledCourses.forEach { course ->
+                                course.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { put(course.id, it) }
+                            }
+                        }
+                    }
+                    val courseThumbnailsByTitle = remember(
+                        uiState.enrolledCourses,
+                        uiState.featuredCourses,
+                        uiState.unassignedCourses
+                    ) {
+                        buildMap<String, String> {
+                            uiState.unassignedCourses.forEach { course ->
+                                val thumb = course.thumbnailUrl?.takeIf { it.isNotBlank() } ?: return@forEach
+                                put(course.title.trim().lowercase(Locale.US), thumb)
+                            }
+                            uiState.featuredCourses.forEach { course ->
+                                val thumb = course.thumbnailUrl?.takeIf { it.isNotBlank() } ?: return@forEach
+                                put(course.title.trim().lowercase(Locale.US), thumb)
+                            }
+                            uiState.enrolledCourses.forEach { course ->
+                                val thumb = course.thumbnailUrl?.takeIf { it.isNotBlank() } ?: return@forEach
+                                put(course.title.trim().lowercase(Locale.US), thumb)
+                            }
+                        }
+                    }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(watchHistory.take(6), key = { it.storageKey }) { progress ->
+                            val fallbackThumb = progress.thumbnailUrl?.takeIf { it.isNotBlank() }
+                                ?: courseThumbnailsById[progress.courseId]
+                                ?: courseThumbnailsByTitle[progress.courseTitle.trim().lowercase(Locale.US)]
                             ContinueWatchingCard(
                                 progress = progress,
+                                fallbackThumbnailUrl = fallbackThumb,
                                 language = language,
                                 onClick = {
                                     onResumeLesson(
@@ -602,6 +643,7 @@ private fun QuickActionAppTile(
 @Composable
 private fun ContinueWatchingCard(
     progress: WatchProgress,
+    fallbackThumbnailUrl: String?,
     language: AppLanguage,
     onClick: () -> Unit
 ) {
@@ -616,75 +658,93 @@ private fun ContinueWatchingCard(
             .clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .aspectRatio(16f / 9f),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
         ) {
-            com.example.core.designsystem.components.LessonThumbnail(progress.lessonId, Modifier.fillMaxSize()) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_course_placeholder_1796983730084),
-                    contentDescription = progress.lessonTitle,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.12f),
-                                Color.Black.copy(alpha = 0.62f)
+            Box(modifier = Modifier.fillMaxSize()) {
+                com.example.core.designsystem.components.LessonThumbnail(
+                    lessonId = progress.lessonId,
+                    modifier = Modifier.fillMaxSize(),
+                    contentDescription = progress.lessonTitle
+                ) {
+                    if (!fallbackThumbnailUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = fallbackThumbnailUrl,
+                            contentDescription = progress.lessonTitle,
+                            placeholder = painterResource(id = R.drawable.img_course_placeholder_1796983730084),
+                            error = painterResource(id = R.drawable.img_course_placeholder_1796983730084),
+                            fallback = painterResource(id = R.drawable.img_course_placeholder_1796983730084),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_course_placeholder_1796983730084),
+                            contentDescription = progress.lessonTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.48f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = 0.58f)
                             )
                         )
-                    )
-            )
-            Surface(
-                modifier = Modifier.align(Alignment.Center),
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.56f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
-            ) {
-                Box(
-                    modifier = Modifier.size(40.dp),
-                    contentAlignment = Alignment.Center
+                )
+                Surface(
+                    modifier = Modifier.align(Alignment.Center),
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.48f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f))
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
+                    Box(
+                        modifier = Modifier.size(40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 8.dp, bottom = 10.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF0F172A).copy(alpha = 0.86f)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
-            }
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp),
-                shape = CircleShape,
-                color = Color(0xFF1E293B).copy(alpha = 0.88f)
-            ) {
-                Text(
-                    text = badgeText,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                LinearProgressIndicator(
+                    progress = { progress.progressFraction },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(4.dp),
+                    color = Emerald500,
+                    trackColor = Color.White.copy(alpha = 0.28f)
                 )
             }
-            LinearProgressIndicator(
-                progress = { progress.progressFraction },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(4.dp),
-                color = Emerald500,
-                trackColor = Color.White.copy(alpha = 0.25f)
-            )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

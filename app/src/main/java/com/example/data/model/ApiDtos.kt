@@ -420,7 +420,10 @@ data class ContinueWatchingItemDto(
     @Json(name = "position_seconds") val positionSeconds: Long? = null,
     @Json(name = "duration_seconds") val durationSeconds: Long? = null,
     @Json(name = "completed") val completed: FlexBool? = null,
-    @Json(name = "updated_at") val updatedAt: String? = null
+    @Json(name = "updated_at") val updatedAt: String? = null,
+    @Json(name = "thumbnail_url") val thumbnailUrl: String? = null,
+    @Json(name = "lesson_thumbnail_url") val lessonThumbnailUrl: String? = null,
+    @Json(name = "course_thumbnail_url") val courseThumbnailUrl: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -854,7 +857,10 @@ fun ContinueWatchingItemDto.toDomain(): WatchProgress {
         durationMs = (durationSeconds ?: 0L).coerceAtLeast(0L) * 1000L,
         completed = completed?.value ?: false,
         updatedAtMs = updatedMs,
-        isSyncedFromServer = true
+        isSyncedFromServer = true,
+        thumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() }
+            ?: lessonThumbnailUrl?.takeIf { it.isNotBlank() }
+            ?: courseThumbnailUrl?.takeIf { it.isNotBlank() }
     )
 }
 

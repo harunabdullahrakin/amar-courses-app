@@ -471,7 +471,8 @@ data class WatchProgress(
     val durationMs: Long,
     val completed: Boolean = false,
     val updatedAtMs: Long,
-    val isSyncedFromServer: Boolean = false
+    val isSyncedFromServer: Boolean = false,
+    val thumbnailUrl: String? = null
 ) {
     val storageKey: String
         get() = previewKey ?: "lesson_${lessonId ?: 0L}"
