@@ -7,9 +7,13 @@ import com.example.data.model.OfflineGrantRequestDto
 import com.example.data.model.OfflineGrantResponseDto
 import com.example.data.model.OfflineRecheckRequestDto
 import com.example.data.model.OfflineRecheckResponseDto
+import com.example.data.model.OfflineVariantDto
 import com.example.data.remote.AmarCoursesApiService
 import com.example.domain.model.OfflineEligibility
 import com.example.domain.model.OfflineGrant
+import com.example.domain.model.OfflineQualityPreset
+import com.example.domain.model.OfflineSourceType
+import com.example.domain.model.OfflineVideoVariant
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -89,6 +93,14 @@ interface OfflineGrantProvider {
         accountId: String,
         deviceId: String
     ): OfflineGrantRequestResult
+
+    suspend fun requestOfflineGrant(
+        lessonId: Long,
+        accountId: String,
+        deviceId: String,
+        preferredQuality: String,
+        supportedCodecs: List<String>
+    ): OfflineGrantRequestResult = requestOfflineGrant(lessonId, accountId, deviceId)
 
     suspend fun recheckOfflineGrant(
         lessonId: Long,
@@ -289,7 +301,10 @@ class WorkerOfflineGrantProvider internal constructor(
                 OfflineEligibility(
                     lessonId = body?.lessonId ?: lessonId,
                     isAllowed = allowed,
-                    reason = friendlyReason
+                    reason = friendlyReason,
+                    variants = parseVariants(body?.variants),
+                    defaultQuality = OfflineQualityPreset.fromKey(body?.defaultQuality).key,
+                    durationSeconds = body?.durationSeconds?.takeIf { it > 0L }
                 )
             }
             401 -> OfflineEligibility(
@@ -324,16 +339,38 @@ class WorkerOfflineGrantProvider internal constructor(
         lessonId: Long,
         accountId: String,
         deviceId: String
+    ): OfflineGrantRequestResult = requestOfflineGrant(
+        lessonId = lessonId,
+        accountId = accountId,
+        deviceId = deviceId,
+        preferredQuality = OfflineQualityPreset.DEFAULT.key,
+        supportedCodecs = DeviceCodecCapabilities.supportedVideoCodecs()
+    )
+
+    override suspend fun requestOfflineGrant(
+        lessonId: Long,
+        accountId: String,
+        deviceId: String,
+        preferredQuality: String,
+        supportedCodecs: List<String>
     ): OfflineGrantRequestResult {
         val caps = refreshCapabilities(force = false) ?: refreshCapabilities(force = true)
         if (caps == null || !caps.supported || caps.keys.isEmpty()) {
             return OfflineGrantRequestResult.Error(DISABLED_REASON)
         }
 
+        val normalizedQuality = OfflineQualityPreset.fromKey(preferredQuality).key
+        val normalizedCodecs = supportedCodecs.ifEmpty { DeviceCodecCapabilities.supportedVideoCodecs() }
+
         val response = try {
             apiService.requestLessonOfflineGrant(
                 lessonId = lessonId,
-                request = OfflineGrantRequestDto(deviceId = deviceId)
+                request = OfflineGrantRequestDto(
+                    deviceId = deviceId,
+                    preferredQuality = normalizedQuality,
+                    supportedCodecs = normalizedCodecs,
+                    acceptedFormats = listOf("mp4", "hls", "dash")
+                )
             )
         } catch (e: CancellationException) {
             throw e
@@ -356,7 +393,9 @@ class WorkerOfflineGrantProvider internal constructor(
                 caps = caps,
                 expectedLessonId = lessonId,
                 expectedAccountId = accountId,
-                expectedDeviceId = deviceId
+                expectedDeviceId = deviceId,
+                preferredQuality = normalizedQuality,
+                supportedCodecs = normalizedCodecs
             )
             202 -> {
                 val rawHeaderRetry = response.headers()[ApiConstants.HEADER_RETRY_AFTER]?.trim()
@@ -526,7 +565,9 @@ class WorkerOfflineGrantProvider internal constructor(
         caps: OfflineCapabilitiesSnapshot,
         expectedLessonId: Long,
         expectedAccountId: String,
-        expectedDeviceId: String
+        expectedDeviceId: String,
+        preferredQuality: String,
+        supportedCodecs: List<String>
     ): OfflineGrantRequestResult {
         if (body == null) {
             return OfflineGrantRequestResult.Error("Empty offline grant response from server.")
@@ -552,7 +593,7 @@ class WorkerOfflineGrantProvider internal constructor(
             ?: return OfflineGrantRequestResult.Error("Offline grant is missing device_id.")
         val contentVersion = body.contentVersion?.trim()?.takeIf { it.isNotEmpty() }
             ?: return OfflineGrantRequestResult.Error("Offline grant is missing content_version.")
-        val downloadUrl = body.downloadUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val primaryDownloadUrl = body.downloadUrl?.trim()?.takeIf { it.isNotEmpty() }
             ?: return OfflineGrantRequestResult.Error("Offline grant is missing download_url.")
         val licenseToken = body.licenseToken?.trim()?.takeIf { it.isNotEmpty() }
             ?: return OfflineGrantRequestResult.Error("Offline grant is missing signed license_token.")
@@ -560,6 +601,18 @@ class WorkerOfflineGrantProvider internal constructor(
         if (lessonId != expectedLessonId || accountId != expectedAccountId || deviceId != expectedDeviceId) {
             return OfflineGrantRequestResult.Error("Offline grant binding did not match this account, device, or lesson.")
         }
+
+        val parsedVariants = parseVariants(body.variants)
+        val approvedVariants = parsedVariants.filter { variant ->
+            val vUrl = variant.downloadUrl
+            vUrl == null || isApprovedMediaOrigin(vUrl)
+        }
+        val selectedVariant = OfflineVariantSelector.selectBestVariant(
+            variants = approvedVariants.filter { !it.downloadUrl.isNullOrBlank() },
+            preferredQuality = preferredQuality,
+            supportedCodecs = supportedCodecs
+        )
+        val downloadUrl = selectedVariant?.downloadUrl?.takeIf { it.isNotBlank() } ?: primaryDownloadUrl
 
         // Strict origin validation for media delivery URL
         if (!isApprovedMediaOrigin(downloadUrl)) {
@@ -636,6 +689,20 @@ class WorkerOfflineGrantProvider internal constructor(
 
         val downloadExpiresAtMs = resolveExpiryEpochMs(body.downloadExpiresAtEpochMs, body.downloadExpiresAt)
         val sanitizedHeaders = mapOf(ApiConstants.HEADER_AUTHORIZATION to mediaAuthHeader)
+        val resolvedMimeType = selectedVariant?.mimeType
+            ?: body.mimeType?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "video/mp4"
+        val resolvedQuality = selectedVariant?.qualityKey
+            ?: body.selectedQuality?.trim()?.takeIf { it.isNotEmpty() }
+            ?: body.quality?.trim()?.takeIf { it.isNotEmpty() }
+            ?: preferredQuality
+        val resolvedCodec = selectedVariant?.codec
+            ?: body.codec?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "h264"
+        val resolvedSourceType = selectedVariant?.sourceType
+            ?: OfflineSourceType.fromMimeOrUrl(resolvedMimeType, downloadUrl, body.sourceType)
+        val resolvedTotalBytes = selectedVariant?.estimatedBytes?.takeIf { it > 0L }
+            ?: body.totalBytes?.takeIf { it > 0L }
 
         return OfflineGrantRequestResult.Granted(
             OfflineGrant(
@@ -649,12 +716,38 @@ class WorkerOfflineGrantProvider internal constructor(
                 expiresAtEpochMs = effectiveExpiryMs,
                 licenseToken = licenseToken,
                 downloadExpiresAtEpochMs = downloadExpiresAtMs,
-                totalBytes = body.totalBytes?.takeIf { it > 0L },
-                mimeType = body.mimeType?.trim()?.takeIf { it.isNotEmpty() } ?: "video/mp4",
+                totalBytes = resolvedTotalBytes,
+                mimeType = resolvedMimeType,
                 isOfflineAllowed = true,
-                isMockGrant = false
+                isMockGrant = false,
+                selectedQuality = OfflineQualityPreset.fromKey(resolvedQuality).key,
+                videoCodec = OfflineVariantSelector.normalizeCodec(resolvedCodec),
+                sourceType = resolvedSourceType,
+                variants = approvedVariants
             )
         )
+    }
+
+    private fun parseVariants(rawVariants: List<OfflineVariantDto>?): List<OfflineVideoVariant> {
+        return rawVariants.orEmpty().mapNotNull { dto ->
+            val q = dto.quality?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val preset = OfflineQualityPreset.fromKey(q)
+            val url = dto.downloadUrl?.trim()?.takeIf { it.isNotEmpty() }
+            val mime = dto.mimeType?.trim()?.takeIf { it.isNotEmpty() } ?: "video/mp4"
+            OfflineVideoVariant(
+                qualityKey = preset.key,
+                label = dto.label?.trim()?.takeIf { it.isNotEmpty() } ?: preset.label,
+                codec = OfflineVariantSelector.normalizeCodec(dto.codec),
+                mimeType = mime,
+                sourceType = OfflineSourceType.fromMimeOrUrl(mime, url, dto.sourceType),
+                width = dto.width?.takeIf { it > 0 },
+                height = dto.height?.takeIf { it > 0 } ?: preset.targetHeightPx,
+                bitrateBps = dto.bitrateBps?.takeIf { it > 0L },
+                estimatedBytes = dto.estimatedBytes?.takeIf { it > 0L },
+                isRecommended = dto.isRecommended ?: (preset == OfflineQualityPreset.RECOMMENDED),
+                downloadUrl = url
+            )
+        }
     }
 
     private fun isApprovedMediaOrigin(url: String): Boolean {

@@ -15,6 +15,13 @@ import com.example.R
 
 interface OfflineForegroundNotifier {
     fun onProgressUpdated(activeCount: Int, progressPercent: Int?, currentTitle: String?)
+    fun onProgressUpdated(
+        activeCount: Int,
+        progressPercent: Int?,
+        currentTitle: String?,
+        transferDetail: String?
+    ) = onProgressUpdated(activeCount, progressPercent, currentTitle)
+
     fun onAllFinished()
 }
 
@@ -23,6 +30,15 @@ class AndroidOfflineForegroundNotifier(
 ) : OfflineForegroundNotifier {
 
     override fun onProgressUpdated(activeCount: Int, progressPercent: Int?, currentTitle: String?) {
+        onProgressUpdated(activeCount, progressPercent, currentTitle, null)
+    }
+
+    override fun onProgressUpdated(
+        activeCount: Int,
+        progressPercent: Int?,
+        currentTitle: String?,
+        transferDetail: String?
+    ) {
         if (activeCount <= 0) {
             onAllFinished()
             return
@@ -33,6 +49,7 @@ class AndroidOfflineForegroundNotifier(
                 putExtra(OfflineDownloadService.EXTRA_ACTIVE_COUNT, activeCount)
                 putExtra(OfflineDownloadService.EXTRA_PROGRESS_PERCENT, progressPercent ?: -1)
                 putExtra(OfflineDownloadService.EXTRA_TITLE, currentTitle.orEmpty())
+                putExtra(OfflineDownloadService.EXTRA_TRANSFER_DETAIL, transferDetail.orEmpty())
             }
             ContextCompat.startForegroundService(context, intent)
         }
@@ -68,7 +85,8 @@ class OfflineDownloadService : Service() {
                 val activeCount = intent?.getIntExtra(EXTRA_ACTIVE_COUNT, 1)?.coerceAtLeast(1) ?: 1
                 val percent = intent?.getIntExtra(EXTRA_PROGRESS_PERCENT, -1) ?: -1
                 val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty()
-                val notification = buildNotification(activeCount, percent, title)
+                val detail = intent?.getStringExtra(EXTRA_TRANSFER_DETAIL).orEmpty()
+                val notification = buildNotification(activeCount, percent, title, detail)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(
                         NOTIFICATION_ID,
@@ -86,17 +104,19 @@ class OfflineDownloadService : Service() {
     private fun buildNotification(
         activeCount: Int,
         progressPercent: Int,
-        title: String
+        title: String,
+        transferDetail: String
     ): Notification {
         val contentTitle = if (activeCount == 1 && title.isNotBlank()) {
             "Downloading $title"
         } else {
             "Downloading $activeCount lesson${if (activeCount == 1) "" else "s"}"
         }
-        val contentText = if (progressPercent in 0..100) {
-            "Encrypted offline save • $progressPercent%"
-        } else {
-            "Saving encrypted video for offline study"
+        val contentText = when {
+            transferDetail.isNotBlank() && progressPercent in 0..100 -> "$progressPercent% • $transferDetail"
+            progressPercent in 0..100 -> "Encrypted offline save • $progressPercent%"
+            transferDetail.isNotBlank() -> transferDetail
+            else -> "Saving encrypted video for offline study"
         }
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
@@ -138,5 +158,6 @@ class OfflineDownloadService : Service() {
         const val EXTRA_ACTIVE_COUNT = "extra_active_count"
         const val EXTRA_PROGRESS_PERCENT = "extra_progress_percent"
         const val EXTRA_TITLE = "extra_title"
+        const val EXTRA_TRANSFER_DETAIL = "extra_transfer_detail"
     }
 }

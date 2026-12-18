@@ -7,6 +7,7 @@ import com.example.core.network.MediaAuthHeaderStore
 import com.example.core.network.MediaOkHttpClient
 import com.example.core.offline.EncryptedChunkDataSource
 import com.example.core.offline.OfflineDownloadManager
+import com.example.core.offline.StreamCacheContext
 import com.example.data.model.parseYouTubeEmbedVideo
 import com.example.domain.model.LessonMaterialsResult
 import com.example.domain.model.NextLessonRef
@@ -332,7 +333,8 @@ class VideoPlayerViewModel internal constructor(
                     isSamplePreview = false,
                     playbackStatus = "ready",
                     deliverySource = null,
-                    authorizationGeneration = nextGen
+                    authorizationGeneration = nextGen,
+                    mimeType = offlineDownloadManager?.getOfflinePlaybackMimeType(resolvedLessonId)
                 )
                 _uiState.update {
                     it.copy(
@@ -375,6 +377,18 @@ class VideoPlayerViewModel internal constructor(
         fetchMaterialsAlongsidePlay(lessonId = resolvedLessonId)
         fetchLessonDetailAlongsidePlay(lessonId = resolvedLessonId, courseId = courseId)
     }
+
+    fun currentStreamCacheContext(): StreamCacheContext? {
+        val state = _uiState.value
+        val activeMedia = state.media ?: return null
+        if (state.isOfflinePlayback || activeMedia.isSamplePreview || activeMedia.isHls) return null
+        val lessonId = activeLessonId ?: activeMedia.lessonId ?: return null
+        val accountId = offlineDownloadManager?.getActiveAccountId()?.takeIf { it.isNotBlank() } ?: return null
+        return StreamCacheContext(accountId = accountId, lessonId = lessonId)
+    }
+
+    val streamCacheScope: kotlinx.coroutines.CoroutineScope
+        get() = viewModelScope
 
     private fun fetchLessonDetailAlongsidePlay(lessonId: Long, courseId: Long) {
         val repo = curriculumRepository ?: return

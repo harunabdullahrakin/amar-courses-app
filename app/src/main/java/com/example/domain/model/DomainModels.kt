@@ -434,7 +434,8 @@ data class PlaybackMedia(
     val phase: String? = null,
     val downloadProgressPercent: Int? = null,
     val uploadProgressPercent: Int? = null,
-    val authorizationGeneration: Int = 1
+    val authorizationGeneration: Int = 1,
+    val mimeType: String? = null
 )
 
 data class MediaUploadStatus(

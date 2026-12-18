@@ -106,9 +106,34 @@ object OfflineModule {
 
     @Provides
     @Singleton
+    fun provideEncryptedStreamCache(
+        @ApplicationContext context: Context,
+        keyWrapper: ContentKeyWrapper,
+        deviceIdProvider: DeviceIdProvider,
+        moshi: Moshi
+    ): EncryptedStreamCache {
+        val offlineRoot = File(context.noBackupFilesDir, OfflineDownloadManager.OFFLINE_DIR_NAME)
+        val cacheDir = File(offlineRoot, EncryptedStreamCache.CACHE_DIR_NAME)
+        return EncryptedStreamCache(
+            cacheRootDir = cacheDir,
+            keyWrapper = keyWrapper,
+            deviceIdProvider = deviceIdProvider,
+            moshi = moshi
+        )
+    }
+
+    @Provides
+    @Singleton
     @OfflineDownloadOkHttpClient
     fun provideOfflineDownloadOkHttpClient(): OkHttpClient {
+        val dispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 16
+            maxRequestsPerHost = 6
+        }
+        val pool = okhttp3.ConnectionPool(6, 60, TimeUnit.SECONDS)
         return OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(pool)
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -127,7 +152,8 @@ object OfflineModule {
         @OfflineDownloadOkHttpClient offlineDownloadOkHttpClient: OkHttpClient,
         networkStatusProvider: OfflineNetworkStatusProvider,
         freeSpaceProvider: FreeSpaceProvider,
-        foregroundNotifier: OfflineForegroundNotifier
+        foregroundNotifier: OfflineForegroundNotifier,
+        streamCache: EncryptedStreamCache
     ): OfflineDownloadManager {
         val storageDir = File(context.noBackupFilesDir, OfflineDownloadManager.OFFLINE_DIR_NAME)
         val queueStore = OfflineQueueStore(storageDir = storageDir, moshi = moshi)
@@ -140,7 +166,8 @@ object OfflineModule {
             mediaHttpClient = offlineDownloadOkHttpClient,
             networkStatusProvider = networkStatusProvider,
             freeSpaceProvider = freeSpaceProvider,
-            foregroundNotifier = foregroundNotifier
+            foregroundNotifier = foregroundNotifier,
+            streamCache = streamCache
         )
     }
 }

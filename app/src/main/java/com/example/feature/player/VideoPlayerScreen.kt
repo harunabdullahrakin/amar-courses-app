@@ -88,6 +88,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.example.core.common.LocalAppStrings
 import com.example.core.designsystem.components.PreviewBanner
+import com.example.core.offline.CachingOnlineMediaDataSource
 import com.example.core.offline.EncryptedChunkDataSource
 import com.example.core.offline.HybridMediaDataSource
 import com.example.domain.model.PlaybackMedia
@@ -189,8 +190,19 @@ fun VideoPlayerScreen(
     // - `amar-offline://` URIs decrypt authenticated AES-256-GCM chunks on demand via EncryptedChunkDataSource.
     // - Online HTTPS streams continue using the dedicated @MediaOkHttpClient unchanged.
     val exoPlayer = remember(context, viewModel.mediaOkHttpClient, viewModel.offlineDownloadManager) {
-        val onlineFactory = OkHttpDataSource.Factory(viewModel.mediaOkHttpClient)
+        val baseOnlineFactory = OkHttpDataSource.Factory(viewModel.mediaOkHttpClient)
         val offlineManager = viewModel.offlineDownloadManager
+        val streamCache = offlineManager?.getStreamCache()
+        val onlineFactory = if (streamCache != null) {
+            CachingOnlineMediaDataSource.Factory(
+                upstreamFactory = baseOnlineFactory,
+                streamCache = streamCache,
+                contextProvider = { viewModel.currentStreamCacheContext() },
+                ioScope = viewModel.streamCacheScope
+            )
+        } else {
+            baseOnlineFactory
+        }
         val dataSourceFactory = if (offlineManager != null) {
             HybridMediaDataSource.Factory(
                 offlineFactory = EncryptedChunkDataSource.Factory(offlineManager),
@@ -241,7 +253,9 @@ fun VideoPlayerScreen(
             val targetStartPos = uiState.resumePositionMs.coerceAtLeast(0L)
             val shouldPlay = !userPaused
             viewModel.setPlayWhenReady(shouldPlay)
-            exoPlayer.setMediaItem(MediaItem.fromUri(media.streamUrl), targetStartPos)
+            val itemBuilder = MediaItem.Builder().setUri(media.streamUrl)
+            media.mimeType?.takeIf { it.isNotBlank() }?.let { itemBuilder.setMimeType(it) }
+            exoPlayer.setMediaItem(itemBuilder.build(), targetStartPos)
             exoPlayer.prepare()
             exoPlayer.playWhenReady = shouldPlay
         }

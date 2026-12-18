@@ -2,6 +2,8 @@ package com.example.core.offline
 
 import com.example.domain.model.OfflineDownloadItem
 import com.example.domain.model.OfflineDownloadStatus
+import com.example.domain.model.OfflineQualityPreset
+import com.example.domain.model.OfflineSourceType
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import java.io.File
@@ -30,28 +32,40 @@ data class OfflineDownloadItemEntity(
     val ciphertextPath: String,
     val wrappedKeyIvBase64: String,
     val wrappedKeyCipherBase64: String,
-    val downloadUrl: String,
-    val mimeType: String,
-    val errorMessage: String?,
-    val updatedAtMs: Long
+    val downloadUrl: String = "",
+    val mimeType: String = "video/mp4",
+    val errorMessage: String? = null,
+    val updatedAtMs: Long = 0L,
+    val requestedQuality: String = OfflineQualityPreset.DEFAULT.key,
+    val resolvedQuality: String = OfflineQualityPreset.DEFAULT.key,
+    val videoCodec: String = "h264",
+    val sourceType: String = OfflineSourceType.MP4.name,
+    val completedChunksMaskHex: String = "",
+    val reusedCachedBytes: Long = 0L
 )
 
 @JsonClass(generateAdapter = true)
 data class OfflineQueueSnapshotEntity(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
     val wifiOnly: Boolean = false,
+    val defaultQuality: String = OfflineQualityPreset.DEFAULT.key,
+    val rememberQualityChoice: Boolean = false,
     val items: List<OfflineDownloadItemEntity> = emptyList()
 )
 
 data class OfflineQueueSnapshot(
     val wifiOnly: Boolean = false,
+    val defaultQuality: String = OfflineQualityPreset.DEFAULT.key,
+    val rememberQualityChoice: Boolean = false,
     val items: List<OfflineDownloadItem> = emptyList()
 )
 
 /**
  * Atomic JSON persistence inside app-private `noBackupFilesDir/offline_media/` so download queue
- * state, resume checkpoints, and Keystore-wrapped DEK metadata survive app restarts without ever
- * leaking into cloud backups or MediaStore.
+ * state, resume checkpoints, quality preferences, and Keystore-wrapped DEK metadata survive app
+ * restarts without ever leaking into cloud backups or MediaStore.
+ *
+ * Backward compatible with `schemaVersion = 1` snapshots.
  */
 class OfflineQueueStore(
     private val storageDir: File,
@@ -69,6 +83,8 @@ class OfflineQueueStore(
             val entity = adapter.fromJson(raw) ?: return OfflineQueueSnapshot()
             OfflineQueueSnapshot(
                 wifiOnly = entity.wifiOnly,
+                defaultQuality = OfflineQualityPreset.fromKey(entity.defaultQuality).key,
+                rememberQualityChoice = entity.rememberQualityChoice,
                 items = entity.items.map { it.toDomain() }
             )
         }.getOrElse {
@@ -80,8 +96,10 @@ class OfflineQueueStore(
     fun save(snapshot: OfflineQueueSnapshot) {
         if (!storageDir.exists()) storageDir.mkdirs()
         val entity = OfflineQueueSnapshotEntity(
-            schemaVersion = 1,
+            schemaVersion = CURRENT_SCHEMA_VERSION,
             wifiOnly = snapshot.wifiOnly,
+            defaultQuality = OfflineQualityPreset.fromKey(snapshot.defaultQuality).key,
+            rememberQualityChoice = snapshot.rememberQualityChoice,
             items = snapshot.items.map { it.toEntity() }
         )
         val json = adapter.toJson(entity)
@@ -120,7 +138,13 @@ class OfflineQueueStore(
             downloadUrl = downloadUrl,
             mimeType = mimeType,
             errorMessage = errorMessage,
-            updatedAtMs = updatedAtMs
+            updatedAtMs = updatedAtMs,
+            requestedQuality = requestedQuality,
+            resolvedQuality = resolvedQuality,
+            videoCodec = videoCodec,
+            sourceType = sourceType,
+            completedChunksMaskHex = completedChunksMaskHex,
+            reusedCachedBytes = reusedCachedBytes
         )
 
     private fun OfflineDownloadItemEntity.toDomain(): OfflineDownloadItem {
@@ -152,11 +176,19 @@ class OfflineQueueStore(
             downloadUrl = downloadUrl,
             mimeType = mimeType,
             errorMessage = errorMessage,
-            updatedAtMs = updatedAtMs
+            updatedAtMs = updatedAtMs,
+            requestedQuality = OfflineQualityPreset.fromKey(requestedQuality).key,
+            resolvedQuality = OfflineQualityPreset.fromKey(resolvedQuality.ifBlank { requestedQuality }).key,
+            videoCodec = videoCodec.ifBlank { "h264" },
+            sourceType = sourceType.ifBlank { OfflineSourceType.fromMimeOrUrl(mimeType, downloadUrl).name },
+            completedChunksMaskHex = completedChunksMaskHex,
+            reusedCachedBytes = reusedCachedBytes
         )
     }
 
     companion object {
         private const val QUEUE_FILE_NAME = "queue_v1.json"
+        const val CURRENT_SCHEMA_VERSION = 2
     }
 }
+

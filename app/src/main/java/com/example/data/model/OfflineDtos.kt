@@ -25,6 +25,21 @@ data class OfflineCapabilitiesResponseDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class OfflineVariantDto(
+    @Json(name = "quality") val quality: String? = null,
+    @Json(name = "label") val label: String? = null,
+    @Json(name = "codec") val codec: String? = null,
+    @Json(name = "mime_type") val mimeType: String? = null,
+    @Json(name = "source_type") val sourceType: String? = null,
+    @Json(name = "width") val width: Int? = null,
+    @Json(name = "height") val height: Int? = null,
+    @Json(name = "bitrate_bps") val bitrateBps: Long? = null,
+    @Json(name = "estimated_bytes") val estimatedBytes: Long? = null,
+    @Json(name = "is_recommended") val isRecommended: Boolean? = null,
+    @Json(name = "download_url") val downloadUrl: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class OfflineEligibilityResponseDto(
     @Json(name = "success") val success: Boolean? = null,
     @Json(name = "lesson_id") val lessonId: Long? = null,
@@ -32,12 +47,18 @@ data class OfflineEligibilityResponseDto(
     @Json(name = "reason") val reason: String? = null,
     @Json(name = "code") val code: String? = null,
     @Json(name = "error") val error: String? = null,
-    @Json(name = "message") val message: String? = null
+    @Json(name = "message") val message: String? = null,
+    @Json(name = "default_quality") val defaultQuality: String? = null,
+    @Json(name = "duration_seconds") val durationSeconds: Long? = null,
+    @Json(name = "variants") val variants: List<OfflineVariantDto>? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class OfflineGrantRequestDto(
-    @Json(name = "device_id") val deviceId: String
+    @Json(name = "device_id") val deviceId: String,
+    @Json(name = "preferred_quality") val preferredQuality: String? = null,
+    @Json(name = "supported_codecs") val supportedCodecs: List<String>? = null,
+    @Json(name = "accepted_formats") val acceptedFormats: List<String>? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -58,6 +79,11 @@ data class OfflineGrantResponseDto(
     @Json(name = "download_expires_at_epoch_ms") val downloadExpiresAtEpochMs: Long? = null,
     @Json(name = "mime_type") val mimeType: String? = null,
     @Json(name = "total_bytes") val totalBytes: Long? = null,
+    @Json(name = "quality") val quality: String? = null,
+    @Json(name = "selected_quality") val selectedQuality: String? = null,
+    @Json(name = "codec") val codec: String? = null,
+    @Json(name = "source_type") val sourceType: String? = null,
+    @Json(name = "variants") val variants: List<OfflineVariantDto>? = null,
     // 202 preparing fields
     @Json(name = "status") val status: String? = null,
     @Json(name = "retry_after_seconds") val retryAfterSeconds: Long? = null,

@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.offline.OfflineDownloadManager
 import com.example.domain.model.OfflineCourseGroup
+import com.example.domain.model.OfflineDownloadItem
+import com.example.domain.model.OfflineQualityPreset
 import com.example.domain.repository.AuthRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,7 +21,9 @@ data class DownloadsUiState(
     val totalStorageBytes: Long = 0L,
     val wifiOnly: Boolean = false,
     val isOfflineFeatureEnabled: Boolean = false,
-    val isRefreshingGrants: Boolean = false
+    val isRefreshingGrants: Boolean = false,
+    val defaultQuality: OfflineQualityPreset = OfflineQualityPreset.DEFAULT,
+    val availableStorageBytes: Long? = null
 )
 
 @HiltViewModel
@@ -34,8 +38,9 @@ class DownloadsViewModel @Inject constructor(
         offlineDownloadManager.downloads,
         offlineDownloadManager.totalStorageUsedBytes,
         offlineDownloadManager.wifiOnly,
+        offlineDownloadManager.defaultQuality,
         isRefreshingGrants
-    ) { items, totalBytes, wifiOnly, refreshing ->
+    ) { items, totalBytes, wifiOnly, defaultQuality, refreshing ->
         val groups = items
             .groupBy { it.courseId to it.courseTitle.ifBlank { "Course #${it.courseId}" } }
             .map { (key, courseItems) ->
@@ -52,7 +57,9 @@ class DownloadsViewModel @Inject constructor(
             totalStorageBytes = totalBytes,
             wifiOnly = wifiOnly,
             isOfflineFeatureEnabled = offlineDownloadManager.isOfflineFeatureEnabled,
-            isRefreshingGrants = refreshing
+            isRefreshingGrants = refreshing,
+            defaultQuality = defaultQuality,
+            availableStorageBytes = runCatching { offlineDownloadManager.availableStorageBytes() }.getOrNull()
         )
     }.stateIn(
         scope = viewModelScope,
@@ -88,6 +95,21 @@ class DownloadsViewModel @Inject constructor(
 
     fun setWifiOnly(enabled: Boolean) {
         offlineDownloadManager.setWifiOnly(enabled)
+    }
+
+    fun setDefaultQuality(preset: OfflineQualityPreset) {
+        offlineDownloadManager.setDefaultQuality(preset)
+    }
+
+    fun changeDownloadQuality(item: OfflineDownloadItem, preset: OfflineQualityPreset) {
+        offlineDownloadManager.enqueueDownload(
+            lessonId = item.lessonId,
+            courseId = item.courseId,
+            courseTitle = item.courseTitle,
+            lessonTitle = item.lessonTitle,
+            preferredQuality = preset.key,
+            forceRedownload = true
+        )
     }
 
     fun recheckGrants() {

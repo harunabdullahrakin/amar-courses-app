@@ -107,6 +107,13 @@ import com.example.domain.usecase.GetCourseStructureUseCase
 import com.example.feature.widget.PinWidgetOutcome
 import com.example.feature.widget.StudyWidgetPinner
 import com.example.feature.widget.StudyWidgetSyncController
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontWeight
+import com.example.core.offline.DeviceCodecCapabilities
+import com.example.domain.model.OfflineQualityPreset
+import com.example.feature.downloads.OfflineQualityPickerSheet
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -772,12 +779,26 @@ class CurriculumBrowserViewModel @Inject constructor(
         _lessonMaterialsState.update { it.copy(openErrorMessage = null) }
     }
 
-    fun startOfflineDownload(lesson: VideoLesson, courseTitle: String) {
+    val defaultDownloadQuality: StateFlow<OfflineQualityPreset> = offlineDownloadManager.defaultQuality
+    val rememberQualityChoice: StateFlow<Boolean> = offlineDownloadManager.rememberQualityChoice
+
+    fun setDefaultDownloadQuality(preset: OfflineQualityPreset, rememberChoice: Boolean) {
+        offlineDownloadManager.setDefaultQuality(preset, rememberChoice)
+    }
+
+    fun startOfflineDownload(
+        lesson: VideoLesson,
+        courseTitle: String,
+        preferredQuality: String? = null,
+        forceRedownload: Boolean = false
+    ) {
         val result = offlineDownloadManager.enqueueDownload(
             lessonId = lesson.id,
             courseId = lesson.courseId,
             courseTitle = courseTitle,
-            lessonTitle = lesson.title
+            lessonTitle = lesson.title,
+            preferredQuality = preferredQuality,
+            forceRedownload = forceRedownload
         )
         if (result is AppResult.Error) {
             _bookmarkError.value = result.message
@@ -1571,6 +1592,10 @@ fun LessonDetailsScreen(
     val bookmarkedIds by viewModel.bookmarkedLessonIds.collectAsStateWithLifecycle()
     val eligibilityMap by viewModel.offlineEligibility.collectAsStateWithLifecycle()
     val downloadsMap by viewModel.offlineDownloadsByLesson.collectAsStateWithLifecycle()
+    val defaultQuality by viewModel.defaultDownloadQuality.collectAsStateWithLifecycle()
+    val rememberQualityChoice by viewModel.rememberQualityChoice.collectAsStateWithLifecycle()
+    var showQualityPickerForLesson by remember(lessonId) { mutableStateOf(false) }
+    val hevcSupported = remember { DeviceCodecCapabilities.supportsHevc() }
     val isBookmarked = lessonId in bookmarkedIds
 
     LaunchedEffect(lessonId) {
@@ -1646,10 +1671,18 @@ fun LessonDetailsScreen(
                     materialsState = materialsState,
                     sheetDownloads = sheetDownloads,
                     onPlayLesson = onPlayLesson,
-                    onStartOfflineDownload = { viewModel.startOfflineDownload(lesson, courseTitle) },
+                    onStartOfflineDownload = {
+                        if (rememberQualityChoice) {
+                            viewModel.startOfflineDownload(lesson, courseTitle, defaultQuality.key)
+                        } else {
+                            showQualityPickerForLesson = true
+                        }
+                    },
                     onPauseOfflineDownload = { viewModel.pauseOfflineDownload(lesson.id) },
                     onResumeOfflineDownload = { viewModel.resumeOfflineDownload(lesson.id) },
                     onRetryOfflineDownload = { viewModel.retryOfflineDownload(lesson.id) },
+                    preferredQualityLabel = defaultQuality.shortLabel,
+                    onChangeQualityClick = { showQualityPickerForLesson = true },
                     onDocumentActionClick = { doc ->
                         viewModel.openOrDownloadLectureSheet(doc, onDocumentClick)
                     },
@@ -1660,6 +1693,40 @@ fun LessonDetailsScreen(
                         .fillMaxSize()
                         .padding(innerPadding)
                 )
+
+                if (showQualityPickerForLesson) {
+                    OfflineQualityPickerSheet(
+                        lessonTitle = lesson.title,
+                        eligibility = eligibilityMap[lesson.id],
+                        existingDownload = downloadsMap[lesson.id],
+                        initialQuality = defaultQuality,
+                        initialRememberChoice = rememberQualityChoice,
+                        hevcSupported = hevcSupported,
+                        onConfirmDownload = { preset, rememberSelection ->
+                            showQualityPickerForLesson = false
+                            viewModel.setDefaultDownloadQuality(preset, rememberSelection)
+                            val existingReady = downloadsMap[lesson.id]?.status == OfflineDownloadStatus.READY
+                            viewModel.startOfflineDownload(
+                                lesson = lesson,
+                                courseTitle = courseTitle,
+                                preferredQuality = preset.key,
+                                forceRedownload = existingReady
+                            )
+                        },
+                        onDismiss = { showQualityPickerForLesson = false },
+                        onPlayExisting = if (downloadsMap[lesson.id]?.status == OfflineDownloadStatus.READY) {
+                            {
+                                showQualityPickerForLesson = false
+                                onPlayLesson(
+                                    lesson.id,
+                                    lesson.courseId.takeIf { it > 0L } ?: courseId,
+                                    lesson.title,
+                                    courseTitle
+                                )
+                            }
+                        } else null
+                    )
+                }
             }
         }
     }
@@ -1683,7 +1750,9 @@ internal fun LessonDetailsContent(
     onRetryMaterials: () -> Unit,
     onOpenYouTubeUrl: (String) -> Unit,
     onDismissOpenError: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    preferredQualityLabel: String = OfflineQualityPreset.DEFAULT.shortLabel,
+    onChangeQualityClick: (() -> Unit)? = null
 ) {
     LazyColumn(
         modifier = modifier.testTag("lesson_details_list"),
@@ -1749,7 +1818,9 @@ internal fun LessonDetailsContent(
                             onDownloadClick = onStartOfflineDownload,
                             onPauseClick = onPauseOfflineDownload,
                             onResumeClick = onResumeOfflineDownload,
-                            onRetryClick = onRetryOfflineDownload
+                            onRetryClick = onRetryOfflineDownload,
+                            preferredQualityLabel = preferredQualityLabel,
+                            onChangeQualityClick = onChangeQualityClick
                         )
                     } else {
                         Surface(
@@ -1792,7 +1863,9 @@ internal fun LessonOfflineDownloadSection(
     onDownloadClick: () -> Unit,
     onPauseClick: () -> Unit,
     onResumeClick: () -> Unit,
-    onRetryClick: () -> Unit
+    onRetryClick: () -> Unit,
+    preferredQualityLabel: String = OfflineQualityPreset.DEFAULT.shortLabel,
+    onChangeQualityClick: (() -> Unit)? = null
 ) {
     if (!lesson.isPlayableVideo) return
     val isAllowed = eligibility?.isAllowed == true
@@ -1837,6 +1910,31 @@ internal fun LessonOfflineDownloadSection(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Download for Offline")
                 }
+                if (onChangeQualityClick != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (preferredQualityLabel == OfflineQualityPreset.RECOMMENDED.shortLabel) {
+                                "Quality: $preferredQualityLabel (Recommended)"
+                            } else {
+                                "Quality: $preferredQualityLabel"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(
+                            onClick = onChangeQualityClick,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("lesson_change_quality_${lesson.id}")
+                        ) {
+                            Text("Change")
+                        }
+                    }
+                }
             }
             OfflineDownloadStatus.READY -> {
                 Surface(
@@ -1846,22 +1944,47 @@ internal fun LessonOfflineDownloadSection(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DownloadDone,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Saved offline (${OfflineDownloadManager.formatBytes(downloadItem.downloadedBytes)})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DownloadDone,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            val qualityInfo = downloadItem.qualityBadgeText.takeIf { it.isNotBlank() }
+                                ?.let { "$it • " }.orEmpty()
+                            Text(
+                                text = "Saved offline ($qualityInfo${OfflineDownloadManager.formatBytes(downloadItem.downloadedBytes)})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (onChangeQualityClick != null) {
+                                TextButton(
+                                    onClick = onChangeQualityClick,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("lesson_change_quality_${lesson.id}")
+                                ) {
+                                    Text("Quality")
+                                }
+                            }
+                        }
+                        if (downloadItem.reusedCachedBytes > 0L) {
+                            Text(
+                                text = "Reused ${OfflineDownloadManager.formatBytes(downloadItem.reusedCachedBytes)} from encrypted stream cache",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
                     }
                 }
             }
@@ -1879,6 +2002,14 @@ internal fun LessonOfflineDownloadSection(
                 } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(6.dp))
                 }
+                val speedText = downloadItem.downloadSpeedBytesPerSec
+                    .takeIf { it > 0L && downloadItem.status == OfflineDownloadStatus.DOWNLOADING }
+                    ?.let { OfflineDownloadManager.formatSpeed(it) }
+                val etaText = downloadItem.etaSeconds
+                    ?.takeIf { it > 0L && downloadItem.status == OfflineDownloadStatus.DOWNLOADING }
+                    ?.let { OfflineDownloadManager.formatEta(it) }
+                val qualityPrefix = downloadItem.qualityBadgeText.takeIf { it.isNotBlank() }
+
                 val progressDetail = when {
                     !downloadItem.preparingPhase.isNullOrBlank() -> {
                         val pct = downloadItem.preparingProgressPercent
@@ -1890,18 +2021,27 @@ internal fun LessonOfflineDownloadSection(
                     }
                     downloadItem.totalBytes != null && downloadItem.totalBytes > 0L -> {
                         val pct = downloadItem.progressPercent ?: 0
-                        "${OfflineDownloadManager.formatBytes(downloadItem.downloadedBytes)} / ${OfflineDownloadManager.formatBytes(downloadItem.totalBytes)} ($pct%)"
+                        val sizePart = "${OfflineDownloadManager.formatBytes(downloadItem.downloadedBytes)} / ${OfflineDownloadManager.formatBytes(downloadItem.totalBytes)} ($pct%)"
+                        listOfNotNull(qualityPrefix, sizePart, speedText, etaText).joinToString(" • ")
                     }
                     downloadItem.downloadedBytes > 0L -> {
-                        "${OfflineDownloadManager.formatBytes(downloadItem.downloadedBytes)} downloaded"
+                        val sizePart = "${OfflineDownloadManager.formatBytes(downloadItem.downloadedBytes)} downloaded"
+                        listOfNotNull(qualityPrefix, sizePart, speedText, etaText).joinToString(" • ")
                     }
-                    else -> null
+                    else -> qualityPrefix
                 }
                 if (progressDetail != null) {
                     Text(
                         text = progressDetail,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (downloadItem.reusedCachedBytes > 0L) {
+                    Text(
+                        text = "Reused ${OfflineDownloadManager.formatBytes(downloadItem.reusedCachedBytes)} from stream cache",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
                 OutlinedButton(

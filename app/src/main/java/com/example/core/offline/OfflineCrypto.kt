@@ -259,8 +259,15 @@ class EncryptedChunkFileReader(
     private val raf = RandomAccessFile(file, "r")
     private val maxFrameBytes = ChunkedMediaCipher.maxFrameBytes(chunkSize)
     private val frameScratch = ByteArray(maxFrameBytes)
-    private var cachedChunkIndex: Int = -1
-    private var cachedPlaintext: ByteArray? = null
+    private val chunkLru = object : LinkedHashMap<Int, ByteArray>(MAX_CACHED_CHUNKS + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ByteArray>?): Boolean {
+            if (size > MAX_CACHED_CHUNKS) {
+                eldest?.value?.let { Arrays.fill(it, 0) }
+                return true
+            }
+            return false
+        }
+    }
     private var closed = false
 
     @Synchronized
@@ -290,15 +297,7 @@ class EncryptedChunkFileReader(
     }
 
     private fun loadAndAuthenticateChunk(chunkIndex: Int): ByteArray {
-        val existing = cachedPlaintext
-        if (cachedChunkIndex == chunkIndex && existing != null) {
-            return existing
-        }
-
-        // Wipe previous cached plaintext before loading the next chunk to keep plaintext memory bounded.
-        existing?.let { Arrays.fill(it, 0) }
-        cachedPlaintext = null
-        cachedChunkIndex = -1
+        chunkLru[chunkIndex]?.let { return it }
 
         val fileOffset = ChunkedMediaCipher.chunkFileOffset(chunkIndex, chunkSize)
         val fileLen = raf.length()
@@ -323,8 +322,7 @@ class EncryptedChunkFileReader(
             chunkSize = chunkSize,
             binding = binding
         )
-        cachedChunkIndex = chunkIndex
-        cachedPlaintext = decrypted
+        chunkLru[chunkIndex] = decrypted
         return decrypted
     }
 
@@ -332,11 +330,14 @@ class EncryptedChunkFileReader(
     override fun close() {
         if (closed) return
         closed = true
-        cachedPlaintext?.let { Arrays.fill(it, 0) }
-        cachedPlaintext = null
-        cachedChunkIndex = -1
+        chunkLru.values.forEach { Arrays.fill(it, 0) }
+        chunkLru.clear()
         Arrays.fill(frameScratch, 0)
         Arrays.fill(rawDek, 0)
         raf.close()
+    }
+
+    private companion object {
+        const val MAX_CACHED_CHUNKS = 3
     }
 }
