@@ -165,6 +165,37 @@ class AuthRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun refreshProfile() {
+        val session = sessionManager.loadSession() ?: return
+        if (!offlineNetworkStatus.isNetworkConnected()) return
+        when (val result = safeApiCall { apiService.getMe() }) {
+            is AppResult.Success -> result.data.toDomainUser()?.takeIf { it.id == session.user.id }?.let {
+                sessionManager.updateUser(it, session.token)
+            }
+            is AppResult.Error -> Unit
+        }
+    }
+
+    override suspend fun setBetaEnrollment(enrolled: Boolean): AppResult<User> = safeApiCall {
+        val session = sessionManager.loadSession() ?: error("Sign in to join or leave beta.")
+        val preference = if (enrolled) apiService.joinBeta() else apiService.leaveBeta()
+        val current = sessionManager.loadSession()?.takeIf { it.token == session.token }
+            ?: error("Your session changed. Try again.")
+        val user = current.user.copy(betaEnrolled = preference.preferredChannel == "beta")
+        sessionManager.updateUser(user, session.token)
+        user
+    }
+
+    override suspend fun setAvatar(avatarId: String?): AppResult<User> = safeApiCall {
+        val session = sessionManager.loadSession() ?: error("Sign in to update your profile.")
+        val payload = com.example.data.model.AvatarSelectionDto(avatarId ?: "default")
+        val user = apiService.setAvatar(payload).toDomainUser()
+            ?: error("The server did not confirm the profile picture.")
+        check(user.id == session.user.id)
+        sessionManager.updateUser(user, session.token)
+        user
+    }
+
     override suspend fun logout(): AppResult<Unit> {
         return try {
             safeApiCall {

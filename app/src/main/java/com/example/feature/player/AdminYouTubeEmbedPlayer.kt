@@ -2,6 +2,7 @@ package com.example.feature.player
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Handler
@@ -18,6 +19,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,8 +47,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -69,6 +73,7 @@ internal fun YouTubeEmbedSurface(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val activity = context.findActivity()
     val currentOnEmbedError by rememberUpdatedState(onEmbedError)
     val currentOnPosition by rememberUpdatedState(onPosition)
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -104,6 +109,9 @@ internal fun YouTubeEmbedSurface(
         }
     }
 
+    var fullscreen by remember(webView) { mutableStateOf(false) }
+    BackHandler(enabled = fullscreen) { webView.webChromeClient?.onHideCustomView() }
+
     DisposableEffect(webView) {
         val readinessTimeout = Runnable { currentOnEmbedError("YouTube player did not load.") }
         mainHandler.postDelayed(readinessTimeout, 15_000L)
@@ -130,7 +138,42 @@ internal fun YouTubeEmbedSurface(
         }
         webView.addJavascriptInterface(jsBridge, JS_BRIDGE_NAME)
         webView.webChromeClient = object : WebChromeClient() {
+            private var customView: View? = null
+            private var customCallback: CustomViewCallback? = null
+            private var previousOrientation: Int? = null
+
             override fun getDefaultVideoPoster(): android.graphics.Bitmap? = null
+
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                val owner = activity
+                val host = owner?.window?.decorView as? FrameLayout
+                if (owner == null || host == null || customView != null) {
+                    callback.onCustomViewHidden()
+                    return
+                }
+                customView = view
+                customCallback = callback
+                previousOrientation = owner.requestedOrientation
+                view.setBackgroundColor(AndroidColor.BLACK)
+                host.addView(view, FrameLayout.LayoutParams(-1, -1))
+                fullscreen = true
+                owner.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                setImmersiveSystemBars(owner, hidden = true)
+            }
+
+            override fun onHideCustomView() {
+                val view = customView ?: return
+                (view.parent as? ViewGroup)?.removeView(view)
+                customView = null
+                val callback = customCallback
+                customCallback = null
+                fullscreen = false
+                activity?.let { owner ->
+                    previousOrientation?.let { owner.requestedOrientation = it }
+                    setImmersiveSystemBars(owner, hidden = false)
+                }
+                callback?.onCustomViewHidden()
+            }
         }
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -185,6 +228,7 @@ internal fun YouTubeEmbedSurface(
         }
 
         onDispose {
+            webView.webChromeClient?.onHideCustomView()
             mainHandler.removeCallbacks(readinessTimeout)
             mainHandler.removeCallbacksAndMessages(null)
             runCatching {

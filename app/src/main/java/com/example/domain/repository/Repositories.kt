@@ -35,6 +35,10 @@ import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 interface AuthRepository {
+    suspend fun refreshProfile() = Unit
+    suspend fun setBetaEnrollment(enrolled: Boolean): AppResult<User> = AppResult.Error("Beta enrollment is unavailable.")
+    suspend fun setAvatar(avatarId: String?): AppResult<User> = AppResult.Error("Profile pictures are unavailable.")
+
     val currentUser: Flow<User?>
     val isAuthenticated: Flow<Boolean>
     suspend fun hasStoredSession(): Boolean
@@ -149,8 +153,10 @@ interface LessonBookmarkRepository {
 
 interface UserPreferencesRepository {
     val themeMode: Flow<AppThemeMode>
+    val accent: Flow<com.example.domain.model.AppAccent>
     val language: Flow<AppLanguage>
     suspend fun setThemeMode(mode: AppThemeMode)
+    suspend fun setAccent(accent: com.example.domain.model.AppAccent)
     suspend fun setLanguage(language: AppLanguage)
 }
 

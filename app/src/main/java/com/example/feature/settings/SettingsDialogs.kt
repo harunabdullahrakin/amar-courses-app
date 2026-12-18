@@ -41,7 +41,8 @@ fun ThemeSelectorDialog(
     val options = listOf(
         AppThemeMode.SYSTEM to strings.themeSystem,
         AppThemeMode.LIGHT to strings.themeLight,
-        AppThemeMode.DARK to strings.themeDark
+        AppThemeMode.DARK to strings.themeDark,
+        AppThemeMode.AMOLED to "AMOLED Black"
     )
 
     AlertDialog(

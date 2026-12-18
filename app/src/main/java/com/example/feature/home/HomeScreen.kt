@@ -214,6 +214,7 @@ fun HomeScreen(
                         }
                         UserAvatar(
                             name = user?.name ?: strings.appName,
+                            avatarId = user?.avatarId,
                             size = 40.dp,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -622,12 +623,14 @@ private fun ContinueWatchingCard(
                 .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_course_placeholder_1796983730084),
-                contentDescription = progress.lessonTitle,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            com.example.core.designsystem.components.LessonThumbnail(progress.lessonId, Modifier.fillMaxSize()) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_course_placeholder_1796983730084),
+                    contentDescription = progress.lessonTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()

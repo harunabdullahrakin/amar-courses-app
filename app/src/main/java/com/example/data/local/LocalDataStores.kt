@@ -36,8 +36,18 @@ class UserPreferencesDataStore @Inject constructor(
         when (prefs[KEY_THEME_MODE]) {
             AppThemeMode.LIGHT.name -> AppThemeMode.LIGHT
             AppThemeMode.DARK.name -> AppThemeMode.DARK
+            AppThemeMode.AMOLED.name -> AppThemeMode.AMOLED
             else -> AppThemeMode.SYSTEM
         }
+    }
+
+    val accent: Flow<com.example.domain.model.AppAccent> = context.appPreferencesDataStore.data.map { prefs ->
+        com.example.domain.model.AppAccent.entries.firstOrNull { it.name == prefs[KEY_ACCENT] }
+            ?: com.example.domain.model.AppAccent.AMAR
+    }
+
+    suspend fun setAccent(accent: com.example.domain.model.AppAccent) {
+        context.appPreferencesDataStore.edit { prefs -> prefs[KEY_ACCENT] = accent.name }
     }
 
     val language: Flow<AppLanguage> = context.appPreferencesDataStore.data.map { prefs ->
@@ -61,6 +71,7 @@ class UserPreferencesDataStore @Inject constructor(
 
     private companion object {
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        val KEY_ACCENT = stringPreferencesKey("theme_accent")
         val KEY_LANGUAGE = stringPreferencesKey("language_code")
     }
 }

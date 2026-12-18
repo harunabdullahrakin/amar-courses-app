@@ -2,8 +2,11 @@ package com.example.core.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.content.FileProvider
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -30,6 +33,14 @@ interface PackageInstallPermissionChecker {
     fun canRequestPackageInstalls(): Boolean
 }
 
+fun interface BetaUpdateEligibility {
+    suspend fun isEnrolled(): Boolean
+}
+
+fun interface ManagedUpdateFeed {
+    suspend fun check(): ManagedUpdateDto?
+}
+
 interface ApkInstaller {
     fun installApk(apkFile: File): Boolean
     fun openUnknownAppSourcesSettings(): Boolean
@@ -50,6 +61,7 @@ class AndroidApkInstaller(
 
     override fun installApk(apkFile: File): Boolean {
         return runCatching {
+            if (!matchesInstalledApplication(apkFile)) return false
             val authority = "${context.packageName}.update.fileprovider"
             val contentUri = FileProvider.getUriForFile(context, authority, apkFile)
             val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -60,6 +72,21 @@ class AndroidApkInstaller(
             context.startActivity(intent)
             true
         }.getOrDefault(false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun matchesInstalledApplication(file: File): Boolean {
+        val packages = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
+            else PackageManager.GET_SIGNATURES
+        val installed = packages.getPackageInfo(context.packageName, flags)
+        val download = packages.getPackageArchiveInfo(file.absolutePath, flags) ?: return false
+        if (download.packageName != context.packageName ||
+            PackageInfoCompat.getLongVersionCode(download) <= PackageInfoCompat.getLongVersionCode(installed) ||
+            (download.applicationInfo?.minSdkVersion ?: Int.MAX_VALUE) > Build.VERSION.SDK_INT) return false
+        val activeSigners = if (Build.VERSION.SDK_INT >= 28) installed.signingInfo?.apkContentsSigners else installed.signatures
+        val apkSigners = if (Build.VERSION.SDK_INT >= 28) download.signingInfo?.apkContentsSigners else download.signatures
+        return !activeSigners.isNullOrEmpty() && activeSigners.toSet() == apkSigners?.toSet()
     }
 
     override fun openUnknownAppSourcesSettings(): Boolean {
@@ -108,7 +135,9 @@ class AppUpdateManager(
     private val isStagingBuild: Boolean,
     private val apiBaseUrl: String = GITHUB_API_BASE_URL,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val allowLoopbackForTests: Boolean = false
+    private val allowLoopbackForTests: Boolean = false,
+    private val betaEligibility: BetaUpdateEligibility = BetaUpdateEligibility { false },
+    private val updateFeed: ManagedUpdateFeed = ManagedUpdateFeed { null }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val releasesAdapter = moshi.adapter<List<GitHubReleaseDto>>(
@@ -117,11 +146,14 @@ class AppUpdateManager(
 
     private val _state = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val state: StateFlow<AppUpdateState> = _state.asStateFlow()
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
     private var downloadJob: Job? = null
 
     fun checkForUpdates(isManualCheck: Boolean = false) {
         val current = _state.value
+        if (isManualCheck) _showUpdateDialog.value = true
         if (current is AppUpdateState.Downloading ||
             current is AppUpdateState.Verifying ||
             current is AppUpdateState.NeedsInstallPermission ||
@@ -132,6 +164,10 @@ class AppUpdateManager(
         scope.launch {
             checkForUpdatesSuspend(isManualCheck)
         }
+    }
+
+    fun postponeUpdate() {
+        _showUpdateDialog.value = false
     }
 
     internal suspend fun checkForUpdatesSuspend(isManualCheck: Boolean = false) {
@@ -152,6 +188,17 @@ class AppUpdateManager(
         }
 
         try {
+            val managed = updateFeed.check()
+            if (managed?.managed == true) {
+                val release = managed.update?.toRelease(sanitizedRepo, currentVersionCode)
+                if (managed.update != null && release == null) throw IOException("Invalid AmarStudy update metadata.")
+                _state.value = when {
+                    release != null -> AppUpdateState.UpdateRequired(release)
+                    isManualCheck -> AppUpdateState.UpToDate(currentVersionName)
+                    else -> AppUpdateState.Idle
+                }
+                return
+            }
             val url = "${apiBaseUrl.trimEnd('/')}/repos/$sanitizedRepo/releases?per_page=15"
             if (!AppUpdateVersionComparator.isTrustedGitHubUrl(url, allowLoopbackForTests)) {
                 throw IOException("Blocked untrusted update metadata endpoint.")
@@ -179,7 +226,8 @@ class AppUpdateManager(
                 currentVersionCode = currentVersionCode,
                 currentVersionName = currentVersionName,
                 isStagingBuild = isStagingBuild,
-                allowLoopbackForTests = allowLoopbackForTests
+                allowLoopbackForTests = allowLoopbackForTests,
+                betaOptIn = isManualCheck && betaEligibility.isEnrolled()
             )
 
             if (newerRelease != null) {
@@ -299,9 +347,9 @@ class AppUpdateManager(
 
             // Verify SHA-256 checksum whenever the GitHub Release provides a .sha256 asset.
             val shaUrl = release.sha256AssetUrl
-            if (shaUrl != null) {
+            if (shaUrl != null || release.expectedSha256 != null) {
                 _state.value = AppUpdateState.Verifying(release)
-                val expectedSha256 = fetchExpectedSha256(shaUrl)
+                val expectedSha256 = release.expectedSha256 ?: shaUrl?.let { fetchExpectedSha256(it) }
                 if (expectedSha256 == null || !expectedSha256.equals(actualSha256, ignoreCase = true)) {
                     partFile.delete()
                     _state.value = AppUpdateState.Error(
@@ -364,7 +412,9 @@ class AppUpdateManager(
             return
         }
         _state.value = AppUpdateState.ReadyToInstall(release, apkFile)
-        apkInstaller.installApk(apkFile)
+        if (!apkInstaller.installApk(apkFile)) {
+            _state.value = AppUpdateState.Error(release, "The downloaded APK could not be verified for this installation.", false)
+        }
     }
 
     fun openInstallPermissionSettings() {
@@ -374,15 +424,15 @@ class AppUpdateManager(
     fun onReturnFromSettings() {
         val current = _state.value
         if (current is AppUpdateState.NeedsInstallPermission) {
-            proceedToInstall(current.release, current.apkFile)
+            scope.launch { proceedToInstall(current.release, current.apkFile) }
         }
     }
 
     fun retriggerInstall() {
         val current = _state.value
         when (current) {
-            is AppUpdateState.ReadyToInstall -> proceedToInstall(current.release, current.apkFile)
-            is AppUpdateState.NeedsInstallPermission -> proceedToInstall(current.release, current.apkFile)
+            is AppUpdateState.ReadyToInstall -> scope.launch { proceedToInstall(current.release, current.apkFile) }
+            is AppUpdateState.NeedsInstallPermission -> scope.launch { proceedToInstall(current.release, current.apkFile) }
             else -> Unit
         }
     }

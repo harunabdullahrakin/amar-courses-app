@@ -1,5 +1,9 @@
 package com.example.core.designsystem.components
 
+import coil.compose.AsyncImage
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -277,11 +281,25 @@ fun ErrorStateView(
 }
 
 @Composable
+internal fun bundledAvatarIds(): List<String> {
+    val assets = LocalContext.current.assets
+    return remember(assets) {
+        assets.list("avatars").orEmpty()
+            .filter { it.matches(Regex("avatar-[0-9]{2}\\.webp")) }
+            .map { it.removeSuffix(".webp") }
+            .sorted()
+    }
+}
+
+@Composable
 fun UserAvatar(
     name: String,
     size: Dp = 44.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    avatarId: String? = null
 ) {
+    val avatars = bundledAvatarIds()
+    val selected = avatarId?.takeIf { it in avatars }
     val initials = name.trim()
         .split(Regex("\\s+"))
         .filter { it.isNotBlank() }
@@ -298,7 +316,14 @@ fun UserAvatar(
             .semantics { contentDescription = "Avatar for $name" },
         contentAlignment = Alignment.Center
     ) {
-        Text(
+        if (selected != null) {
+            AsyncImage(
+                model = "file:///android_asset/avatars/$selected.webp",
+                contentDescription = null,
+                modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else Text(
             text = initials,
             style = if (size >= 56.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,

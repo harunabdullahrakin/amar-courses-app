@@ -30,7 +30,9 @@ private data class StoredSessionPayload(
     val userId: String,
     val userName: String,
     val userEmail: String,
-    val userRole: String
+    val userRole: String,
+    val avatarId: String? = null,
+    val betaEnrolled: Boolean = false
 )
 
 /**
@@ -56,7 +58,9 @@ class SecureSessionStorage @Inject constructor(
                     id = payload.userId,
                     name = payload.userName,
                     email = payload.userEmail,
-                    role = payload.userRole
+                    role = payload.userRole,
+                    avatarId = payload.avatarId,
+                    betaEnrolled = payload.betaEnrolled
                 )
             )
         }.getOrNull()
@@ -71,7 +75,9 @@ class SecureSessionStorage @Inject constructor(
             userId = session.user.id,
             userName = session.user.name,
             userEmail = session.user.email,
-            userRole = session.user.role
+            userRole = session.user.role,
+            avatarId = session.user.avatarId,
+            betaEnrolled = session.user.betaEnrolled
         )
         val encrypted = cryptoManager.encrypt(json.encodeToString(payload))
         context.secureSessionDataStore.edit { prefs ->

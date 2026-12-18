@@ -52,8 +52,30 @@ interface AmarCoursesApiService {
         @Body request: GoogleAuthRequestDto
     ): GoogleAuthResponseDto
 
+    @POST("api/app/beta/join")
+    suspend fun joinBeta(): com.example.data.model.BetaPreferenceDto
+
+    @POST("api/app/beta/leave")
+    suspend fun leaveBeta(): com.example.data.model.BetaPreferenceDto
+
+    @POST("api/profile/avatar")
+    suspend fun setAvatar(@Body selection: com.example.data.model.AvatarSelectionDto): MeResponseDto
+
     @GET("api/auth/me")
     suspend fun getMe(): MeResponseDto
+
+    @GET("api/app/updates?platform=android")
+    suspend fun managedUpdate(
+        @Query("version_code") versionCode: Int,
+        @Query("sdk") sdk: Int
+    ): com.example.core.update.ManagedUpdateDto
+
+    @POST("api/app/bug-reports")
+    suspend fun submitBugReport(@Body report: com.example.core.update.AppBugReportDto): retrofit2.Response<Unit>
+
+    @retrofit2.http.Streaming
+    @GET("api/lessons/{id}/thumbnail")
+    suspend fun lessonThumbnail(@Path("id") id: Long): okhttp3.ResponseBody
 
     @POST("api/auth/logout")
     suspend fun logout(): Response<LogoutResponseDto>

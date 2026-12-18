@@ -50,8 +50,16 @@ data class UserDto(
     @Json(name = "id") val id: String,
     @Json(name = "name") val name: String? = null,
     @Json(name = "email") val email: String? = null,
-    @Json(name = "role") val role: String? = null
+    @Json(name = "role") val role: String? = null,
+    @Json(name = "avatar_id") val avatarId: String? = null,
+    @Json(name = "beta_enrolled") val betaEnrolled: Boolean = false
 )
+
+@JsonClass(generateAdapter = true)
+data class AvatarSelectionDto(@Json(name = "avatar_id") val avatarId: String?)
+
+@JsonClass(generateAdapter = true)
+data class BetaPreferenceDto(@Json(name = "preferred_channel") val preferredChannel: String)
 
 @JsonClass(generateAdapter = true)
 data class GoogleAuthResponseDto(
@@ -459,7 +467,9 @@ fun UserDto.toDomain(): User = User(
     id = id,
     name = name?.takeIf { it.isNotBlank() } ?: "Student",
     email = email.orEmpty(),
-    role = role?.takeIf { it.isNotBlank() } ?: "student"
+    role = role?.takeIf { it.isNotBlank() } ?: "student",
+    avatarId = avatarId,
+    betaEnrolled = betaEnrolled
 )
 
 fun MeResponseDto.toDomainUser(): User? {

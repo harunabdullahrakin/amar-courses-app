@@ -1,6 +1,5 @@
 package com.example.core.update
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -45,9 +44,7 @@ import com.example.core.designsystem.components.AmarStudyLogoBadge
 import com.example.core.offline.OfflineDownloadManager
 
 /**
- * Non-dismissible full-force update host shown whenever a newer GitHub Release is available.
- * Asks the user to allow downloading the update package, then automatically downloads, verifies
- * SHA-256 integrity, and opens Android's system Package Installer.
+ * Update dialog opened from Settings. Background checks update the settings row.
  */
 @Composable
 fun ForceUpdateHost(
@@ -55,7 +52,8 @@ fun ForceUpdateHost(
     onAllowAndUpdate: () -> Unit,
     onOpenInstallPermissionSettings: () -> Unit,
     onInstallNow: () -> Unit,
-    onOpenReleasePage: (String) -> Unit
+    onOpenReleasePage: (String) -> Unit,
+    onDismiss: () -> Unit
 ) {
     val isBlocking = when (updateState) {
         is AppUpdateState.UpdateRequired,
@@ -71,28 +69,28 @@ fun ForceUpdateHost(
 
     if (!isBlocking) return
 
-    // Prevent hardware/gesture back press from bypassing a mandatory update.
-    BackHandler(enabled = true) {}
-
     Dialog(
-        onDismissRequest = { /* Mandatory update cannot be dismissed */ },
+        onDismissRequest = onDismiss,
         properties = DialogProperties(
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
             usePlatformDefaultWidth = false
         )
     ) {
-        ForceUpdateCard(
-            updateState = updateState,
-            onAllowAndUpdate = onAllowAndUpdate,
-            onOpenInstallPermissionSettings = onOpenInstallPermissionSettings,
-            onInstallNow = onInstallNow,
-            onOpenReleasePage = onOpenReleasePage,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .testTag("force_update_dialog")
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            ForceUpdateCard(
+                updateState = updateState,
+                onAllowAndUpdate = onAllowAndUpdate,
+                onOpenInstallPermissionSettings = onOpenInstallPermissionSettings,
+                onInstallNow = onInstallNow,
+                onOpenReleasePage = onOpenReleasePage,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .testTag("force_update_dialog")
+            )
+            TextButton(onClick = onDismiss) { Text("Later") }
+        }
     }
 }
 

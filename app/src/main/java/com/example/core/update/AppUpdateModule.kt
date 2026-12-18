@@ -1,7 +1,11 @@
 package com.example.core.update
 
 import android.content.Context
+import android.os.Build
 import com.example.BuildConfig
+import com.example.core.security.SessionManager
+import com.example.data.remote.AmarCoursesApiService
+import retrofit2.HttpException
 import com.squareup.moshi.Moshi
 import dagger.Module
 import dagger.Provides
@@ -54,7 +58,9 @@ object AppUpdateModule {
         @UpdateOkHttpClient httpClient: OkHttpClient,
         moshi: Moshi,
         permissionChecker: PackageInstallPermissionChecker,
-        apkInstaller: ApkInstaller
+        apkInstaller: ApkInstaller,
+        sessionManager: SessionManager,
+        api: AmarCoursesApiService
     ): AppUpdateManager {
         val updatesDir = File(context.cacheDir, AppUpdateManager.UPDATES_CACHE_SUBDIR)
         return AppUpdateManager(
@@ -66,7 +72,16 @@ object AppUpdateModule {
             githubRepo = BuildConfig.GITHUB_RELEASE_REPO,
             currentVersionCode = BuildConfig.VERSION_CODE,
             currentVersionName = BuildConfig.VERSION_NAME,
-            isStagingBuild = BuildConfig.USE_STAGING_WORKER
+            isStagingBuild = BuildConfig.USE_STAGING_WORKER,
+            betaEligibility = BetaUpdateEligibility { sessionManager.loadSession()?.user?.betaEnrolled == true },
+            updateFeed = ManagedUpdateFeed {
+                if (sessionManager.loadSession() == null) null
+                else try {
+                    api.managedUpdate(BuildConfig.VERSION_CODE, Build.VERSION.SDK_INT)
+                } catch (failure: HttpException) {
+                    if (failure.code() in listOf(401, 404)) null else throw failure
+                }
+            }
         )
     }
 }

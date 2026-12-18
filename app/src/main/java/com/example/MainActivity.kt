@@ -37,6 +37,8 @@ class MainViewModel @Inject constructor(
 
     val themeMode: StateFlow<AppThemeMode> = preferencesRepository.themeMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppThemeMode.SYSTEM)
+    val accent = preferencesRepository.accent.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000),
+        com.example.domain.model.AppAccent.AMAR)
 
     val language: StateFlow<AppLanguage> = preferencesRepository.language
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppLanguage.ENGLISH)
@@ -44,6 +46,8 @@ class MainViewModel @Inject constructor(
     val sessionEvents: SharedFlow<SessionEvent> = sessionManager.sessionEvents
 
     val updateState: StateFlow<AppUpdateState> = appUpdateManager.state
+    val showUpdateDialog: StateFlow<Boolean> = appUpdateManager.showUpdateDialog
+    fun postponeUpdate() = appUpdateManager.postponeUpdate()
 
     fun checkForUpdates() = appUpdateManager.checkForUpdates(isManualCheck = false)
     fun allowAndDownloadUpdate() = appUpdateManager.allowAndDownloadUpdate()
@@ -65,23 +69,27 @@ class MainActivity : ComponentActivity() {
         mainViewModel.checkForUpdates()
         setContent {
             val themeMode by mainViewModel.themeMode.collectAsStateWithLifecycle()
+            val accent by mainViewModel.accent.collectAsStateWithLifecycle()
             val language by mainViewModel.language.collectAsStateWithLifecycle()
             val updateState by mainViewModel.updateState.collectAsStateWithLifecycle()
+            val showUpdateDialog by mainViewModel.showUpdateDialog.collectAsStateWithLifecycle()
 
             AmarCoursesTheme(
                 themeMode = themeMode,
-                language = language
+                language = language,
+                accent = accent
             ) {
                 AmarCoursesAppRoot(
                     language = language,
                     sessionEvents = mainViewModel.sessionEvents
                 )
-                ForceUpdateHost(
+                if (showUpdateDialog) ForceUpdateHost(
                     updateState = updateState,
                     onAllowAndUpdate = mainViewModel::allowAndDownloadUpdate,
                     onOpenInstallPermissionSettings = mainViewModel::openInstallPermissionSettings,
                     onInstallNow = mainViewModel::installDownloadedUpdate,
-                    onOpenReleasePage = mainViewModel::openReleasePage
+                    onOpenReleasePage = mainViewModel::openReleasePage,
+                    onDismiss = mainViewModel::postponeUpdate
                 )
             }
         }
