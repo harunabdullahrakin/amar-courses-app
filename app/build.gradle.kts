@@ -1,5 +1,16 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 
+abstract class RobolectricSdkArgsProvider : CommandLineArgumentProvider {
+  @get:InputDirectory
+  @get:PathSensitive(PathSensitivity.NONE)
+  abstract val sdkDir: DirectoryProperty
+
+  override fun asArguments(): Iterable<String> = listOf(
+    "-Drobolectric.offline=true",
+    "-Drobolectric.dependency.dir=${sdkDir.get().asFile.absolutePath}",
+  )
+}
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -18,6 +29,20 @@ val stableRelease = providers.gradleProperty("amarStableRelease").map { it.toBoo
 val releaseChannel = providers.gradleProperty("amarReleaseChannel").orElse("stable")
 val githubReleaseRepo = providers.gradleProperty("amarGithubRepo")
   .orElse("harunabdullahrakin/amar-courses-app")
+
+val robolectricSdk by configurations.creating {
+  isCanBeConsumed = false
+  isCanBeResolved = true
+  isTransitive = false
+}
+val robolectricSdkDir = layout.buildDirectory.dir("robolectric-sdk")
+val prepareRobolectricSdk by tasks.registering(Sync::class) {
+  from(robolectricSdk)
+  into(robolectricSdkDir)
+}
+val robolectricSdkArgs = objects.newInstance(RobolectricSdkArgsProvider::class.java).apply {
+  sdkDir.set(robolectricSdkDir)
+}
 
 android {
   namespace = "com.example"
@@ -83,7 +108,15 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { testTask ->
+        testTask.dependsOn(prepareRobolectricSdk)
+        testTask.jvmArgumentProviders.add(robolectricSdkArgs)
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -179,6 +212,7 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
+  robolectricSdk(libs.robolectric.android.all.instrumented)
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)
