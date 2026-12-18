@@ -62,7 +62,8 @@ object AppUpdateVersionComparator {
         currentVersionCode: Int,
         currentVersionName: String,
         isStagingBuild: Boolean,
-        allowLoopbackForTests: Boolean = false
+        allowLoopbackForTests: Boolean = false,
+        betaOptIn: Boolean = false
     ): AppReleaseInfo? {
         val installedStagingBuild = STAGING_VERSION_NAME_REGEX.find(currentVersionName)
             ?.groupValues?.getOrNull(1)?.toIntOrNull()
@@ -73,10 +74,10 @@ object AppUpdateVersionComparator {
             .asSequence()
             .filter { !it.draft }
             .filter { dto ->
-                if (isStagingBuild) {
-                    true
-                } else {
-                    !dto.prerelease
+                when {
+                    !dto.prerelease -> true
+                    dto.tagName.contains("-beta.", ignoreCase = true) -> betaOptIn
+                    else -> isStagingBuild && STAGING_VERSION_NAME_REGEX.containsMatchIn(currentVersionName)
                 }
             }
             .mapNotNull { dto -> toAppReleaseInfo(dto, isStagingBuild, allowLoopbackForTests) }

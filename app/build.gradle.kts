@@ -15,6 +15,7 @@ val useStagingWorker = providers.gradleProperty("amarStaging")
   .orElse(true)
 val stagingBuildNumber = providers.gradleProperty("amarStagingBuildNumber").map { it.toInt() }
 val stableRelease = providers.gradleProperty("amarStableRelease").map { it.toBoolean() }.orElse(false)
+val releaseChannel = providers.gradleProperty("amarReleaseChannel").orElse("stable")
 val githubReleaseRepo = providers.gradleProperty("amarGithubRepo")
   .orElse("harunabdullahrakin/amar-courses-app")
 
@@ -32,6 +33,7 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("boolean", "USE_STAGING_WORKER", "false")
+    buildConfigField("String", "RELEASE_CHANNEL", "\"${releaseChannel.get()}\"")
     buildConfigField("String", "GITHUB_RELEASE_REPO", "\"${githubReleaseRepo.get()}\"")
   }
 
@@ -93,7 +95,14 @@ androidComponents {
     if (stagingBuildNumber.isPresent) {
       variant.outputs.forEach {
         it.versionCode.set(stagingBuildNumber)
-        if (stableRelease.get()) it.versionName.set(stagingBuildNumber.map { build -> "1.0.$build" })
+        if (stableRelease.get()) it.versionName.set(stagingBuildNumber.map { build ->
+          val suffix = when (releaseChannel.get()) {
+            "beta" -> "-beta.1"
+            "internal" -> "-internal"
+            else -> ""
+          }
+          "1.0.$build$suffix"
+        })
       }
     }
   }

@@ -4,7 +4,9 @@ data class User(
     val id: String,
     val name: String,
     val email: String,
-    val role: String
+    val role: String,
+    val avatarId: String? = null,
+    val betaEnrolled: Boolean = false
 ) {
     val isAdmin: Boolean
         get() = role.trim().lowercase() in ADMIN_ROLES
@@ -484,9 +486,25 @@ data class WatchProgress(
 enum class AppThemeMode {
     SYSTEM,
     LIGHT,
-    DARK
+    DARK,
+    AMOLED
 }
 
+enum class AppAccent(val label: String, val light: Long, val dark: Long) {
+    AMAR("Amar Green", 0xFF047857, 0xFF6EE7B7),
+    OCEAN("Ocean Blue", 0xFF075985, 0xFF7DD3FC),
+    MIDNIGHT("Midnight Blue", 0xFF3730A3, 0xFFB6BDFF),
+    ROYAL("Royal Purple", 0xFF6B21A8, 0xFFD8B4FE),
+    ROSE("Rose Pink", 0xFF9D174D, 0xFFF9A8D4),
+    CRIMSON("Crimson Red", 0xFF991B1B, 0xFFFCA5A5),
+    SUNSET("Sunset Orange", 0xFF9A3412, 0xFFFDBA74),
+    EMERALD("Emerald Green", 0xFF166534, 0xFF86EFAC),
+    CYAN("Cyan", 0xFF155E75, 0xFF67E8F9),
+    LAVENDER("Lavender", 0xFF5B21B6, 0xFFC4B5FD),
+    GRAPHITE("Graphite", 0xFF374151, 0xFFD1D5DB),
+    MINIMAL("Minimal", 0xFF292524, 0xFFE7E5E4),
+    DYNAMIC("Material You", 0xFF047857, 0xFF6EE7B7)
+}
 enum class AppLanguage(val code: String, val displayName: String) {
     ENGLISH("en", "English"),
     BANGLA("bn", "বাংলা")

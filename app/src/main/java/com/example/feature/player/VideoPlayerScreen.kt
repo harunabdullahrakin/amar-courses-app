@@ -741,6 +741,13 @@ fun VideoPlayerScreen(
                             )
                         }
 
+                        if (!uiState.isOfflinePlayback && previewKey == null) {
+                            viewModel.offlineDownloadManager?.let { manager ->
+                                PlayerOfflineActions(manager, uiState.playingLessonId ?: lessonId, courseId,
+                                    displayLessonTitle, displayCourseTitle)
+                            }
+                        }
+
                         if (!uiState.isOfflinePlayback) {
                             PlaybackServerChoices(
                                 youtubeSelected = uiState.usingUdvashOrigin,
@@ -902,6 +909,7 @@ internal fun deliverySourceDisplayLabel(deliverySource: String?, isAdmin: Boolea
     }
 }
 
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 @Composable
 internal fun VideoPlayerMetadataBadges(
     media: PlaybackMedia?,
@@ -1129,13 +1137,13 @@ private fun extractHttpStatusCode(error: Throwable): Int? {
     return null
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
 
-private fun setImmersiveSystemBars(activity: Activity, hidden: Boolean) {
+internal fun setImmersiveSystemBars(activity: Activity, hidden: Boolean) {
     val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
     controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     if (hidden) {

@@ -1321,14 +1321,15 @@ internal fun VideoLessonRow(
                     }
                 )
             ) {
-                Icon(
-                    imageVector = if (lesson.isPlayableVideo) {
-                        Icons.Rounded.PlayArrow
-                    } else {
-                        Icons.Rounded.Description
-                    },
-                    contentDescription = if (lesson.isPlayableVideo) "Play lesson" else "Open lesson details"
-                )
+                com.example.core.designsystem.components.LessonThumbnail(
+                    lesson.id.takeIf { lesson.isPlayableVideo },
+                    Modifier.fillMaxSize()
+                ) {
+                    Icon(
+                        imageVector = if (lesson.isPlayableVideo) Icons.Rounded.PlayArrow else Icons.Rounded.Description,
+                        contentDescription = if (lesson.isPlayableVideo) "Play lesson" else "Open lesson details"
+                    )
+                }
             }
             Column(
                 modifier = Modifier.weight(1f),

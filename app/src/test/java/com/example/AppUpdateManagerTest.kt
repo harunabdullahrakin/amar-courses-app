@@ -149,6 +149,13 @@ class AppUpdateManagerTest {
         )
         assertNotNull(prodUpdate)
         assertEquals("v1.2.0", prodUpdate!!.tagName)
+
+        val beta = mixedReleases.last().copy(tagName = "v1.2.1-beta.1", prerelease = true)
+        val withBeta = mixedReleases + beta
+        assertNull(AppUpdateVersionComparator.selectNewerRelease(withBeta, 38, "1.2.0", true))
+        assertEquals("v1.2.1-beta.1",
+            AppUpdateVersionComparator.selectNewerRelease(withBeta, 38, "1.2.0", true, betaOptIn = true)?.tagName)
+        assertNull(AppUpdateVersionComparator.selectNewerRelease(withBeta, 38, "1.2.1-beta.1", true))
     }
 
     @Test

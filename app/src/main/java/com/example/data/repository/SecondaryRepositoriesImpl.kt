@@ -775,7 +775,9 @@ class UserPreferencesRepositoryImpl @Inject constructor(
     private val dataStore: UserPreferencesDataStore
 ) : UserPreferencesRepository {
     override val themeMode: Flow<AppThemeMode> = dataStore.themeMode
+    override val accent = dataStore.accent
     override val language: Flow<AppLanguage> = dataStore.language
     override suspend fun setThemeMode(mode: AppThemeMode) = dataStore.setThemeMode(mode)
+    override suspend fun setAccent(accent: com.example.domain.model.AppAccent) = dataStore.setAccent(accent)
     override suspend fun setLanguage(language: AppLanguage) = dataStore.setLanguage(language)
 }

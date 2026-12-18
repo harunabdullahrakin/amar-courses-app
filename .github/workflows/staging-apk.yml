@@ -4,9 +4,23 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel
+        type: choice
+        options: [internal, beta, stable]
+        default: internal
+      publish:
+        description: Prepare a beta draft or publish a stable release
+        type: boolean
+        default: false
+
+concurrency:
+  group: amarstudy-android-release-sequence
+  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-android:
@@ -77,30 +91,38 @@ jobs:
       - name: Build and verify Android APK
         env:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          RELEASE_CHANNEL: ${{ inputs.channel || 'internal' }}
         run: |
           if [[ -n "$GOOGLE_WEB_CLIENT_ID" ]]; then
             printf 'GOOGLE_WEB_CLIENT_ID=%s\n' "$GOOGLE_WEB_CLIENT_ID" > .env
           fi
           ./gradlew --no-daemon -PamarStaging=true -PamarStableRelease=true \
-            -PamarStagingBuildNumber="$GITHUB_RUN_NUMBER" \
-            -PamarGithubRepo="$GITHUB_REPOSITORY" :app:assembleDebug
+            -PamarStagingBuildNumber="$GITHUB_RUN_NUMBER" -PamarReleaseChannel="$RELEASE_CHANNEL" \
+            -PamarGithubRepo="$GITHUB_REPOSITORY" :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk amarstudy-android.apk
           sdk_build_tools="$ANDROID_HOME/build-tools/36.0.0"
           "$sdk_build_tools/apksigner" verify --print-certs amarstudy-android.apk
           "$sdk_build_tools/aapt" dump badging amarstudy-android.apk | \
             grep -F "package: name='com.amarstudy.harunabdullah' versionCode='$GITHUB_RUN_NUMBER'"
           sha256sum amarstudy-android.apk > amarstudy-android.apk.sha256
+          jq -n --arg channel "$RELEASE_CHANNEL" --arg revision "$GITHUB_SHA" \
+            --argjson version_code "$GITHUB_RUN_NUMBER" --argjson size "$(stat -c %s amarstudy-android.apk)" \
+            --arg sha256 "$(cut -d ' ' -f 1 amarstudy-android.apk.sha256)" \
+            '{platform:"android", channel:$channel, revision:$revision, version_code:$version_code,
+              size_bytes:$size, sha256:$sha256, artifact:"amarstudy-android.apk"}' > amarstudy-android-release.json
 
       - name: Upload Android staging artifact
+        if: github.event_name == 'workflow_dispatch' && inputs.channel != 'internal'
         uses: actions/upload-artifact@v4
         with:
           name: android-staging-release
           path: |
             amarstudy-android.apk
             amarstudy-android.apk.sha256
+            amarstudy-android-release.json
 
   build-ios:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.channel == 'stable'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -177,7 +199,7 @@ jobs:
             amarstudy-ios.ipa.sha256
 
   build-desktop-linux:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.channel == 'stable'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -234,7 +256,7 @@ jobs:
           path: desktop-linux-release/*
 
   build-desktop-windows:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.channel == 'stable'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -286,9 +308,31 @@ jobs:
           name: desktop-windows-staging-release
           path: desktop-windows-release/*
 
+  publish-beta:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.channel == 'beta' && inputs.publish
+    needs: build-android
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-staging-release
+          path: release-assets
+      - name: Create Android beta draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v1.0.${GITHUB_RUN_NUMBER}-beta.1"
+          gh release create "$tag" release-assets/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "AmarStudy 1.0.${GITHUB_RUN_NUMBER} Beta" \
+            --notes "Android beta from ${GITHUB_SHA}." --draft --prerelease --latest=false
+
   publish:
-    if: always() && github.ref == 'refs/heads/main' && (needs.build-android.result == 'success' || needs.build-desktop-linux.result == 'success' || needs.build-desktop-windows.result == 'success')
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.channel == 'stable' && inputs.publish && needs.build-android.result == 'success'
     needs: [build-android, build-desktop-linux, build-desktop-windows]
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -350,7 +394,7 @@ jobs:
             echo "- **Linux x64 (${LINUX_STATUS}):** Run \`amarstudy-desktop-linux-x64-*.AppImage\` (\`chmod +x\`) or install the \`.deb\` package."
           } > release-notes.md
           if [ "$release_exists" = "true" ]; then
-            gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY"
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
           else
             gh release create "$tag" \
@@ -363,8 +407,10 @@ jobs:
           fi
 
   publish-ios:
-    if: always() && github.ref == 'refs/heads/main' && needs.build-ios.result == 'success'
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.channel == 'stable' && inputs.publish && needs.build-ios.result == 'success' && needs.publish.result == 'success'
     needs: [build-ios, publish]
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -389,7 +435,7 @@ jobs:
           fi
           tag="v1.0.${GITHUB_RUN_NUMBER}"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY"
             gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body -q .body > current-notes.md
             python3 - <<'PY'
           import pathlib, re

@@ -50,7 +50,42 @@ data class AppReleaseInfo(
     val isPrerelease: Boolean = false,
     val parsedBuildNumber: Int? = null,
     val parsedAttemptNumber: Int = 0,
-    val parsedSemVer: SemVer? = null
+    val parsedSemVer: SemVer? = null,
+    val expectedSha256: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ManagedUpdateDto(
+    val managed: Boolean = false,
+    val mandatory: Boolean = false,
+    val update: ManagedReleaseDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ManagedReleaseDto(
+    @Json(name = "version_code") val versionCode: Int,
+    @Json(name = "version_name") val versionName: String,
+    @Json(name = "release_channel") val channel: String,
+    @Json(name = "artifact_url") val url: String,
+    @Json(name = "artifact_sha256") val checksum: String,
+    @Json(name = "artifact_size") val size: Long,
+    @Json(name = "release_notes") val notes: String = ""
+) {
+    fun toRelease(repo: String, installed: Int): AppReleaseInfo? {
+        val apk = url.substringAfterLast('/')
+        if (versionCode <= installed || size <= 0 || !checksum.matches(Regex("[a-f0-9]{64}")) ||
+            !url.startsWith("https://github.com/$repo/releases/download/") ||
+            apk != "amarstudy-android.apk" || !AppUpdateVersionComparator.isTrustedGitHubUrl(url)) return null
+        return AppReleaseInfo(versionName, versionName, notes, "https://github.com/$repo/releases",
+            apk, url, size, isPrerelease = channel == "beta", parsedBuildNumber = versionCode, expectedSha256 = checksum)
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class AppBugReportDto(
+    val title: String,
+    val description: String,
+    @Json(name = "version_code") val versionCode: Int
 )
 
 sealed interface AppUpdateState {
