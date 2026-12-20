@@ -22,6 +22,8 @@ data class LessonMaterialsResponseDto(
     @Json(name = "documents") val documents: List<LessonMaterialDocumentDto>? = null,
     @Json(name = "youtube_links") val youtubeLinks: List<String>? = null,
     @Json(name = "youtube_available") val youtubeAvailable: Boolean = false,
+    @Json(name = "drive_links") val driveLinks: List<String>? = null,
+    @Json(name = "documents_temporarily_unavailable") val documentsTemporarilyUnavailable: Boolean = false,
     @Json(name = "udvash_origin_available") val udvashOriginAvailable: Boolean = false,
     @Json(name = "code") val code: String? = null,
     @Json(name = "error") val error: String? = null,
@@ -72,8 +74,16 @@ fun LessonMaterialsResponseDto.toDomain(
         documents = docs,
         youtubeLinks = safeYoutubeLinks,
         youtubeAvailable = youtubeAvailable,
-        udvashOriginAvailable = udvashOriginAvailable
+        udvashOriginAvailable = udvashOriginAvailable,
+        driveLinks = driveLinks.orEmpty().filter(::isValidDriveUrl).distinct(),
+        documentsTemporarilyUnavailable = documentsTemporarilyUnavailable
     )
+}
+
+private fun isValidDriveUrl(value: String): Boolean {
+    val url = value.toHttpUrlOrNull() ?: return false
+    return url.isHttps && url.port == 443 && url.username.isEmpty() && url.password.isEmpty() &&
+        url.host in setOf("drive.google.com", "docs.google.com")
 }
 
 private val ALLOWED_YOUTUBE_HOSTS = setOf(

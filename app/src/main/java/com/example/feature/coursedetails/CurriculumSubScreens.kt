@@ -672,6 +672,10 @@ class CurriculumBrowserViewModel @Inject constructor(
                     lessonId = lessonId,
                     isLoading = false,
                     documents = result.materials.documents,
+                    driveLinks = result.materials.driveLinks,
+                    errorMessage = if (result.materials.documentsTemporarilyUnavailable) {
+                        "Lecture materials are temporarily unavailable."
+                    } else null,
                     youtubeLinks = if (adminNow) result.materials.youtubeLinks else emptyList(),
                     isAdmin = adminNow
                 )
@@ -1843,6 +1847,8 @@ internal fun LessonDetailsContent(
             materialsState = materialsState,
             onOpenYouTubeUrl = onOpenYouTubeUrl
         )
+
+        lessonDriveResourceItems(materialsState)
 
         lessonLectureSheetsItems(
             lessonId = lesson.id,

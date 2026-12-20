@@ -344,7 +344,11 @@ internal class ConcurrentRangeDownloadExecutor(
 
             // Build contiguous slices from missing chunks
             val missing = tracker.missingChunkIndices()
-            val slices = buildSlices(missing, sliceChunks)
+            // Keep the first request small to detect Range support quickly.
+            val firstRun = buildSlices(missing.take(minOf(sliceChunks, PROBE_CHUNKS)), sliceChunks).firstOrNull()
+            val slices = if (firstRun == null) emptyList() else {
+                listOf(firstRun) + buildSlices(missing.drop(firstRun.endChunkInclusive - firstRun.startChunk + 1), sliceChunks)
+            }
             if (slices.isEmpty()) {
                 raf.fd.sync()
                 val snap = tracker.snapshot()
@@ -748,7 +752,8 @@ internal class ConcurrentRangeDownloadExecutor(
 
     companion object {
         const val DEFAULT_MAX_CONCURRENCY = 4
-        const val DEFAULT_CHUNKS_PER_SLICE = 4
+        const val DEFAULT_CHUNKS_PER_SLICE = 16
+        private const val PROBE_CHUNKS = 4
         const val MAX_SLICE_RETRIES = 3
     }
 }

@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,7 +66,8 @@ data class LessonMaterialsUiState(
     val isAdmin: Boolean = false,
     val errorMessage: String? = null,
     val errorCode: String? = null,
-    val openErrorMessage: String? = null
+    val openErrorMessage: String? = null,
+    val driveLinks: List<String> = emptyList()
 )
 
 fun LazyListScope.lessonAdminYouTubeItems(
@@ -131,6 +133,25 @@ fun LazyListScope.lessonAdminYouTubeItems(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(text = label)
                     }
+                }
+            }
+        }
+    }
+}
+
+fun LazyListScope.lessonDriveResourceItems(materialsState: LessonMaterialsUiState) {
+    val links = materialsState.driveLinks
+    if (links.isEmpty()) return
+
+    item(key = "lesson_drive_resources") {
+        val uriHandler = LocalUriHandler.current
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Google Drive resources", style = MaterialTheme.typography.titleSmall)
+            links.forEachIndexed { index, link ->
+                OutlinedButton(onClick = { uriHandler.openUri(link) }) {
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (links.size == 1) "Open in Google Drive" else "Open resource ${index + 1}")
                 }
             }
         }

@@ -137,6 +137,7 @@ class OfflineDownloadManager(
     private val activePlaybackCounter = AtomicInteger(0)
     private val eligibilityCache = ConcurrentHashMap<String, CachedEligibilityEntry>()
     private val liveTelemetryMap = ConcurrentHashMap<String, LiveTelemetry>()
+    private var lastProgressPublishMs: Long? = null // Guarded by stateLock.
     private val lastDiskPersistMsMap = ConcurrentHashMap<String, Long>()
 
     @Volatile
@@ -1495,11 +1496,10 @@ class OfflineDownloadManager(
         reusedCachedBytes: Long
     ) {
         val now = clockMs()
-        val lastPersist = lastDiskPersistMsMap[key] ?: 0L
-        val shouldPersistToDisk = (now - lastPersist) >= DISK_CHECKPOINT_INTERVAL_MS
-
-        synchronized(stateLock) {
+        val published = synchronized(stateLock) {
             val existing = allItems[key] ?: return
+            val lastPersist = lastDiskPersistMsMap[key] ?: 0L
+            val shouldPersistToDisk = (now - lastPersist) >= DISK_CHECKPOINT_INTERVAL_MS
             allItems[key] = existing.copy(
                 downloadedBytes = downloadedBytes,
                 totalBytes = totalBytes ?: existing.totalBytes,
@@ -1509,14 +1509,18 @@ class OfflineDownloadManager(
                 reusedCachedBytes = reusedCachedBytes,
                 updatedAtMs = now
             )
+            val lastPublish = lastProgressPublishMs
+            val shouldPublish = lastPublish == null || now - lastPublish >= PROGRESS_PUBLISH_INTERVAL_MS
             if (shouldPersistToDisk) {
                 lastDiskPersistMsMap[key] = now
                 persistAndPublishLocked()
-            } else {
+            } else if (shouldPublish) {
                 publishStateLocked()
             }
+            if (shouldPersistToDisk || shouldPublish) lastProgressPublishMs = now
+            shouldPersistToDisk || shouldPublish
         }
-        updateForegroundNotification()
+        if (published) updateForegroundNotification()
     }
 
     private suspend fun awaitOfflineGrant(
@@ -1915,6 +1919,7 @@ class OfflineDownloadManager(
         const val MEDIA_BEARER_REFRESH_LEAD_MS = 15_000L
         const val DEFAULT_MIN_FREE_HEADROOM_BYTES = 50L * 1024L * 1024L // 50 MiB safety margin
         const val LOW_STORAGE_ERROR = "Not enough storage space to complete this offline download."
+        private const val PROGRESS_PUBLISH_INTERVAL_MS = 250L
         private const val DISK_CHECKPOINT_INTERVAL_MS = 1_500L
         private const val ELIGIBILITY_CACHE_TTL_MS = 60_000L
         private const val CONCURRENT_MIN_TOTAL_CHUNKS = 4

@@ -13,7 +13,9 @@ data class LessonMaterials(
     val documents: List<LessonMaterialDocument> = emptyList(),
     val youtubeLinks: List<String> = emptyList(),
     val youtubeAvailable: Boolean = false,
-    val udvashOriginAvailable: Boolean = false
+    val udvashOriginAvailable: Boolean = false,
+    val driveLinks: List<String> = emptyList(),
+    val documentsTemporarilyUnavailable: Boolean = false
 )
 
 sealed interface LessonMaterialsResult {
