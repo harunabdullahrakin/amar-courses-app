@@ -88,6 +88,14 @@ jobs:
           printf '<resources><string name="recaptcha_site_key" translatable="false">%s</string></resources>\n' \
             "$STAGING_FIREBASE_RECAPTCHA_SITE_KEY" > app/src/debug/res/values/staging_app_check.xml
 
+      - name: Bundle Android extractor
+        run: |
+          python3 -m pip download --no-deps --only-binary=:all: --dest "$RUNNER_TEMP/amar-extractor" \
+            yt-dlp==2026.12.12 yt-dlp-ejs==0.9.0
+          python3 scripts/bundle-android-extractor.py "$RUNNER_TEMP/amar-extractor" \
+            app/src/main/assets/server_one_extractor.pyz
+          python3 app/src/main/assets/server_one_extractor.pyz --version
+
       - name: Build and verify Android APK
         env:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
