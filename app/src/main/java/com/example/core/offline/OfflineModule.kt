@@ -167,7 +167,8 @@ object OfflineModule {
             networkStatusProvider = networkStatusProvider,
             freeSpaceProvider = freeSpaceProvider,
             foregroundNotifier = foregroundNotifier,
-            streamCache = streamCache
+            streamCache = streamCache,
+            resolveServerOne = { videoId -> resolveOfflineServerOne(context, videoId) }
         )
     }
 }

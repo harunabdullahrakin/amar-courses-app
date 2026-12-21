@@ -631,7 +631,7 @@ private fun OfflineDownloadCard(
             }
 
             Text(
-                text = sizeLabel,
+                text = if (item.grantId.isNotBlank() && item.downloadUrl.isBlank()) "Server 1 · $sizeLabel" else sizeLabel,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("download_size_${item.lessonId}")

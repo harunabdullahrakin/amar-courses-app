@@ -147,7 +147,8 @@ data class OfflineGrant(
     val selectedQuality: String = OfflineQualityPreset.DEFAULT.key,
     val videoCodec: String = "h264",
     val sourceType: OfflineSourceType = OfflineSourceType.fromMimeOrUrl(mimeType, downloadUrl),
-    val variants: List<OfflineVideoVariant> = emptyList()
+    val variants: List<OfflineVideoVariant> = emptyList(),
+    val youtubeVideoId: String? = null
 )
 
 data class OfflineDownloadItem(

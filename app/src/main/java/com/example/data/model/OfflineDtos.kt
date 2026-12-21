@@ -58,7 +58,8 @@ data class OfflineGrantRequestDto(
     @Json(name = "device_id") val deviceId: String,
     @Json(name = "preferred_quality") val preferredQuality: String? = null,
     @Json(name = "supported_codecs") val supportedCodecs: List<String>? = null,
-    @Json(name = "accepted_formats") val acceptedFormats: List<String>? = null
+    @Json(name = "accepted_formats") val acceptedFormats: List<String>? = null,
+    @Json(name = "prefer_server_one") val preferServerOne: Boolean = true
 )
 
 @JsonClass(generateAdapter = true)
@@ -74,6 +75,7 @@ data class OfflineGrantResponseDto(
     @Json(name = "is_offline_allowed") val isOfflineAllowed: Boolean? = null,
     @Json(name = "license_token") val licenseToken: String? = null,
     @Json(name = "download_url") val downloadUrl: String? = null,
+    @Json(name = "youtube_video_id") val youtubeVideoId: String? = null,
     @Json(name = "headers") val headers: Map<String, String>? = null,
     @Json(name = "download_expires_at") val downloadExpiresAt: String? = null,
     @Json(name = "download_expires_at_epoch_ms") val downloadExpiresAtEpochMs: Long? = null,

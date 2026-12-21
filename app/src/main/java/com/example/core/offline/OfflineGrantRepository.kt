@@ -593,8 +593,11 @@ class WorkerOfflineGrantProvider internal constructor(
             ?: return OfflineGrantRequestResult.Error("Offline grant is missing device_id.")
         val contentVersion = body.contentVersion?.trim()?.takeIf { it.isNotEmpty() }
             ?: return OfflineGrantRequestResult.Error("Offline grant is missing content_version.")
-        val primaryDownloadUrl = body.downloadUrl?.trim()?.takeIf { it.isNotEmpty() }
-            ?: return OfflineGrantRequestResult.Error("Offline grant is missing download_url.")
+        val videoId = body.youtubeVideoId
+        if (videoId != null && !Regex("[A-Za-z0-9_-]{11}").matches(videoId)) {
+            return OfflineGrantRequestResult.Error("Invalid Server 1 download grant.")
+        }
+        val primaryDownloadUrl = body.downloadUrl?.trim().orEmpty()
         val licenseToken = body.licenseToken?.trim()?.takeIf { it.isNotEmpty() }
             ?: return OfflineGrantRequestResult.Error("Offline grant is missing signed license_token.")
 
@@ -615,7 +618,7 @@ class WorkerOfflineGrantProvider internal constructor(
         val downloadUrl = selectedVariant?.downloadUrl?.takeIf { it.isNotBlank() } ?: primaryDownloadUrl
 
         // Strict origin validation for media delivery URL
-        if (!isApprovedMediaOrigin(downloadUrl)) {
+        if (videoId == null && !isApprovedMediaOrigin(downloadUrl)) {
             return OfflineGrantRequestResult.Error("Blocked unapproved media download origin.")
         }
 
@@ -623,13 +626,13 @@ class WorkerOfflineGrantProvider internal constructor(
         val mediaAuthHeader = body.headers?.entries?.firstOrNull {
             it.key.equals(ApiConstants.HEADER_AUTHORIZATION, ignoreCase = true)
         }?.value?.trim()
-        if (mediaAuthHeader.isNullOrBlank() ||
+        if (videoId == null && (mediaAuthHeader.isNullOrBlank() ||
             !mediaAuthHeader.startsWith(ApiConstants.BEARER_PREFIX) ||
-            mediaAuthHeader.length <= ApiConstants.BEARER_PREFIX.length
+            mediaAuthHeader.length <= ApiConstants.BEARER_PREFIX.length)
         ) {
             return OfflineGrantRequestResult.Error("Offline grant is missing a valid media bearer header.")
         }
-        val mediaBearerToken = mediaAuthHeader.removePrefix(ApiConstants.BEARER_PREFIX).trim()
+        val mediaBearerToken = mediaAuthHeader?.removePrefix(ApiConstants.BEARER_PREFIX)?.trim()
         if (mediaBearerToken == licenseToken) {
             return OfflineGrantRequestResult.Error("Offline license token and media bearer must be separate credentials.")
         }
@@ -688,7 +691,9 @@ class WorkerOfflineGrantProvider internal constructor(
         }
 
         val downloadExpiresAtMs = resolveExpiryEpochMs(body.downloadExpiresAtEpochMs, body.downloadExpiresAt)
-        val sanitizedHeaders = mapOf(ApiConstants.HEADER_AUTHORIZATION to mediaAuthHeader)
+        val sanitizedHeaders = if (videoId == null && mediaAuthHeader != null) {
+            mapOf(ApiConstants.HEADER_AUTHORIZATION to mediaAuthHeader)
+        } else emptyMap()
         val resolvedMimeType = selectedVariant?.mimeType
             ?: body.mimeType?.trim()?.takeIf { it.isNotEmpty() }
             ?: "video/mp4"
@@ -723,7 +728,8 @@ class WorkerOfflineGrantProvider internal constructor(
                 selectedQuality = OfflineQualityPreset.fromKey(resolvedQuality).key,
                 videoCodec = OfflineVariantSelector.normalizeCodec(resolvedCodec),
                 sourceType = resolvedSourceType,
-                variants = approvedVariants
+                variants = approvedVariants,
+                youtubeVideoId = videoId
             )
         )
     }

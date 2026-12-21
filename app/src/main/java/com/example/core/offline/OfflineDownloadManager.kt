@@ -114,7 +114,8 @@ class OfflineDownloadManager(
     private val streamCache: EncryptedStreamCache? = null,
     private val codecSupportProvider: CodecSupportProvider = DeviceCodecCapabilities,
     private val maxRangeConcurrency: Int = ConcurrentRangeDownloadExecutor.DEFAULT_MAX_CONCURRENCY,
-    private val enableConcurrentRangeDownload: Boolean = true
+    private val enableConcurrentRangeDownload: Boolean = true,
+    private val resolveServerOne: suspend (String) -> String? = { null }
 ) : OfflineStreamResolver {
 
     private data class CachedEligibilityEntry(
@@ -129,6 +130,11 @@ class OfflineDownloadManager(
     )
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val serverOneClient = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
     private val stateLock = Any()
 
     // All stored items across accounts (persisted in queue_v1.json)
@@ -810,11 +816,21 @@ class OfflineDownloadManager(
             updateForegroundNotification()
             return
         }
-        if (!isApprovedDownloadUrl(grant.downloadUrl)) {
+        if (grant.youtubeVideoId == null && !isApprovedDownloadUrl(grant.downloadUrl)) {
             markFailed(key, "Blocked unapproved media download host.")
             return
         }
 
+        val serverOneUrl = grant.youtubeVideoId?.let { videoId ->
+            resolveServerOne(videoId) ?: run {
+                markFailed(key, "Server 1 download is unavailable. Tap Retry to try again.")
+                return
+            }
+        }
+        if (grant.expiresAtEpochMs <= clockMs()) {
+            markFailed(key, WorkerOfflineGrantProvider.EXPIRED_ACCESS_REASON)
+            return
+        }
         val ciphertextFile = File(initialItem.ciphertextPath.ifBlank {
             buildCiphertextFile(accountId, lessonId).absolutePath
         })
@@ -823,7 +839,7 @@ class OfflineDownloadManager(
         val versionChanged = initialItem.contentVersion.isNotBlank() &&
             initialItem.contentVersion != grant.contentVersion
         val hasMaskProgress = initialItem.completedChunksMaskHex.isNotBlank()
-        val canAttemptResume = !versionChanged &&
+        val canAttemptResume = serverOneUrl == null && initialItem.downloadUrl.isNotBlank() && !versionChanged &&
             (initialItem.verifiedChunks > 0 || hasMaskProgress) &&
             initialItem.wrappedKeyIvBase64.isNotBlank() &&
             initialItem.wrappedKeyCipherBase64.isNotBlank() &&
@@ -877,7 +893,9 @@ class OfflineDownloadManager(
 
         try {
             while (true) {
-                val knownRemaining = grant.totalBytes?.let { (it - currentDownloadedBytes).coerceAtLeast(0L) }
+                // Pre-flight storage check before network transfer.
+                val sourceBytes = if (serverOneUrl == null) grant.totalBytes else null
+                val knownRemaining = sourceBytes?.let { (it - currentDownloadedBytes).coerceAtLeast(0L) }
                     ?: effectiveChunkSize.toLong()
                 if (!hasSufficientStorage(knownRemaining)) {
                     markFailed(key, LOW_STORAGE_ERROR)
@@ -887,7 +905,7 @@ class OfflineDownloadManager(
                 updateItem(key) {
                     it.copy(
                         contentVersion = grant.contentVersion,
-                        totalBytes = grant.totalBytes ?: it.totalBytes,
+                        totalBytes = sourceBytes ?: if (serverOneUrl == null) it.totalBytes else null,
                         downloadedBytes = currentDownloadedBytes,
                         verifiedChunks = currentVerifiedChunks,
                         completedChunksMaskHex = currentMaskHex,
@@ -900,8 +918,8 @@ class OfflineDownloadManager(
                         ciphertextPath = ciphertextFile.absolutePath,
                         wrappedKeyIvBase64 = wrappedKey.ivBase64,
                         wrappedKeyCipherBase64 = wrappedKey.cipherBase64,
-                        downloadUrl = grant.downloadUrl,
-                        mimeType = grant.mimeType,
+                        downloadUrl = if (serverOneUrl == null) grant.downloadUrl else "",
+                        mimeType = if (serverOneUrl == null) grant.mimeType else "video/mp4",
                         resolvedQuality = grant.selectedQuality,
                         videoCodec = grant.videoCodec,
                         sourceType = grant.sourceType.name,
@@ -910,7 +928,7 @@ class OfflineDownloadManager(
                 }
 
                 // Route 1: HLS or DASH manifest pipeline
-                if (grant.sourceType == OfflineSourceType.HLS || grant.sourceType == OfflineSourceType.DASH) {
+                if (serverOneUrl == null && (grant.sourceType == OfflineSourceType.HLS || grant.sourceType == OfflineSourceType.DASH)) {
                     val plan = segmentedExecutor.resolvePlan(
                         grant = grant,
                         preferredQuality = requestedQuality,
@@ -1020,7 +1038,7 @@ class OfflineDownloadManager(
                 val knownTotalBytes = grant.totalBytes
                 val knownTotalChunks = knownTotalBytes?.let { ((it + effectiveChunkSize - 1L) / effectiveChunkSize.toLong()).toInt() }
                 val remainingChunks = knownTotalChunks?.let { (it - currentVerifiedChunks).coerceAtLeast(0) } ?: 0
-                val useConcurrentRange = enableConcurrentRangeDownload &&
+                val useConcurrentRange = serverOneUrl == null && enableConcurrentRangeDownload &&
                     knownTotalBytes != null &&
                     knownTotalChunks != null &&
                     (knownTotalChunks >= CONCURRENT_MIN_TOTAL_CHUNKS && remainingChunks >= CONCURRENT_MIN_REMAINING_CHUNKS ||
@@ -1133,19 +1151,30 @@ class OfflineDownloadManager(
 
                 // Route 3: Sequential Range/Stream path (small files, 200-only origins, or tail resume <= 2 chunks)
                 val requestBuilder = Request.Builder()
-                    .url(grant.downloadUrl)
+                    .url(serverOneUrl ?: grant.downloadUrl)
                     .get()
 
-                grant.headers.forEach { (headerName, headerValue) ->
-                    requestBuilder.header(headerName, headerValue)
+                // Attach ONLY grant-scoped media headers (never Worker session bearer or license_token).
+                if (serverOneUrl == null) {
+                    grant.headers.forEach { (headerName, headerValue) ->
+                        requestBuilder.header(headerName, headerValue)
+                    }
                 }
                 if (currentDownloadedBytes > 0L) {
                     requestBuilder.header("Range", "bytes=$currentDownloadedBytes-")
                 }
 
                 var shouldRenewAndRetry = false
-                mediaHttpClient.newCall(requestBuilder.build()).execute().use { response ->
-                    if (response.code == 401 && bearerRenewalAttempts < MAX_MEDIA_BEARER_RENEWALS) {
+                val transferClient = if (serverOneUrl == null) mediaHttpClient else serverOneClient
+                transferClient.newCall(requestBuilder.build()).execute().use { response ->
+                    if (serverOneUrl != null && (response.code != 200 ||
+                            response.body?.contentType()?.let { it.type == "video" && it.subtype == "mp4" } != true)
+                    ) {
+                        markFailed(key, "Server 1 download failed. Tap Retry to try again.")
+                        return
+                    }
+                    // Short-lived media bearer expired -> renew grant, verify content_version, and resume via Range.
+                    if (serverOneUrl == null && response.code == 401 && bearerRenewalAttempts < MAX_MEDIA_BEARER_RENEWALS) {
                         bearerRenewalAttempts++
                         shouldRenewAndRetry = true
                         return@use
@@ -1184,7 +1213,7 @@ class OfflineDownloadManager(
                     val resolvedTotalBytes = when {
                         response.code == 206 && contentLength != null -> currentDownloadedBytes + contentLength
                         response.code == 200 && contentLength != null -> contentLength
-                        else -> grant.totalBytes
+                        else -> sourceBytes
                     }
 
                     if (resolvedTotalBytes != null) {
@@ -1234,7 +1263,8 @@ class OfflineDownloadManager(
                                         return
                                     }
 
-                                    val dlExp = grant.downloadExpiresAtEpochMs
+                                    // Proactive media bearer renewal if downloadExpiresAt is imminent during a large transfer.
+                                    val dlExp = if (serverOneUrl == null) grant.downloadExpiresAtEpochMs else null
                                     if (dlExp != null &&
                                         clockMs() >= dlExp - MEDIA_BEARER_REFRESH_LEAD_MS &&
                                         bearerRenewalAttempts < MAX_MEDIA_BEARER_RENEWALS &&
@@ -1337,6 +1367,12 @@ class OfflineDownloadManager(
                         markFailed(key, "Downloaded stream contained no media bytes.")
                         return
                     }
+                    if (serverOneUrl != null && resolvedTotalBytes != null &&
+                        currentDownloadedBytes != resolvedTotalBytes
+                    ) {
+                        markFailed(key, "Server 1 download was incomplete. Tap Retry to try again.")
+                        return
+                    }
 
                     finalizeAndMarkReady(
                         key = key,
@@ -1386,7 +1422,8 @@ class OfflineDownloadManager(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            markFailed(key, e.localizedMessage ?: "Offline download failed.")
+            markFailed(key, if (serverOneUrl == null) e.localizedMessage ?: "Offline download failed."
+                else "Server 1 download failed. Tap Retry to try again.")
         } finally {
             liveTelemetryMap.remove(key)
             lastDiskPersistMsMap.remove(key)

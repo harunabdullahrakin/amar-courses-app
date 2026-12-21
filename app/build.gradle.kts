@@ -121,6 +121,9 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  packaging {
+    jniLibs.useLegacyPackaging = true
+  }
 }
 
 androidComponents {
@@ -160,6 +163,7 @@ configurations.all {
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
