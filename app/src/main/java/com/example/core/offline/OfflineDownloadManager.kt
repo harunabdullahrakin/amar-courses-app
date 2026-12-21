@@ -141,6 +141,7 @@ class OfflineDownloadManager(
     // All stored items across accounts (persisted in queue_v1.json)
     private val allItems = LinkedHashMap<String, OfflineDownloadItem>()
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val switchingSources = mutableSetOf<String>()
     private val activePlaybackCounter = AtomicInteger(0)
     private val eligibilityCache = ConcurrentHashMap<String, CachedEligibilityEntry>()
     private val liveTelemetryMap = ConcurrentHashMap<String, LiveTelemetry>()
@@ -465,7 +466,7 @@ class OfflineDownloadManager(
     fun pauseDownload(lessonId: Long) {
         val accountId = currentAccountId ?: return
         val key = itemKey(accountId, lessonId)
-        activeJobs.remove(key)?.cancel()
+        val job = activeJobs[key]
         liveTelemetryMap.remove(key)
         synchronized(stateLock) {
             val existing = allItems[key] ?: return
@@ -483,8 +484,58 @@ class OfflineDownloadManager(
                 persistAndPublishLocked()
             }
         }
+        job?.cancel()
         updateForegroundNotification()
         scheduleQueuedDownloads()
+    }
+
+    fun switchDownloadServer(lessonId: Long, preferServerOne: Boolean) {
+        val account = currentAccountId ?: return
+        val key = itemKey(account, lessonId)
+        val previousJob = synchronized(stateLock) {
+            val item = allItems[key] ?: return
+            if (item.preferServerOne == preferServerOne || item.status !in setOf(
+                    OfflineDownloadStatus.QUEUED, OfflineDownloadStatus.DOWNLOADING,
+                    OfflineDownloadStatus.PAUSED, OfflineDownloadStatus.WAITING_FOR_WIFI
+                ) || !switchingSources.add(key)
+            ) return
+            activeJobs[key]
+        }
+        previousJob?.cancel()
+        scope.launch {
+            try {
+                previousJob?.join()
+                synchronized(stateLock) {
+                    val item = allItems[key] ?: return@synchronized
+                    if (currentAccountId != account || item.status == OfflineDownloadStatus.READY) return@synchronized
+                    deleteCiphertextFile(item.ciphertextPath)
+                    liveTelemetryMap.remove(key)
+                    allItems[key] = OfflineDownloadItem(
+                        lessonId = item.lessonId,
+                        courseId = item.courseId,
+                        courseTitle = item.courseTitle,
+                        lessonTitle = item.lessonTitle,
+                        accountId = item.accountId,
+                        deviceId = item.deviceId,
+                        contentVersion = "",
+                        status = if (item.status == OfflineDownloadStatus.PAUSED) OfflineDownloadStatus.PAUSED
+                            else if (_wifiOnly.value && !networkStatusProvider.isWifiConnected()) OfflineDownloadStatus.WAITING_FOR_WIFI
+                            else OfflineDownloadStatus.QUEUED,
+                        chunkSize = item.chunkSize,
+                        ciphertextPath = buildCiphertextFile(account, lessonId).absolutePath,
+                        requestedQuality = item.requestedQuality,
+                        resolvedQuality = item.requestedQuality,
+                        preferServerOne = preferServerOne,
+                        updatedAtMs = clockMs()
+                    )
+                    persistAndPublishLocked()
+                }
+            } finally {
+                synchronized(stateLock) { switchingSources.remove(key) }
+                updateForegroundNotification()
+                scheduleQueuedDownloads()
+            }
+        }
     }
 
     fun resumeDownload(lessonId: Long) {
@@ -794,7 +845,8 @@ class OfflineDownloadManager(
             accountId = accountId,
             deviceId = deviceId,
             preferredQuality = requestedQuality,
-            supportedCodecs = supportedCodecs
+            supportedCodecs = supportedCodecs,
+            preferServerOne = initialItem.preferServerOne
         ) ?: return
 
         val serverOneUrl = grant.youtubeVideoId?.takeIf {
@@ -1768,31 +1820,31 @@ class OfflineDownloadManager(
         val maxConcurrent = if (activePlaybackCounter.get() > 0) 1 else MAX_CONCURRENT_DOWNLOADS
 
         val toLaunch = synchronized(stateLock) {
-            val runningCount = activeJobs.values.count { it.isActive }
+            val runningCount = activeJobs.values.count { !it.isCompleted }
             val availableSlots = (maxConcurrent - runningCount).coerceAtLeast(0)
             if (availableSlots == 0) return
             allItems.values
                 .filter {
                     it.accountId == accountId &&
                         it.status == OfflineDownloadStatus.QUEUED &&
-                        activeJobs[itemKey(it.accountId, it.lessonId)]?.isActive != true
+                        itemKey(it.accountId, it.lessonId) !in switchingSources &&
+                        activeJobs[itemKey(it.accountId, it.lessonId)] == null
                 }
                 .take(availableSlots)
-        }
-
-        toLaunch.forEach { item ->
-            val key = itemKey(item.accountId, item.lessonId)
-            val job = scope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    executeDownloadForLesson(item.lessonId)
-                } finally {
-                    activeJobs.remove(key)
-                    scheduleQueuedDownloads()
+                .map { item ->
+                    val key = itemKey(item.accountId, item.lessonId)
+                    scope.launch(start = CoroutineStart.LAZY) {
+                        executeDownloadForLesson(item.lessonId)
+                    }.also { job ->
+                        activeJobs[key] = job
+                        job.invokeOnCompletion {
+                            activeJobs.remove(key, job)
+                            scheduleQueuedDownloads()
+                        }
+                    }
                 }
-            }
-            activeJobs[key] = job
-            job.start()
         }
+        toLaunch.forEach { it.start() }
     }
 
     private fun markFailed(key: String, reason: String) {

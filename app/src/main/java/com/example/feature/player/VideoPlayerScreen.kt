@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,6 +31,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +54,7 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -57,14 +62,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,6 +87,8 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -87,13 +97,16 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.example.core.common.LocalAppStrings
+import com.example.R
 import com.example.core.designsystem.components.PreviewBanner
 import com.example.core.offline.CachingOnlineMediaDataSource
 import com.example.core.offline.EncryptedChunkDataSource
 import com.example.core.offline.HybridMediaDataSource
 import com.example.domain.model.PlaybackMedia
 import com.example.domain.model.NextLessonRef
+import com.example.feature.aitutor.AskGeminiScreen
 import kotlinx.coroutines.delay
+import kotlin.random.Random
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -105,7 +118,8 @@ fun VideoPlayerScreen(
     previewKey: String? = null,
     onNavigateBack: () -> Unit,
     offlineOnly: Boolean = false,
-    viewModel: VideoPlayerViewModel = hiltViewModel()
+    viewModel: VideoPlayerViewModel = hiltViewModel(),
+    onOpenDocument: (Long, String, String, String) -> Unit = { _, _, _, _ -> }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
@@ -117,6 +131,11 @@ fun VideoPlayerScreen(
     var isScrubbing by remember { mutableStateOf(false) }
     var userPaused by remember { mutableStateOf(false) }
     var interactionNonce by remember { mutableIntStateOf(0) }
+    var showTutor by remember(lessonId) { mutableStateOf(false) }
+    var captionsEnabled by remember { mutableStateOf(true) }
+    var playerVolume by remember { mutableFloatStateOf(1f) }
+    var availableTracks by remember { mutableStateOf(Tracks.EMPTY) }
+    var qualityHeight by remember(lessonId) { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(lessonId, previewKey, offlineOnly) {
         userPaused = false
@@ -282,6 +301,9 @@ fun VideoPlayerScreen(
         }
 
         val listener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                availableTracks = tracks
+            }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 pushPlayerSnapshot(playbackState)
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -500,6 +522,41 @@ fun VideoPlayerScreen(
         }
     }
 
+    val paletteSeed = remember { Random.nextInt() }
+    val activeLessonId = uiState.playingLessonId ?: lessonId
+    val paletteIds = (uiState.playlist.map { it.id } + activeLessonId).distinct()
+    val hues = remember(paletteIds, paletteSeed) { pulseHues(paletteIds, paletteSeed) }
+    PulsePlayerTheme(hues.getValue(activeLessonId)) {
+    if (showTutor) PlayerTutorSheet(activeLessonId, displayLessonTitle, uiState.currentPositionMs) { showTutor = false }
+    LaunchedEffect(exoPlayer, captionsEnabled) {
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsEnabled).build()
+    }
+    LaunchedEffect(exoPlayer, availableTracks, qualityHeight) {
+        val parameters = exoPlayer.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+        qualityHeight?.let { height ->
+            availableTracks.groups.firstNotNullOfOrNull { group ->
+                if (group.type != C.TRACK_TYPE_VIDEO) return@firstNotNullOfOrNull null
+                val matches = (0 until group.length).filter {
+                    group.isTrackSupported(it) && group.getTrackFormat(it).height == height
+                }
+                if (matches.isEmpty()) null else TrackSelectionOverride(group.mediaTrackGroup, matches)
+            }?.let { parameters.addOverride(it) }
+        }
+        exoPlayer.trackSelectionParameters = parameters.build()
+    }
+    if (speedMenuOpen && !uiState.isUsingYouTubeEmbed) PulsePlaybackSettings(
+        speed = uiState.playbackSpeed,
+        captionsEnabled = captionsEnabled,
+        onSpeed = viewModel::setPlaybackSpeed,
+        onCaptions = { captionsEnabled = it },
+        availableQualities = availableTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { group ->
+            (0 until group.length).filter(group::isTrackSupported).map { group.getTrackFormat(it).height }
+        }.filter { it > 0 }.distinct().sortedDescending(),
+        qualityHeight = qualityHeight,
+        onQuality = { qualityHeight = it },
+        onDismiss = { speedMenuOpen = false }
+    )
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -580,6 +637,7 @@ fun VideoPlayerScreen(
                     }
                 }
 
+                PulseAmbilight()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -595,49 +653,30 @@ fun VideoPlayerScreen(
                             .padding(horizontal = 20.dp, vertical = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
+                        PlayerLectureTitle(displayLessonTitle)
                         PlaybackServerChoices(
                             youtubeSelected = true,
                             isAdmin = uiState.isAdmin,
                             onAmarStudy = viewModel::switchToAmarStudyPlayer,
                             onYouTube = {}
                         )
-
-
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = displayLessonTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = displayCourseTitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        if (previewKey == null) {
+                            PulseLessonTools(activeLessonId, courseId, displayLessonTitle, displayCourseTitle,
+                                onAsk = { showTutor = true }, onOpenDocument = onOpenDocument)
+                            viewModel.offlineDownloadManager?.let { manager ->
+                                PlayerOfflineActions(manager, activeLessonId, courseId, displayLessonTitle, displayCourseTitle,
+                                    serverOneAvailable = true)
+                            }
                         }
-
-                        VideoPlayerMetadataBadges(
-                            media = media,
-                            isPreparing = uiState.isPreparing,
-                            isAdmin = uiState.isAdmin,
-                            screenCaptureProtectedLabel = strings.screenCaptureProtected,
-                            isUsingYouTubeEmbed = true,
-                            youtubeAdminLabel = "Server 1"
-                        )
-
-                        LessonPlaylist(uiState, viewModel::openPlaylistLesson)
-                        uiState.nextLesson?.let { next ->
-                            NextClassActionCard(
-                                nextTitle = next.title,
-                                onNextClass = playNextClass
-                            )
-                        }
+                        LessonPlaylist(uiState, hues, activeLessonId, viewModel::openPlaylistLesson)
                     }
                 }
             }
         } else if (useFullViewport) {
-            Box(
+            PulseFullscreenGestures(
+                enabled = isCompactLandscape,
+                volume = playerVolume,
+                onVolume = { playerVolume = it; exoPlayer.volume = it },
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
@@ -650,7 +689,7 @@ fun VideoPlayerScreen(
                     uiState = uiState,
                     isFullViewport = true,
                     controlsVisible = controlsVisible,
-                    speedMenuOpen = speedMenuOpen,
+                    speedMenuOpen = false,
                     onNavigateBack = handleBack,
                     onToggleControls = {
                         controlsVisible = !controlsVisible
@@ -700,7 +739,7 @@ fun VideoPlayerScreen(
                             uiState = uiState,
                             isFullViewport = false,
                             controlsVisible = controlsVisible,
-                            speedMenuOpen = speedMenuOpen,
+                            speedMenuOpen = false,
                             onNavigateBack = handleBack,
                             onToggleControls = {
                                 controlsVisible = !controlsVisible
@@ -725,7 +764,7 @@ fun VideoPlayerScreen(
                     }
                 }
 
-                // Lesson details & playback speed section below video.
+                PulseAmbilight()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -741,26 +780,7 @@ fun VideoPlayerScreen(
                             .padding(horizontal = 20.dp, vertical = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = displayLessonTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = displayCourseTitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        if (!uiState.isOfflinePlayback && previewKey == null) {
-                            viewModel.offlineDownloadManager?.let { manager ->
-                                PlayerOfflineActions(manager, uiState.playingLessonId ?: lessonId, courseId,
-                                    displayLessonTitle, displayCourseTitle)
-                            }
-                        }
+                        PlayerLectureTitle(displayLessonTitle)
 
                         if (!uiState.isOfflinePlayback) {
                             PlaybackServerChoices(
@@ -779,70 +799,17 @@ fun VideoPlayerScreen(
                             )
                         }
 
-                        // Stream format, admin-only delivery source, and screen capture security badges
-                        VideoPlayerMetadataBadges(
-                            media = media,
-                            isPreparing = uiState.isPreparing,
-                            isAdmin = uiState.isAdmin,
-                            screenCaptureProtectedLabel = strings.screenCaptureProtected
-                        )
-
-                        LessonPlaylist(uiState, viewModel::openPlaylistLesson)
-                        uiState.nextLesson?.let { next ->
-                            NextClassActionCard(
-                                nextTitle = next.title,
-                                onNextClass = playNextClass
-                            )
-                        }
-
-                        // Playback speed card (accessible touch targets, horizontally scrollable)
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 1.dp,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Speed,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = strings.playbackSpeed,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    PLAYER_SPEED_OPTIONS.forEach { speed ->
-                                        FilterChip(
-                                            selected = uiState.playbackSpeed == speed,
-                                            onClick = { viewModel.setPlaybackSpeed(speed) },
-                                            label = { Text(formatPlaybackSpeed(speed)) },
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("speed_chip_$speed")
-                                        )
-                                    }
-                                }
+                        if (!uiState.isOfflinePlayback && previewKey == null) {
+                            PulseLessonTools(activeLessonId, courseId, displayLessonTitle, displayCourseTitle,
+                                onAsk = { showTutor = true }, onOpenDocument = onOpenDocument)
+                            viewModel.offlineDownloadManager?.let { manager ->
+                                PlayerOfflineActions(manager, activeLessonId, courseId, displayLessonTitle, displayCourseTitle,
+                                    serverOneAvailable = uiState.youtubeAvailable)
                             }
                         }
+                        LessonPlaylist(uiState, hues, activeLessonId, viewModel::openPlaylistLesson)
+
+                        TextButton(onClick = { speedMenuOpen = true }) { Text("Playback settings") }
 
                         if (media?.isSamplePreview == true) {
                             PreviewBanner(text = strings.playerSampleBanner)
@@ -852,6 +819,28 @@ fun VideoPlayerScreen(
             }
         }
     }
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerTutorSheet(lessonId: Long, title: String, positionMs: Long, onClose: () -> Unit) {
+    val openingPosition = remember(lessonId) { positionMs }
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = MaterialTheme.colorScheme.surface) {
+        Box(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
+            AskGeminiScreen(
+                courseContext = "$title at ${formatPlaybackTime(openingPosition)}",
+                showBackButton = true,
+                onBack = onClose,
+                viewModel = hiltViewModel(key = "player-tutor-$lessonId")
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerLectureTitle(title: String) {
+    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 }
 
 @Composable
@@ -1041,24 +1030,36 @@ private fun PlaybackServerChoices(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             for ((index, source) in listOf(primarySource, "AmarStudy media").withIndex()) {
-                if (source == null) continue
+                val selected = youtubeSelected == (index == 0)
                 val chip: @Composable () -> Unit = {
                     FilterChip(
-                        selected = youtubeSelected == (index == 0),
+                        selected = selected,
+                        enabled = source != null,
                         onClick = if (index == 0) onYouTube else onAmarStudy,
                         label = { Text("Server ${index + 1}") },
+                        leadingIcon = {
+                            Icon(painterResource(R.drawable.ic_player_drop), null,
+                                Modifier.size(16.dp), tint = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant)
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(50),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
                 Box(Modifier.weight(1f)) {
-                    if (isAdmin) TooltipBox(
+                    if (isAdmin && source != null) TooltipBox(
                         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
                         tooltip = { PlainTooltip { Text(source) } },
                         state = rememberTooltipState(),
@@ -1071,17 +1072,46 @@ private fun PlaybackServerChoices(
 }
 
 @Composable
-private fun LessonPlaylist(uiState: VideoPlayerUiState, onSelect: (NextLessonRef) -> Unit) {
+private fun LessonPlaylist(
+    uiState: VideoPlayerUiState,
+    hues: Map<Long, Float>,
+    activeLessonId: Long,
+    onSelect: (NextLessonRef) -> Unit
+) {
     if (uiState.playlist.size < 2) return
-    Text("Playlist", style = MaterialTheme.typography.titleMedium)
-    Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
-        uiState.playlist.forEachIndexed { index, item ->
-            TextButton(
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("UP NEXT", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text("${uiState.playlist.size} lectures", style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(uiState.playlist, key = { it.id }) { item ->
+            val active = item.id == activeLessonId
+            val hue = hues[item.id] ?: 0f
+            val accent = Color.hsl(hue, .84f, .58f)
+            Surface(
                 onClick = { onSelect(item) },
-                enabled = item.id != uiState.playingLessonId,
-                modifier = Modifier.fillMaxWidth()
+                enabled = !active,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Text("${index + 1}. ${item.title.orEmpty()}", Modifier.fillMaxWidth(), maxLines = 2)
+                Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.width(96.dp).height(56.dp).background(
+                        Brush.radialGradient(listOf(accent.copy(alpha = .65f), Color.hsl(hue, .72f, .15f))),
+                        RoundedCornerShape(10.dp)
+                    ), contentAlignment = Alignment.Center) {
+                        Box(Modifier.align(Alignment.TopStart).padding(7.dp).size(6.dp)
+                            .background(accent, RoundedCornerShape(50)))
+                        Icon(painterResource(R.drawable.ic_player_drop), null, Modifier.size(19.dp), tint = Color.White)
+                    }
+                    Text(item.title.orEmpty(), Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }
@@ -1134,10 +1164,22 @@ private fun VideoSurfaceWithOverlay(
             onRetry = onRetry,
             modifier = Modifier.fillMaxSize()
         )
+        if (!uiState.isOfflinePlayback) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 48.dp),
+                color = Color(0xA009090B),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = .12f))
+            ) {
+                Text(if (uiState.usingUdvashOrigin) "SRV-1" else "SRV-2",
+                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelSmall, color = Color.White)
+            }
+        }
     }
 }
 
-private const val CONTROLS_AUTO_HIDE_MS = 3_500L
+private const val CONTROLS_AUTO_HIDE_MS = 3_200L
 
 @OptIn(UnstableApi::class)
 private fun extractHttpStatusCode(error: Throwable): Int? {

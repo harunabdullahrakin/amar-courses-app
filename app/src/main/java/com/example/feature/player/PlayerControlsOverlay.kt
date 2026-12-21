@@ -955,6 +955,7 @@ internal fun BufferedSeekBar(
     }
 
     val activeTrackColor = MaterialTheme.colorScheme.primary
+    val activeTrackLight = MaterialTheme.colorScheme.secondary
     val trackHeight by animateDpAsState(
         targetValue = if (isDragging) 6.dp else 4.dp,
         label = "seekBarTrackHeight"
@@ -1085,17 +1086,28 @@ internal fun BufferedSeekBar(
                 val playedWidth = trackWidth * displayedFraction
                 if (playedWidth > 0f) {
                     drawRoundRect(
-                        color = activeTrackColor,
+                        brush = Brush.horizontalGradient(
+                            listOf(activeTrackColor, activeTrackLight),
+                            startX = horizontalPad,
+                            endX = horizontalPad + playedWidth
+                        ),
                         topLeft = Offset(horizontalPad, topY),
                         size = Size(playedWidth, trackHeightPx),
                         cornerRadius = corner
                     )
                 }
 
+                for (fraction in listOf(.25f, .58f, .82f)) {
+                    drawCircle(
+                        color = if (fraction <= displayedFraction) activeTrackLight else Color.White.copy(alpha = .55f),
+                        radius = 2.dp.toPx(),
+                        center = Offset(horizontalPad + trackWidth * fraction, centerY)
+                    )
+                }
                 // 4. Scrubber thumb with contrast halo
                 val thumbX = horizontalPad + playedWidth
                 drawCircle(
-                    color = Color.Black.copy(alpha = 0.38f),
+                    color = activeTrackColor.copy(alpha = .48f),
                     radius = thumbRadius.toPx() + 2.dp.toPx(),
                     center = Offset(thumbX, centerY)
                 )

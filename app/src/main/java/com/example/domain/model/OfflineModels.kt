@@ -182,6 +182,7 @@ data class OfflineDownloadItem(
     val updatedAtMs: Long = System.currentTimeMillis(),
     val requestedQuality: String = OfflineQualityPreset.DEFAULT.key,
     val resolvedQuality: String = requestedQuality,
+    val preferServerOne: Boolean = true,
     val videoCodec: String = "h264",
     val sourceType: String = OfflineSourceType.MP4.name,
     val completedChunksMaskHex: String = "",

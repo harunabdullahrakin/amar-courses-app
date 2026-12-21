@@ -1,6 +1,10 @@
 package com.example.feature.player
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -30,7 +34,8 @@ internal fun PlayerOfflineActions(
     lessonId: Long,
     courseId: Long,
     lessonTitle: String,
-    courseTitle: String
+    courseTitle: String,
+    serverOneAvailable: Boolean = false
 ) {
     val downloads by manager.downloads.collectAsStateWithLifecycle()
     val defaultQuality by manager.defaultQuality.collectAsStateWithLifecycle()
@@ -68,6 +73,24 @@ internal fun PlayerOfflineActions(
             preferredQualityLabel = defaultQuality.shortLabel,
             onChangeQualityClick = { showQualitySheet = true }
         )
+        if (download != null && download.status in setOf(
+                OfflineDownloadStatus.QUEUED, OfflineDownloadStatus.DOWNLOADING,
+                OfflineDownloadStatus.PAUSED, OfflineDownloadStatus.WAITING_FOR_WIFI
+            )
+        ) {
+            if (serverOneAvailable) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = download.preferServerOne, onClick = { manager.switchDownloadServer(lessonId, true) },
+                        label = { Text("SRV-1") })
+                    FilterChip(selected = !download.preferServerOne, onClick = { manager.switchDownloadServer(lessonId, false) },
+                        label = { Text("SRV-2") })
+                    TextButton(onClick = { manager.cancelDownload(lessonId) }) { Text("Cancel") }
+                }
+                Text("Changing servers starts a fresh encrypted copy.", style = MaterialTheme.typography.labelSmall)
+            } else {
+                TextButton(onClick = { manager.cancelDownload(lessonId) }) { Text("Cancel download") }
+            }
+        }
         if (download?.status == OfflineDownloadStatus.READY) {
             TextButton(
                 onClick = { confirmRemoval = true },

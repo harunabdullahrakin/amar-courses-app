@@ -735,7 +735,10 @@ private fun AmarCoursesNavHost(
                 courseTitle = args.courseTitle,
                 previewKey = args.previewKey,
                 offlineOnly = args.offlineOnly,
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackStack() },
+                onOpenDocument = { lessonId, title, type, summary ->
+                    navController.navigate(DocumentViewerRoute(lessonId, title, type, summary))
+                }
             )
         }
 

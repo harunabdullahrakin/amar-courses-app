@@ -700,6 +700,9 @@ class CurriculumBrowserViewModel @Inject constructor(
         }
     }
 
+    suspend fun downloadSheetForPlayer(document: LessonMaterialDocument) =
+        lessonMaterialsRepository.downloadLectureSheet(document)
+
     fun openOrDownloadLectureSheet(
         document: LessonMaterialDocument,
         onFallbackOpenViewer: (lessonId: Long, title: String, type: String, summary: String) -> Unit
