@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -796,6 +797,24 @@ class OfflineDownloadManager(
             supportedCodecs = supportedCodecs
         ) ?: return
 
+        val serverOneUrl = grant.youtubeVideoId?.takeIf {
+            grant.isOfflineAllowed && grant.accountId == accountId && grant.deviceId == deviceId &&
+                grant.lessonId == lessonId && grant.expiresAtEpochMs > clockMs()
+        }?.let { videoId ->
+            withTimeoutOrNull(30_000L) { resolveServerOne(videoId) }
+        }
+        if (grant.youtubeVideoId != null && serverOneUrl == null) {
+            grant = awaitOfflineGrant(
+                key = key,
+                lessonId = lessonId,
+                accountId = accountId,
+                deviceId = deviceId,
+                preferredQuality = requestedQuality,
+                supportedCodecs = supportedCodecs,
+                preferServerOne = false
+            ) ?: return
+        }
+
         if (!grant.isOfflineAllowed) {
             markFailed(key, WorkerOfflineGrantProvider.PACKAGE_DENIED_REASON)
             return
@@ -816,21 +835,11 @@ class OfflineDownloadManager(
             updateForegroundNotification()
             return
         }
-        if (grant.youtubeVideoId == null && !isApprovedDownloadUrl(grant.downloadUrl)) {
+        if (serverOneUrl == null && !isApprovedDownloadUrl(grant.downloadUrl)) {
             markFailed(key, "Blocked unapproved media download host.")
             return
         }
 
-        val serverOneUrl = grant.youtubeVideoId?.let { videoId ->
-            resolveServerOne(videoId) ?: run {
-                markFailed(key, "Server 1 download is unavailable. Tap Retry to try again.")
-                return
-            }
-        }
-        if (grant.expiresAtEpochMs <= clockMs()) {
-            markFailed(key, WorkerOfflineGrantProvider.EXPIRED_ACCESS_REASON)
-            return
-        }
         val ciphertextFile = File(initialItem.ciphertextPath.ifBlank {
             buildCiphertextFile(accountId, lessonId).absolutePath
         })
@@ -1450,7 +1459,8 @@ class OfflineDownloadManager(
             accountId = accountId,
             deviceId = deviceId,
             preferredQuality = requestedQuality,
-            supportedCodecs = supportedCodecs
+            supportedCodecs = supportedCodecs,
+            preferServerOne = false
         ) ?: return null
         if (!renewed.isOfflineAllowed || !isApprovedDownloadUrl(renewed.downloadUrl)) {
             markFailed(key, "Renewed offline download grant was rejected.")
@@ -1566,7 +1576,8 @@ class OfflineDownloadManager(
         accountId: String,
         deviceId: String,
         preferredQuality: String,
-        supportedCodecs: List<String>
+        supportedCodecs: List<String>,
+        preferServerOne: Boolean = true
     ): OfflineGrant? {
         var pollCount = 0
         while (true) {
@@ -1582,7 +1593,8 @@ class OfflineDownloadManager(
                     accountId = accountId,
                     deviceId = deviceId,
                     preferredQuality = preferredQuality,
-                    supportedCodecs = supportedCodecs
+                    supportedCodecs = supportedCodecs,
+                    preferServerOne = preferServerOne
                 )
             ) {
                 is OfflineGrantRequestResult.Granted -> return result.grant

@@ -102,6 +102,16 @@ interface OfflineGrantProvider {
         supportedCodecs: List<String>
     ): OfflineGrantRequestResult = requestOfflineGrant(lessonId, accountId, deviceId)
 
+    suspend fun requestOfflineGrant(
+        lessonId: Long,
+        accountId: String,
+        deviceId: String,
+        preferredQuality: String,
+        supportedCodecs: List<String>,
+        preferServerOne: Boolean
+    ): OfflineGrantRequestResult =
+        requestOfflineGrant(lessonId, accountId, deviceId, preferredQuality, supportedCodecs)
+
     suspend fun recheckOfflineGrant(
         lessonId: Long,
         accountId: String,
@@ -353,6 +363,16 @@ class WorkerOfflineGrantProvider internal constructor(
         deviceId: String,
         preferredQuality: String,
         supportedCodecs: List<String>
+    ): OfflineGrantRequestResult =
+        requestOfflineGrant(lessonId, accountId, deviceId, preferredQuality, supportedCodecs, true)
+
+    override suspend fun requestOfflineGrant(
+        lessonId: Long,
+        accountId: String,
+        deviceId: String,
+        preferredQuality: String,
+        supportedCodecs: List<String>,
+        preferServerOne: Boolean
     ): OfflineGrantRequestResult {
         val caps = refreshCapabilities(force = false) ?: refreshCapabilities(force = true)
         if (caps == null || !caps.supported || caps.keys.isEmpty()) {
@@ -369,7 +389,8 @@ class WorkerOfflineGrantProvider internal constructor(
                     deviceId = deviceId,
                     preferredQuality = normalizedQuality,
                     supportedCodecs = normalizedCodecs,
-                    acceptedFormats = listOf("mp4", "hls", "dash")
+                    acceptedFormats = listOf("mp4", "hls", "dash"),
+                    preferServerOne = preferServerOne
                 )
             )
         } catch (e: CancellationException) {
