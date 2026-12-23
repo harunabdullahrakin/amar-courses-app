@@ -267,6 +267,8 @@ async function createDesktopRuntime(): Promise<{
   ipcMain.handle('catalog:getLessonDetail', (_e, lessonId: number, courseId: number, chapterId: number) =>
     apiClient.getLessonDetail(lessonId, courseId, chapterId)
   );
+  ipcMain.handle('catalog:getLectureResources', (_e, lessonId: number) => apiClient.getLectureResources(lessonId));
+  ipcMain.handle('catalog:readLecturePdf', (_e, lessonId: number, documentId: string) => apiClient.readLecturePdf(lessonId,documentId));
 
   ipcMain.handle('saved:getFavoriteCourseIds', () => prefsStore.getFavoriteCourseIds(accountStorageKey(currentSession)));
   ipcMain.handle('saved:toggleFavoriteCourse', (_e, courseId: number) =>

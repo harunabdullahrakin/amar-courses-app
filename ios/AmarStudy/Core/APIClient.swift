@@ -161,6 +161,23 @@ final class APIClient {
         }
     }
 
+    func fetchLectureResources(lessonId: Int64) async throws -> LectureResources {
+        try await perform(buildRequest(path: "api/lessons/\(lessonId)/materials"))
+    }
+
+    func readLecturePDF(lessonId: Int64, documentId: String) async throws -> Data {
+        guard documentId.range(of: "^[0-9]{1,15}$", options: .regularExpression) != nil else {
+            throw APIError.invalidResponse("Lecture sheet unavailable.")
+        }
+        let request = buildRequest(path: "api/lessons/\(lessonId)/materials/\(documentId)")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.mimeType == "application/pdf", data.count <= 50 * 1024 * 1024 else {
+            throw APIError.invalidResponse("Lecture sheet unavailable.")
+        }
+        return data
+    }
+
     private func extractErrorMessage(from data: Data) -> String? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return (obj["error"] as? String)?.nonEmpty ?? (obj["message"] as? String)?.nonEmpty

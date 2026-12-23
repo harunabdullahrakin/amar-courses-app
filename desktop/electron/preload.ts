@@ -41,6 +41,8 @@ export interface AmarStudyDesktopBridge {
   getSubjectOutline: (subjectId: number) => Promise<import('./types').SubjectOutlineResult>;
   getChapterLessons: (chapterId: number, courseId: number) => Promise<import('./types').VideoLesson[]>;
   getLessonDetail: (lessonId: number, courseId: number, chapterId: number) => Promise<import('./types').VideoLesson>;
+  getLectureResources: (lessonId: number) => Promise<import('./types').LectureResources>;
+  readLecturePdf: (lessonId: number, documentId: string) => Promise<ArrayBuffer>;
 
   getFavoriteCourseIds: () => Promise<number[]>;
   toggleFavoriteCourse: (courseId: number) => Promise<number[]>;
@@ -142,6 +144,8 @@ const api: AmarStudyDesktopBridge = {
   getChapterLessons: (chapterId, courseId) => ipcRenderer.invoke('catalog:getChapterLessons', chapterId, courseId),
   getLessonDetail: (lessonId, courseId, chapterId) =>
     ipcRenderer.invoke('catalog:getLessonDetail', lessonId, courseId, chapterId),
+  getLectureResources: lessonId => ipcRenderer.invoke('catalog:getLectureResources',lessonId),
+  readLecturePdf: (lessonId,documentId) => ipcRenderer.invoke('catalog:readLecturePdf',lessonId,documentId),
 
   getFavoriteCourseIds: () => ipcRenderer.invoke('saved:getFavoriteCourseIds'),
   toggleFavoriteCourse: (courseId) => ipcRenderer.invoke('saved:toggleFavoriteCourse', courseId),

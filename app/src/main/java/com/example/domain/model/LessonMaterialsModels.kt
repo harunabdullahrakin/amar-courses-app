@@ -15,6 +15,7 @@ data class LessonMaterials(
     val youtubeAvailable: Boolean = false,
     val udvashOriginAvailable: Boolean = false,
     val driveLinks: List<String> = emptyList(),
+    val drivePreviews: List<String> = emptyList(),
     val documentsTemporarilyUnavailable: Boolean = false
 )
 

@@ -380,3 +380,8 @@ export interface UserPreferences {
   themeMode: AppThemeMode;
   language: AppLanguage;
 }
+export type LectureResources = {
+  documents?: Array<{id:string;title:string;mime_type:string}>;
+  drive_previews?: string[];
+  youtube_available?: boolean;
+};

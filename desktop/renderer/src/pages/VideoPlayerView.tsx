@@ -25,6 +25,7 @@ import type {
   PlaybackMedia
 } from '../../../electron/types';
 import { getBridge } from '../bridge';
+import { LectureResources } from './LectureResources';
 import { formatDurationMs } from './utils';
 
 interface VideoPlayerViewProps {
@@ -857,6 +858,7 @@ export const VideoPlayerView: React.FC<VideoPlayerViewProps> = ({
         </div>
       )}
       </section>
+      {!media?.isOfflinePlayback && <LectureResources lessonId={lessonId} />}
       {playlist.length > 1 && onOpenNextLesson && (
         <section className="card lesson-playlist" aria-label="Playlist">
           <h2>Playlist</h2>

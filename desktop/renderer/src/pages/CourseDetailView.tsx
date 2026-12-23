@@ -36,6 +36,7 @@ import type {
   VideoLesson
 } from '../../../electron/types';
 import { getBridge } from '../bridge';
+import { LectureResources } from './LectureResources';
 import type { DesktopStrings } from '../i18n/strings';
 import { formatCoursePrice, formatDurationMs, isEnrollmentExpired } from './utils';
 
@@ -384,6 +385,7 @@ export const CourseDetailView: React.FC<CourseDetailViewProps> = ({
                 </button>
               ))}
             </div>
+            <LectureResources lessonId={selectedLesson.id} linkedVideo={!selectedLesson.isPlayableVideo} />
           </div>
         )}
       </div>

@@ -1067,6 +1067,7 @@ struct LessonDetailView: View {
                 }
 
                 HStack(spacing: 12) {
+                    if lesson?.isPlayableVideo != false {
                     Button {
                         let savedResume = appState.continueWatching
                             .first(where: { $0.lessonId == lessonId })?.positionSeconds ?? 0
@@ -1087,6 +1088,7 @@ struct LessonDetailView: View {
                             .foregroundColor(.white)
                             .background(AmarTheme.primary(for: scheme))
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
                     }
 
                     Button {
@@ -1112,6 +1114,8 @@ struct LessonDetailView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                 }
+
+                LectureResourcePanel(api: appState.api, lessonId: lessonId, linkedVideo: lesson?.lessonType == "link")
 
                 if let desc = lesson?.description, !desc.isEmpty {
                     Text(desc)

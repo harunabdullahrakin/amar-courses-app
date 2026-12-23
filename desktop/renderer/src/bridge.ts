@@ -58,6 +58,8 @@ export interface AmarStudyDesktopApi {
   getSubjectOutline: (subjectId: number) => Promise<SubjectOutlineResult>;
   getChapterLessons: (chapterId: number, courseId: number) => Promise<VideoLesson[]>;
   getLessonDetail: (lessonId: number, courseId: number, chapterId: number) => Promise<VideoLesson>;
+  getLectureResources: (lessonId: number) => Promise<import('../../electron/types').LectureResources>;
+  readLecturePdf: (lessonId: number, documentId: string) => Promise<ArrayBuffer>;
 
   getFavoriteCourseIds: () => Promise<number[]>;
   toggleFavoriteCourse: (courseId: number) => Promise<number[]>;

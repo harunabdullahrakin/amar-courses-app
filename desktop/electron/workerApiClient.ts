@@ -422,6 +422,21 @@ export class WorkerApiClient {
     return list.map((item, idx) => mapLesson(asRecord(item) ?? {}, courseId, chapterId, idx));
   }
 
+  async getLectureResources(lessonId: number): Promise<import('./types').LectureResources> {
+    if (!Number.isSafeInteger(lessonId) || lessonId<1) throw new Error('Invalid lesson');
+    return this.workerJson<import('./types').LectureResources>(`/api/lessons/${lessonId}/materials`);
+  }
+
+  async readLecturePdf(lessonId: number, documentId: string): Promise<ArrayBuffer> {
+    if (!Number.isSafeInteger(lessonId) || lessonId<1 || !/^\d{1,15}$/.test(documentId)) throw new Error('Invalid lecture sheet');
+    const res = await this.workerFetch(`/api/lessons/${lessonId}/materials/${documentId}`,{redirect:'error'});
+    if (!res.ok || !/^application\/pdf(?:;|$)/i.test(res.headers.get('content-type')||'') ||
+      Number(res.headers.get('content-length'))>50*1024*1024) throw new Error('Lecture sheet unavailable');
+    const data = await res.arrayBuffer();
+    if (data.byteLength>50*1024*1024) throw new Error('Lecture sheet unavailable');
+    return data;
+  }
+
   async getLessonDetail(lessonId: number, courseId: number, chapterId: number): Promise<VideoLesson> {
     const data = await this.workerJson<Record<string, unknown>>(`/api/lessons/${lessonId}`, {}, true);
     const row = asRecord(data.lesson) ?? (asPositiveInt(data.id) ? data : null);
@@ -1488,7 +1503,7 @@ function mapLesson(
   }
 
   const lessonType = (asNonEmptyString(row.lesson_type) ?? 'video').toLowerCase();
-  const hasVideo = typeof row.has_video === 'boolean' ? row.has_video : lessonType !== 'document' && lessonType !== 'pdf';
+  const hasVideo = typeof row.has_video === 'boolean' ? row.has_video : !lessonType || lessonType === 'video';
   const resolvedChapterId = asNumber(row.chapter_id) ?? fallbackChapterId;
   const resolvedNext = mapNextLessonRef(rawNextLesson ?? asRecord(row.next_lesson));
   return {

@@ -618,6 +618,8 @@ struct VideoPlayerScreenView: View {
 
             if !controller.isFullscreen {
                 playbackServers
+                LectureResourcePanel(api: appState.api, lessonId: controller.currentPayload.lessonId)
+                    .padding(.horizontal, 12)
                 if controller.playlist.count > 1 { playlistPanel }
                 lessonDetailsPanel
             }

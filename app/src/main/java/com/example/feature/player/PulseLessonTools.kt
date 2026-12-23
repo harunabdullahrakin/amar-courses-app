@@ -29,6 +29,7 @@ import com.example.core.offline.OfflineDownloadManager
 import com.example.domain.model.VideoLesson
 import com.example.domain.model.LessonMaterialDocument
 import com.example.feature.coursedetails.CurriculumBrowserViewModel
+import com.example.feature.coursedetails.DriveReaderButtons
 
 @Composable
 internal fun PulseLessonTools(
@@ -59,6 +60,9 @@ internal fun PulseLessonTools(
     }
     bookmarkError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (materials.lessonId == lessonId) {
+        if (materials.documents.isNotEmpty()) {
+            Text("Lecture sheets", style = MaterialTheme.typography.titleMedium)
+        }
         materials.documents.forEach { document ->
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -79,6 +83,7 @@ internal fun PulseLessonTools(
                 }
             }
         }
+        DriveReaderButtons(materials.drivePreviews)
         materials.openErrorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
     preview?.let { document ->

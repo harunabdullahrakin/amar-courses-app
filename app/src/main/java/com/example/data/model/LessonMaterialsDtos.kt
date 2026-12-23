@@ -23,6 +23,7 @@ data class LessonMaterialsResponseDto(
     @Json(name = "youtube_links") val youtubeLinks: List<String>? = null,
     @Json(name = "youtube_available") val youtubeAvailable: Boolean = false,
     @Json(name = "drive_links") val driveLinks: List<String>? = null,
+    @Json(name = "drive_previews") val drivePreviews: List<String>? = null,
     @Json(name = "documents_temporarily_unavailable") val documentsTemporarilyUnavailable: Boolean = false,
     @Json(name = "udvash_origin_available") val udvashOriginAvailable: Boolean = false,
     @Json(name = "code") val code: String? = null,
@@ -76,8 +77,17 @@ fun LessonMaterialsResponseDto.toDomain(
         youtubeAvailable = youtubeAvailable,
         udvashOriginAvailable = udvashOriginAvailable,
         driveLinks = driveLinks.orEmpty().filter(::isValidDriveUrl).distinct(),
+        drivePreviews = drivePreviews.orEmpty().filter(::isValidDrivePreview).distinct(),
         documentsTemporarilyUnavailable = documentsTemporarilyUnavailable
     )
+}
+
+internal fun isValidDrivePreview(value: String): Boolean {
+    if (!isValidDriveUrl(value)) return false
+    val url = value.toHttpUrlOrNull() ?: return false
+    return url.encodedPath.matches(Regex("/(?:file|document|presentation|spreadsheets)/d/[A-Za-z0-9_-]+/preview")) ||
+        (url.host == "drive.google.com" && url.encodedPath == "/embeddedfolderview" &&
+            url.queryParameter("id")?.matches(Regex("[A-Za-z0-9_-]+")) == true)
 }
 
 private fun isValidDriveUrl(value: String): Boolean {

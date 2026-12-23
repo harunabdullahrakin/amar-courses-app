@@ -673,6 +673,8 @@ class CurriculumBrowserViewModel @Inject constructor(
                     isLoading = false,
                     documents = result.materials.documents,
                     driveLinks = result.materials.driveLinks,
+                    drivePreviews = result.materials.drivePreviews,
+                    youtubeAvailable = result.materials.youtubeAvailable,
                     errorMessage = if (result.materials.documentsTemporarilyUnavailable) {
                         "Lecture materials are temporarily unavailable."
                     } else null,
@@ -781,6 +783,8 @@ class CurriculumBrowserViewModel @Inject constructor(
             }
         }
     }
+
+    suspend fun getLinkedVideoId(lessonId: Long): String? = lessonMaterialsRepository.getYouTubeVideoId(lessonId)
 
     fun dismissMaterialsOpenError() {
         _lessonMaterialsState.update { it.copy(openErrorMessage = null) }
@@ -1695,6 +1699,7 @@ fun LessonDetailsScreen(
                     },
                     onRetryMaterials = { viewModel.loadLessonMaterials(lesson.id) },
                     onOpenYouTubeUrl = { url -> viewModel.openYouTubeLink(url) },
+                    fetchLinkedVideo = { viewModel.getLinkedVideoId(lesson.id) },
                     onDismissOpenError = { viewModel.dismissMaterialsOpenError() },
                     modifier = Modifier
                         .fillMaxSize()
@@ -1759,7 +1764,8 @@ internal fun LessonDetailsContent(
     onDismissOpenError: () -> Unit,
     modifier: Modifier = Modifier,
     preferredQualityLabel: String = OfflineQualityPreset.DEFAULT.shortLabel,
-    onChangeQualityClick: (() -> Unit)? = null
+    onChangeQualityClick: (() -> Unit)? = null,
+    fetchLinkedVideo: suspend () -> String? = { null }
 ) {
     LazyColumn(
         modifier = modifier.testTag("lesson_details_list"),
@@ -1846,13 +1852,6 @@ internal fun LessonDetailsContent(
             }
         }
 
-        lessonAdminYouTubeItems(
-            materialsState = materialsState,
-            onOpenYouTubeUrl = onOpenYouTubeUrl
-        )
-
-        lessonDriveResourceItems(materialsState)
-
         lessonLectureSheetsItems(
             lessonId = lesson.id,
             materialsState = materialsState,
@@ -1861,6 +1860,18 @@ internal fun LessonDetailsContent(
             onRetryMaterials = onRetryMaterials,
             onDismissOpenError = onDismissOpenError
         )
+
+        lessonDriveResourceItems(materialsState)
+
+        if (lesson.lessonType == "link" && materialsState.lessonId == lesson.id && materialsState.youtubeAvailable) {
+            item(key = "linked_video") { LinkedVideoResource(fetchLinkedVideo) }
+        }
+
+        lessonAdminYouTubeItems(
+            materialsState = materialsState,
+            onOpenYouTubeUrl = onOpenYouTubeUrl
+        )
+
     }
 }
 
